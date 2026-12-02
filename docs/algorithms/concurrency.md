@@ -1,0 +1,40 @@
+# Concurrency, durable work and policy races — normative v0.1
+This elaborates and governs locking in [assignment](../assignment.md) and [contracts](../contracts.md). Use one PostgreSQL transaction boundary for local invariants, not distributed locks or a network call. Phase 1 implements and verifies the design on the actual managed DB version. Default isolation READ COMMITTED with explicit locks; if a command depends on a predicate that cannot be serialized by stable guard rows, use SERIALIZABLE and bounded full-transaction retries. Do not mix unprotected predicate reads with guarded writes.
+
+## C01 — lock hierarchy
+All conflicting mutations acquire only required locks in this global order: request idempotency record; configuration guard keys (sorted); booking IDs (sorted); partner guard IDs (sorted); dependent offer/reservation/quote rows; financial obligation/payment rows (sorted); outbox/audit append. Staff and automation use the same commands. Configuration guard rows exist before use for global intake and zone/service policies. Accept/create/reschedule acquire shared locks on relevant guards before reading current policy; publish/disable takes exclusive locks on those same guards and atomically changes pointer/version. Guard creation, policy scope movement and polygon precedence changes also serialize through the global intake guard. Never discover an earlier-ranked required lock after acquiring a later one: rollback and restart with complete set. Re-read authoritative booking address, eligibility and policy after locks; restart if discovery keys changed. Partner suspension, skill, schedule, safety-block and coverage changes take exclusive partner guard; customer/partner block changes also lock affected guard. Do not hold a partner guard then call a booking mutation. Active-job incident handling runs after suspension commits. Use fresh database clock after locks, not transaction-start time for deadlines.
+
+## C02 — linearization and concurrent operations
+| Race | Winning rule / loser behavior |
+|---|---|
+| Accept vs accept | Lock booking, unique active assignment; winner commits, loser reads actual state; no penalty. |
+| Accept vs cancel | Whichever commits first under booking lock; later operation revalidates state and policy; no orphan reservation. |
+| Accept vs expire | Deadline checked using DB wall clock after locks; expired offer never accepted, even if expiry worker late. |
+| Accept vs disable/suspend | Same policy/partner guard held to commit; if disable wins reject; if acceptance wins, existing job enters reviewed active-job policy. |
+| Reschedule vs accept | Booking generation increments; old offers closed; preserve old confirmed reservation until replacement commits. |
+| Two jobs one partner | Partner guard, active range exclusion; incompatible offer cannot create second reservation. |
+| Two dispatch runs | Dispatch generation + fenced lease + booking lock; stale worker may not write. |
+| Two config publishers | Lock config guard, expected version compare; second returns conflict and must preview again. |
+| Approve vs revise/expire quote | Booking then quote lock; only one current valid version, no charge for superseded quote. |
+| Capture vs cancel/refund | Finance records actual external event; booking policy decides refund; never undo observed money. |
+| Two payout/refund attempts | Lock obligation/payment, reserve amount or membership, unique reference; uncertain stays reserved. |
+| AI vs human ticket action | Ticket version and approval hash checked at commit; stale suggestion expires. |
+| Two review/message submissions | Unique booking/author or sender/client ID; repeated key returns original result. |
+
+## C03 — durable dispatch ownership and fencing
+`dispatch_runs` holds booking ID, generation, lease token (monotonically increasing per generation), owner, lease_until, status. Claim/reclaim under booking lock; increment token when granting a new lease. All subsequent mutations verify generation, token and lease deadline while holding booking lock. Worker may compute rank outside locks but must revalidate in transaction; a stale worker cannot open/close offers, even after pausing and resuming. Expiry is persisted, and a periodic reconciler scans overdue offers, stalled runs and lost jobs. pg-boss is delivery infrastructure, not ownership authority. Only one active exclusive offer per booking/generation in pilot. An external push may still arrive late; clients fetch inbox status and never accept a stale push as truth.
+
+## C04 — idempotency and external side effects
+Key scope = internal actor + named command + key; canonical request hash including target and version. Unique record claimed in same transaction as local mutation; duplicate waits or returns committed result, changed payload 409. If rollback, no committed success. Do not persist raw secrets or large personal response bodies; store result reference and safe status. Reauthorize before returning previous result. Proposed retention: ordinary request keys at least 30 days, financial dedup references for approved financial retention; after expiration clients must fetch authoritative state and issue new intent only with user consent. Never reuse provider references. Approval replay has its own one-time unique key. Idempotency does not replace uniqueness of natural business facts.
+External side effects use a durable intent with stable provider reference; commit before external call, claim intent with lease, call outside locks, record actual response, reconcile uncertain result against provider. Never blindly retry a potentially executed charge/refund/transfer; if lookup unavailable, manual discrepancy. Provider events dedup by provider+account+event ID, verify account and amount. No promise of exactly-once network execution.
+
+## C05 — events, cache and retry
+Outbox unique event ID and per-aggregate sequence generated at commit. Consumers dedup in same transaction as local effect; projection consumers ignore older versions and fetch current aggregate on gaps; cross-aggregate ordering not guaranteed. External consumers use intent workflow. Cache keys include published version; invalidation best effort, mutations always read DB guards/snapshots, cache never grants permission or confirms payment. Retry only classified transient deadlocks/serialization conflicts (proposed max 3 with jitter), restart full transaction, return safe conflict if exhausted. Log reason, IDs and duration without PII. Do not retry policy denials.
+
+## C06 — test matrix
+Real independent database connections, barriers not arbitrary sleeps: all C02 races in both orders, 10 simultaneous acceptances, 3 concurrent different bookings competing for one partner, stale lease takeover, config disable while accept waits, overlapping vs adjacent intervals, duplicate event with out-of-order version, stale cache, key hash mismatch, crash before and after commit, external success with lost response. Check persisted invariants after each run. Run seeded repetition and collect failing seed. Never claim these tests ran from reading this document.
+
+## C07 — admission and time-changing quotation races
+Follow the admission and duration contracts in [scheduling](scheduling-serviceability.md). Admission and allocation guards are configuration-rank keys, sorted before booking/partner locks. All operations changing shared admission capacity must participate, including partner availability/suspension and confirmed reservation creation/release/extension; discover complete guard sets before locking and restart when needed. Pending admission is a durable booking/generation record, not an offer hold or guaranteed reservation.
+
+Test simultaneous requests consuming the last admission allowance across overlapping zones/services; cancel/expiry/accept release exactly once; stale worker cannot revive expired demand. Customer quote approval and required reservation extension commit atomically. Conflict leaves both original quote/scope and reservation intact. Never perform a payment provider call inside the approval transaction.

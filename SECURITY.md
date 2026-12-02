@@ -1,0 +1,2 @@
+# Security reporting
+Report vulnerabilities privately to founder through the approved internal channel; do not publish real customer data or exploit details. Founder must establish public contact before launch. See docs/security-quality.md for controls and incident handling. Revoke exposed keys, contain affected access, preserve evidence, assess impacted users and applicable notification obligations with qualified advice, remediate and verify. Never claim a security certification.

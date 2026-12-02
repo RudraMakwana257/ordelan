@@ -1,0 +1,2 @@
+# Contributing
+Follow AGENTS.md, CLAUDE.md and rules/git-workflow.md. Michael assigns one task and allowed paths; developers create independent branches from main. PR includes requirement, change, exact test results, migration risk, actual preview/device evidence and doneWhen checklist. Resolve reviews; founder merges. Do not modify approved docs or scope without decision record. No secrets or production data.

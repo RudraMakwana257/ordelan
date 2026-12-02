@@ -1,0 +1,8 @@
+# Changelog — blueprint v0.1 (audit-improved)
+Initial baseline retained as v0.1 by founder request. This revision restores the original JSM HQ team workflow, adds explicit concurrent offer allocation/fencing/policy guards, clarifies finance and deferred cases, and expands app/admin screens, module boundaries, technology validation, localization, AI, security, operations, testing and traceability. No application code, executed runtime tests, deployed service, finalized branding, provider account or legal approval is claimed.
+
+## 2026-12-02 — founder-approved lean pilot revision
+Replaced all-features-before-pilot sequence with gates A–F; retained workstream/test IDs and version v0.1. Added ADR-001, bounded pending demand, quote/time atomicity, lost-interval recovery, prototype validation and intervention economics. Deferred weighted fairness, runtime AI, specialist editors and full marketing. Updated scope, acceptance T18–T21, traceability and launch checklist. Documentation only; runtime acceptance remains outstanding.
+
+## 2026-12-02 — working brand and domain decision
+Added ADR-002 and adopted **Ordelan** as the founder-approved working brand, with **Ordelan Partner** for the professional app. Documented `ordelan.in` as the intended India-first canonical domain and `ordelancompany.com` as the intended defensive/global redirect, both pending registration. Added English-first positioning while retaining all five supported language variants, plus trademark, MCA, handle and domain ownership gates. No trademark ownership, legal clearance or completed domain registration is claimed.
