@@ -120,28 +120,5 @@
       "command": "",
       "perAgentEnvironments": false
     }
-  },
-  "stack": {
-    "frameworks": [
-      {
-        "id": "nextjs"
-      },
-      {
-        "id": "nestjs"
-      },
-      {
-        "id": "other",
-        "name": "reactnatice expo",
-        "docsUrl": "https://docs.expo.dev/"
-      }
-    ],
-    "tools": {
-      "auth": {
-        "id": "supabase-auth"
-      },
-      "analytics": {
-        "id": "posthog"
-      }
-    }
   }
 }
