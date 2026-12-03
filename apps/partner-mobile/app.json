@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "Ordelan Partner",
+    "slug": "ordelan-partner-local",
+    "platforms": ["android", "ios"],
+    "android": {
+      "package": "in.ordelan.local.partner"
+    },
+    "ios": {
+      "bundleIdentifier": "in.ordelan.local.partner"
+    }
+  }
+}

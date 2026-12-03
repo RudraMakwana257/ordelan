@@ -1,0 +1,20 @@
+{
+  "name": "@ordelan/partner-mobile",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "build": "expo export --platform android",
+    "dev": "expo start --localhost --port 8082"
+  },
+  "dependencies": {
+    "react": "19.3.0",
+    "expo": "58.1.1",
+    "react-native": "0.88.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.14"
+  },
+  "main": "app/index.tsx"
+}

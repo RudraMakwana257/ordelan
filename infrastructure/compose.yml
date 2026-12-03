@@ -1,0 +1,38 @@
+name: ordelan-local
+services:
+  db:
+    image: postgis/postgis:17-3.6@sha256:1ac10b2551ba84ae05db8e7da477afcd0a3fede99bcb7705da2ee157390cb095
+    platform: linux/amd64
+    environment:
+      POSTGRES_DB: ordelan_local
+      POSTGRES_USER: ordelan_bootstrap
+      POSTGRES_PASSWORD: ${ORDELAN_LOCAL_DB_ADMIN_PASSWORD:?Set a local bootstrap password}
+      ORDELAN_LOCAL_DB_APP_PASSWORD: ${ORDELAN_LOCAL_DB_APP_PASSWORD:?Set a local probe password}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - local-db:/var/lib/postgresql/data
+    configs:
+      - source: local-db-init
+        target: /docker-entrypoint-initdb.d/20-ordelan-local.sh
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  local-db:
+
+configs:
+  local-db-init:
+    content: |
+      psql -v ON_ERROR_STOP=1 --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" <<'SQL'
+      \getenv app_password ORDELAN_LOCAL_DB_APP_PASSWORD
+      CREATE EXTENSION IF NOT EXISTS btree_gist;
+      REVOKE CONNECT ON DATABASE ordelan_local FROM PUBLIC;
+      CREATE ROLE ordelan_probe LOGIN PASSWORD :'app_password';
+      GRANT CONNECT ON DATABASE ordelan_local TO ordelan_probe;
+      SQL

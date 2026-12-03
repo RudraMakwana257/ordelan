@@ -1,0 +1,25 @@
+{
+  "name": "ordelan",
+  "private": true,
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": "24.23.0"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "test:integration": "turbo run test:integration",
+    "format:check": "prettier --check package.json pnpm-workspace.yaml turbo.json tsconfig.base.json eslint.config.mjs .prettierrc.json .github/workflows/ci.yml README.md apps infrastructure/compose.yml docs/decisions/ADR-003-foundation-stack-and-preview.md"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.16.0",
+    "prettier": "3.8.1",
+    "turbo": "2.11.13",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.62.0"
+  }
+}
