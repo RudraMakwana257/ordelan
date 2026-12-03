@@ -19,7 +19,13 @@ test("health routes distinguish liveness from unavailable readiness", async () =
     assert.equal(live.statusCode, 200);
     assert.deepEqual(live.json(), { status: "ok" });
     assert.equal(ready.statusCode, 503);
-    assert.deepEqual(ready.json(), { status: "unavailable" });
+    const { error } = ready.json();
+    assert.match(error.requestId, /.+/);
+    assert.deepEqual(error, {
+      code: "SERVICE_UNAVAILABLE",
+      message: "Service is unavailable",
+      requestId: error.requestId,
+    });
   } finally {
     await app.close();
   }

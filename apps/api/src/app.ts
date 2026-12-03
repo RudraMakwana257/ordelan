@@ -4,6 +4,7 @@ import {
   Get,
   HttpException,
   Module,
+  Req,
   Injectable,
 } from "@nestjs/common";
 import type { OnApplicationShutdown } from "@nestjs/common";
@@ -43,12 +44,21 @@ class HealthController {
   }
 
   @Get("ready")
-  async ready() {
+  async ready(@Req() request: { id: string }) {
     try {
       await this.database.check();
       return { status: "ok" };
     } catch {
-      throw new HttpException({ status: "unavailable" }, 503);
+      throw new HttpException(
+        {
+          error: {
+            code: "SERVICE_UNAVAILABLE",
+            message: "Service is unavailable",
+            requestId: request.id,
+          },
+        },
+        503,
+      );
     }
   }
 }
