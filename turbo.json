@@ -1,4 +1,5 @@
 {
+  "globalDependencies": ["tsconfig.base.json", "eslint.config.mjs"],
   "tasks": {
     "dev": {
       "cache": false,
@@ -14,12 +15,14 @@
         "PGDATABASE",
         "PGUSER",
         "PGPASSWORD"
-      ]
+      ],
+      "with": ["@ordelan/api#dev:compile"]
     },
     "@ordelan/worker#dev": {
       "dependsOn": ["build"],
       "cache": false,
-      "persistent": true
+      "persistent": true,
+      "with": ["@ordelan/worker#dev:compile"]
     },
     "lint": {},
     "typecheck": {
@@ -41,6 +44,11 @@
     },
     "build": {
       "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
+    },
+    "dev:compile": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "persistent": true
     }
   }
 }

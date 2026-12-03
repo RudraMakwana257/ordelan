@@ -44,7 +44,8 @@ Use `docker compose -f infrastructure/compose.yml down` to stop the service and 
 
 In the shell with the exported database variables, run the workspace dev
 command. Turbo builds the API and worker first, starts all six processes,
-and passes the PostgreSQL connection variables to the API task.
+and passes the PostgreSQL connection variables to the API task. The API and
+worker recompile and restart when their TypeScript source changes.
 
 ```sh
 pnpm dev
