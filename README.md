@@ -38,7 +38,8 @@ docker compose -f infrastructure/compose.yml exec -T db \
   -c "SELECT extname, extversion FROM pg_extension WHERE extname IN ('postgis', 'btree_gist') ORDER BY extname"
 ```
 
-The Compose healthcheck authenticates over TCP as `ordelan_probe`. A retained
+The Compose healthcheck connects to the `db` service over TCP and authenticates
+as `ordelan_probe`. A retained
 volume keeps the passwords from its first initialization. If Compose reports an
 unhealthy database after changing the password variables, restore the original
 `ORDELAN_LOCAL_DB_ADMIN_PASSWORD` and `ORDELAN_LOCAL_DB_APP_PASSWORD`, set
