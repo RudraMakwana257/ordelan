@@ -56,6 +56,22 @@ After initialization, export `PGPASSWORD="$ORDELAN_LOCAL_DB_APP_PASSWORD"` in
 the API startup shell and restart any running API process so it uses the fresh
 probe password.
 
+New local volumes revoke public database access to `postgres` and
+`template1`. The probe can connect to `ordelan_local`; PostgreSQL disables
+connections to `template0` by default. The integration suite uses the local
+bootstrap login to create `ordelan_readiness_fixture`, grant the probe access
+only to that fixture, and drop it after the wrong-database readiness test.
+
+PostgreSQL runs the bootstrap script only on first initialization. To apply
+the default database restrictions to an existing local volume while preserving
+its data, use the original Compose credentials and run:
+
+```sh
+docker compose -f infrastructure/compose.yml exec -T db \
+  psql -X -v ON_ERROR_STOP=1 -U ordelan_bootstrap -d ordelan_local \
+  -c 'REVOKE CONNECT ON DATABASE postgres, template1 FROM PUBLIC'
+```
+
 ## Run the shells
 
 In the shell with the exported database variables, run the workspace dev

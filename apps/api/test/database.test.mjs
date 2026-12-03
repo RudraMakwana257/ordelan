@@ -29,6 +29,19 @@ test("local PostgreSQL supports both extensions and the API is ready", async () 
   assert.deepEqual(ready.json(), { status: "ok" });
 });
 
+test("probe login is denied on unused default databases", async (t) => {
+  for (const database of ["postgres", "template1"]) {
+    await t.test(database, async () => {
+      const db = new Client({ database, connectionTimeoutMillis: 1000 });
+      try {
+        await assert.rejects(db.connect(), { code: "42501" });
+      } finally {
+        await db.end();
+      }
+    });
+  }
+});
+
 test("readiness rejects authenticated connections using the wrong identity", async (t) => {
   const bootstrapPassword = process.env.ORDELAN_LOCAL_DB_ADMIN_PASSWORD;
   assert.ok(bootstrapPassword, "Set the local Compose bootstrap password");
@@ -41,7 +54,31 @@ test("readiness rejects authenticated connections using the wrong identity", asy
   });
 
   await t.test("probe login against a different database", async () => {
-    await assertConnectionRejected({ PGDATABASE: "postgres" });
+    const bootstrap = new Client({
+      user: "ordelan_bootstrap",
+      password: bootstrapPassword,
+      connectionTimeoutMillis: 1000,
+    });
+    await bootstrap.connect();
+
+    try {
+      await bootstrap.query("CREATE DATABASE ordelan_readiness_fixture");
+      try {
+        await bootstrap.query(
+          "REVOKE CONNECT ON DATABASE ordelan_readiness_fixture FROM PUBLIC",
+        );
+        await bootstrap.query(
+          "GRANT CONNECT ON DATABASE ordelan_readiness_fixture TO ordelan_probe",
+        );
+        await assertConnectionRejected({
+          PGDATABASE: "ordelan_readiness_fixture",
+        });
+      } finally {
+        await bootstrap.query("DROP DATABASE ordelan_readiness_fixture");
+      }
+    } finally {
+      await bootstrap.end();
+    }
   });
 });
 

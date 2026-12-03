@@ -35,7 +35,7 @@ configs:
       psql -v ON_ERROR_STOP=1 --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" <<'SQL'
       \getenv app_password ORDELAN_LOCAL_DB_APP_PASSWORD
       CREATE EXTENSION IF NOT EXISTS btree_gist;
-      REVOKE CONNECT ON DATABASE ordelan_local FROM PUBLIC;
+      REVOKE CONNECT ON DATABASE ordelan_local, postgres, template1 FROM PUBLIC;
       CREATE ROLE ordelan_probe LOGIN PASSWORD :'app_password';
       GRANT CONNECT ON DATABASE ordelan_local TO ordelan_probe;
       SQL
