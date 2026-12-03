@@ -22,7 +22,7 @@
       "sandbox": {
         "resources": {
           "cpus": 2,
-          "memoryGb": 3
+          "memoryGb": 6
         },
         "allow": [
           "nextjs.org",
@@ -54,7 +54,7 @@
       "sandbox": {
         "resources": {
           "cpus": 2,
-          "memoryGb": 3
+          "memoryGb": 6
         },
         "allow": [
           "nextjs.org",
@@ -86,7 +86,7 @@
       "sandbox": {
         "resources": {
           "cpus": 2,
-          "memoryGb": 3
+          "memoryGb": 6
         },
         "allow": [
           "nextjs.org",
