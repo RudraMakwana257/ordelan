@@ -52,6 +52,9 @@ retain its data. If the original credentials are unavailable and the isolated
 database is disposable, explicitly run
 `docker compose -f infrastructure/compose.yml down -v` before initializing
 with fresh local credentials. This reset deletes all data in the local volume.
+After initialization, export `PGPASSWORD="$ORDELAN_LOCAL_DB_APP_PASSWORD"` in
+the API startup shell and restart any running API process so it uses the fresh
+probe password.
 
 ## Run the shells
 
