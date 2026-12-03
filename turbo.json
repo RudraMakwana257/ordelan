@@ -38,7 +38,8 @@
         "PGPORT",
         "PGDATABASE",
         "PGUSER",
-        "PGPASSWORD"
+        "PGPASSWORD",
+        "ORDELAN_LOCAL_DB_ADMIN_PASSWORD"
       ],
       "dependsOn": ["build"]
     },

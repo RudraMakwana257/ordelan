@@ -26,7 +26,16 @@ export class DatabaseProbe implements OnApplicationShutdown {
   }
 
   async check() {
-    await this.pool.query("SELECT 1");
+    const result = await this.pool.query<{ ready: boolean }>(
+      `SELECT current_database() = $1
+          AND session_user = $2
+          AND current_user = $2 AS ready`,
+      ["ordelan_local", "ordelan_probe"],
+    );
+
+    if (result.rows[0]?.ready !== true) {
+      throw new Error("Unexpected database probe identity");
+    }
   }
 
   async onApplicationShutdown() {
