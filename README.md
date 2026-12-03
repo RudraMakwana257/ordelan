@@ -42,17 +42,16 @@ Use `docker compose -f infrastructure/compose.yml down` to stop the service and 
 
 ## Run the shells
 
-Build the backend first. Start each process in its own terminal. The API terminal needs the exported `PG*` variables.
+In the shell with the exported database variables, run the workspace dev
+command. Turbo builds the API and worker first, starts all six processes,
+and passes the PostgreSQL connection variables to the API task.
 
 ```sh
-pnpm --filter @ordelan/api --filter @ordelan/worker build
-pnpm --filter @ordelan/api start
-pnpm --filter @ordelan/worker start
-pnpm --filter @ordelan/marketing-web dev
-pnpm --filter @ordelan/admin-web dev
-pnpm --filter @ordelan/customer-mobile dev
-pnpm --filter @ordelan/partner-mobile dev
+pnpm dev
 ```
+
+For a single app, use `pnpm dev --filter=@ordelan/<app>` from the workspace
+root. Use a separate terminal for a second app.
 
 | Surface         | Local entry point                                                         |
 | --------------- | ------------------------------------------------------------------------- |

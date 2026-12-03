@@ -4,6 +4,23 @@
       "cache": false,
       "persistent": true
     },
+    "@ordelan/api#dev": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": [
+        "PGHOST",
+        "PGPORT",
+        "PGDATABASE",
+        "PGUSER",
+        "PGPASSWORD"
+      ]
+    },
+    "@ordelan/worker#dev": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "persistent": true
+    },
     "lint": {},
     "typecheck": {
       "cache": false
