@@ -1,0 +1,64 @@
+name: Local foundation CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      EXPO_NO_TELEMETRY: "1"
+      EXPO_OFFLINE: "1"
+      TURBO_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Scan repository history for secrets
+        shell: bash
+        run: |
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          cd "$scratch"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            --output gitleaks.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz' | sha256sum --check
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks version
+          ./gitleaks git --redact --no-banner "$GITHUB_WORKSPACE"
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          standalone: true
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: |
+          node --version
+          pnpm --version
+          pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm format:check
+      - run: pnpm test
+      - run: pnpm build
+      - name: Exercise local PostgreSQL
+        shell: bash
+        run: |
+          export ORDELAN_LOCAL_DB_ADMIN_PASSWORD="$(openssl rand -hex 24)"
+          export ORDELAN_LOCAL_DB_APP_PASSWORD="$(openssl rand -hex 24)"
+          trap 'docker compose -f infrastructure/compose.yml down -v' EXIT
+          docker compose -f infrastructure/compose.yml up -d --wait
+          export PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=ordelan_local PGUSER=ordelan_probe
+          export PGPASSWORD="$ORDELAN_LOCAL_DB_APP_PASSWORD"
+          pnpm test:integration
+      - run: pnpm audit --audit-level high

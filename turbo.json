@@ -1,0 +1,55 @@
+{
+  "globalDependencies": ["tsconfig.base.json", "eslint.config.mjs"],
+  "tasks": {
+    "dev": {
+      "cache": false,
+      "persistent": true
+    },
+    "@ordelan/api#dev": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": [
+        "PGHOST",
+        "PGPORT",
+        "PGDATABASE",
+        "PGUSER",
+        "PGPASSWORD"
+      ],
+      "with": ["@ordelan/api#dev:compile"]
+    },
+    "@ordelan/worker#dev": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "persistent": true,
+      "with": ["@ordelan/worker#dev:compile"]
+    },
+    "lint": {},
+    "typecheck": {
+      "cache": false
+    },
+    "test": {
+      "dependsOn": ["build"]
+    },
+    "test:integration": {
+      "cache": false,
+      "passThroughEnv": [
+        "PGHOST",
+        "PGPORT",
+        "PGDATABASE",
+        "PGUSER",
+        "PGPASSWORD",
+        "ORDELAN_LOCAL_DB_ADMIN_PASSWORD"
+      ],
+      "dependsOn": ["build"]
+    },
+    "build": {
+      "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
+    },
+    "dev:compile": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "persistent": true
+    }
+  }
+}
