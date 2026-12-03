@@ -38,7 +38,19 @@ docker compose -f infrastructure/compose.yml exec -T db \
   -c "SELECT extname, extversion FROM pg_extension WHERE extname IN ('postgis', 'btree_gist') ORDER BY extname"
 ```
 
-Use `docker compose -f infrastructure/compose.yml down` to stop the service and retain its data. Add `-v` only to discard the isolated local database and initialize fresh credentials on the next start.
+The Compose healthcheck authenticates over TCP as `ordelan_probe`. A retained
+volume keeps the passwords from its first initialization. If Compose reports an
+unhealthy database after changing the password variables, restore the original
+`ORDELAN_LOCAL_DB_ADMIN_PASSWORD` and `ORDELAN_LOCAL_DB_APP_PASSWORD`, set
+`PGPASSWORD` from the original probe password, and rerun
+`docker compose -f infrastructure/compose.yml up -d --wait`. Restart any
+running API process with the restored `PGPASSWORD`.
+
+Use `docker compose -f infrastructure/compose.yml down` to stop the service and
+retain its data. If the original credentials are unavailable and the isolated
+database is disposable, explicitly run
+`docker compose -f infrastructure/compose.yml down -v` before initializing
+with fresh local credentials. This reset deletes all data in the local volume.
 
 ## Run the shells
 
