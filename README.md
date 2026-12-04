@@ -28,10 +28,15 @@ In a shell at the repository root, generate local-only credentials. Save them ou
 ```sh
 export ORDELAN_LOCAL_DB_ADMIN_PASSWORD="$(openssl rand -hex 24)"
 export ORDELAN_LOCAL_DB_APP_PASSWORD="$(openssl rand -hex 24)"
+export ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD="$(openssl rand -hex 24)"
+export ORDELAN_LOCAL_DB_RUNTIME_PASSWORD="$(openssl rand -hex 24)"
 export PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=ordelan_local PGUSER=ordelan_probe
 export PGPASSWORD="$ORDELAN_LOCAL_DB_APP_PASSWORD"
 
 docker compose -f infrastructure/compose.yml up -d --wait
+export DATABASE_MIGRATION_URL="postgresql://ordelan_migrator:${ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD}@127.0.0.1:55432/ordelan_local"
+export DATABASE_URL="postgresql://ordelan_runtime:${ORDELAN_LOCAL_DB_RUNTIME_PASSWORD}@127.0.0.1:55432/ordelan_local"
+pnpm db:migrate
 docker compose -f infrastructure/compose.yml exec -T db \
   psql -U ordelan_bootstrap -d ordelan_local \
   -c 'SHOW server_version' \
@@ -39,8 +44,12 @@ docker compose -f infrastructure/compose.yml exec -T db \
 ```
 
 The Compose healthcheck connects to the `db` service over TCP and authenticates
-as `ordelan_probe`. A retained
-volume keeps the passwords from its first initialization. If Compose reports an
+as the health-only `ordelan_probe`. `ordelan_migrator` owns the application and
+migration schemas; `ordelan_runtime` has application-schema usage and receives
+object grants only when a reviewed migration names them. It cannot create
+schemas, run DDL, or read the migration journal. Keep the admin, probe, runtime
+and migration URLs in separate shells/processes. A retained volume keeps the
+passwords and role setup from its first initialization. If Compose reports an
 unhealthy database after changing the password variables, restore the original
 `ORDELAN_LOCAL_DB_ADMIN_PASSWORD` and `ORDELAN_LOCAL_DB_APP_PASSWORD`, set
 `PGPASSWORD` from the original probe password, and rerun
@@ -61,6 +70,46 @@ New local volumes revoke public database access to `postgres` and
 connections to `template0` by default. The integration suite uses the local
 bootstrap login to create `ordelan_readiness_fixture`, grant the probe access
 only to that fixture, and drop it after the wrong-database readiness test.
+
+Compose bootstrap scripts run only for a fresh data volume. For an existing
+T01 volume, keep the data and run this one-time provisioning as the local
+bootstrap login, setting the new password variables first. It creates the
+roles/schemas when absent and refreshes their local passwords and grants:
+
+```sh
+docker compose -f infrastructure/compose.yml exec -T \
+  -e ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD \
+  -e ORDELAN_LOCAL_DB_RUNTIME_PASSWORD db \
+  sh -c 'psql -X -v ON_ERROR_STOP=1 -U ordelan_bootstrap -d ordelan_local' <<'SQL'
+\getenv migrator_password ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD
+\getenv runtime_password ORDELAN_LOCAL_DB_RUNTIME_PASSWORD
+SELECT format('CREATE ROLE ordelan_migrator LOGIN PASSWORD %L', :'migrator_password')
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ordelan_migrator') \gexec
+SELECT format('ALTER ROLE ordelan_migrator LOGIN PASSWORD %L', :'migrator_password') \gexec
+SELECT format('CREATE ROLE ordelan_runtime LOGIN PASSWORD %L', :'runtime_password')
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ordelan_runtime') \gexec
+SELECT format('ALTER ROLE ordelan_runtime LOGIN PASSWORD %L', :'runtime_password') \gexec
+GRANT CONNECT ON DATABASE ordelan_local TO ordelan_migrator, ordelan_runtime;
+GRANT CREATE ON DATABASE ordelan_local TO ordelan_migrator;
+CREATE SCHEMA IF NOT EXISTS ordelan AUTHORIZATION ordelan_migrator;
+CREATE SCHEMA IF NOT EXISTS ordelan_meta AUTHORIZATION ordelan_migrator;
+ALTER SCHEMA ordelan OWNER TO ordelan_migrator;
+ALTER SCHEMA ordelan_meta OWNER TO ordelan_migrator;
+REVOKE ALL ON SCHEMA ordelan, ordelan_meta FROM PUBLIC;
+GRANT USAGE ON SCHEMA ordelan TO ordelan_runtime;
+SQL
+```
+
+This changes local role/schema metadata and grants; it does not drop or rewrite
+application data. Then export the two URLs shown above and run `pnpm db:migrate`
+twice to verify the retained journal.
+
+`pnpm contracts:generate` rebuilds the API, generates
+`packages/contracts/openapi.json` from Nest route metadata, then generates
+`packages/api-client/src/schema.d.ts` from that artifact. `pnpm contracts:check`
+checks both outputs without rewriting them. The contract contains only the two
+health GET routes. The client package contains generated types, not a database
+or server dependency.
 
 PostgreSQL runs the bootstrap script only on first initialization. To apply
 the default database restrictions to an existing local volume while preserving
@@ -107,9 +156,9 @@ Use an Android emulator with an Expo Go runtime compatible with SDK 58. Connect 
 | `pnpm test`             | API liveness and controlled readiness failure                                              |
 | `pnpm test:integration` | PostgreSQL version and extensions plus API readiness, using the local database setup above |
 | `pnpm build`            | Backend compilation, Next builds, and Android bundle exports                               |
-| `pnpm contracts:check`  | Pending canonical OpenAPI and generated SDK in T02                                         |
-| `pnpm boundaries:check` | Pending shared packages and business module interfaces                                     |
+| `pnpm contracts:check`  | OpenAPI route artifact and generated SDK drift check                                       |
+| `pnpm boundaries:check` | UI/server/database and generated SDK dependency boundaries                                 |
 
 The worker shell maintains a process and handles shutdown. It will connect to the job store when the queue and its lifecycle are implemented.
 
-See [ADR-003](docs/decisions/ADR-003-foundation-stack-and-preview.md) for the local stack and pending Gate B evidence.
+See [ADR-003](docs/decisions/ADR-003-foundation-stack-and-preview.md) for the local stack and [ADR-004](docs/decisions/ADR-004-local-migrations-and-contracts.md) for migrations, role grants, contract generation and pending Gate B evidence.

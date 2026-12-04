@@ -1,0 +1,12 @@
+{
+  "name": "@ordelan/database",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "migrate": "node src/migrate.mjs"
+  },
+  "dependencies": {
+    "drizzle-orm": "0.45.4",
+    "pg": "8.18.0"
+  }
+}
