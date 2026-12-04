@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Pilot walkthrough</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --background: #eeeee7;
+      --surface: #fffefa;
+      --ink: #202923;
+      --muted: #48594f;
+      --line: #ccd3c8;
+      --action: #184d3d;
+      --accent: #e5f0e8;
+      --warning: #fff2d7;
+      --focus: #984512;
+      font-family: system-ui, "Noto Sans Devanagari", "Noto Sans Gujarati", sans-serif;
+      line-height: 1.6;
+      color: var(--ink);
+      background: var(--background);
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; overflow-wrap: anywhere; }
+
+    .phone {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      max-width: 28rem;
+      min-height: 100vh;
+      min-height: 100dvh;
+      margin-inline: auto;
+      background: var(--surface);
+      border-inline: 1px solid var(--line);
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: .25rem .75rem;
+      padding: .75rem 1.25rem;
+      border-bottom: 1px solid var(--line);
+      background: #f8f8f1;
+      color: var(--muted);
+    }
+
+    header label { font-weight: 650; }
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      padding: 1.5rem 1.25rem 2rem;
+    }
+
+    main:has(.tabs) { padding-bottom: 1rem; }
+    h1 { margin: 0 0 1.25rem; font-size: 1.65rem; line-height: 1.4; }
+    h1:focus { outline: none; }
+    p { margin: 0 0 1rem; }
+
+    button, select {
+      min-height: 48px;
+      max-width: 100%;
+      font: inherit;
+      color: inherit;
+      border: 1px solid var(--line);
+      border-radius: .65rem;
+      background: var(--surface);
+      padding: .55rem .85rem;
+    }
+
+    button {
+      width: 100%;
+      text-align: start;
+      cursor: pointer;
+      font-weight: 650;
+    }
+
+    button:hover { border-color: var(--action); background: var(--accent); }
+    button.primary { color: white; border-color: var(--action); background: var(--action); }
+    button.primary:hover { background: #103b2e; }
+    :is(button, select, input):focus-visible,
+    .choice:focus-within { outline: 3px solid var(--focus); outline-offset: 3px; }
+
+    #restart {
+      width: auto;
+      color: var(--action);
+      border-color: transparent;
+      background: transparent;
+    }
+
+    .tabs {
+      display: flex;
+      gap: .65rem;
+      margin-top: auto;
+      padding-top: .75rem;
+      border-top: 1px solid var(--line);
+    }
+
+    .actions:has(+ .tabs) { margin-bottom: 1.25rem; }
+    .tabs > * { flex: 1; text-align: center; }
+    .tabs [aria-current] { padding: .55rem .85rem; font-weight: 700; color: var(--action); }
+    .actions, .choices { display: grid; gap: .65rem; }
+    .actions { margin-top: 1.25rem; }
+    .panel { padding: .85rem 1rem; border: 1px solid var(--line); border-radius: .7rem; }
+    .panel.notice { background: var(--warning); }
+    .panel.success { background: var(--accent); }
+    fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+    legend { margin-bottom: .5rem; padding: 0; }
+    .choice { display: flex; gap: .65rem; align-items: center; font-weight: 650; }
+    .choice input { margin: 0; flex: none; accent-color: var(--action); }
+  </style>
+</head>
+<body>
+  <div class="phone">
+    <header>
+      <div>
+        <label for="locale" id="locale-label">Language</label>
+        <select id="locale">
+          <option value="en" lang="en">English</option>
+          <option value="hi" lang="hi">हिन्दी</option>
+          <option value="gu" lang="gu">ગુજરાતી</option>
+          <option value="hi-Latn" lang="hi-Latn">Hinglish</option>
+          <option value="gu-Latn" lang="gu-Latn">Gujlish</option>
+        </select>
+      </div>
+      <button type="button" id="restart" hidden>Walkthrough</button>
+    </header>
+    <main id="screen"></main>
+  </div>
+
+  <script>
+    "use strict";
+
+    const locales = ["en", "hi", "gu", "hi-Latn", "gu-Latn"];
+
+    // Display values and five-column scenario copy from ../localization/gate-a-prototype-copy.md.
+    const fixture = {
+      "basePrice": "₹600",
+      "baseMinutes": "30",
+      "inspectionFee": "₹250",
+      "requestedTime": "10:00",
+      "confirmationDeadline": "09:00",
+      "estimatedNet": "₹500",
+      "offerExpiry": "09:00",
+      "extraPrice": "₹150",
+      "extraMinutes": "15",
+      "proposedTotal": "₹750",
+      "proposedMinutes": "45"
+    };
+
+    const copy = {
+      fixed: [
+        "Adjust cabinet hinge · {basePrice} · {baseMinutes} min",
+        "कैबिनेट का कब्ज़ा ठीक करना · {basePrice} · {baseMinutes} मिनट",
+        "કબાટનો મિજાગરો ગોઠવવો · {basePrice} · {baseMinutes} મિનિટ",
+        "Cabinet ka hinge theek karna · {basePrice} · {baseMinutes} min",
+        "Kabat no hinge gothavvo · {basePrice} · {baseMinutes} min",
+      ],
+      inspection: [
+        "Inspection visit · {inspectionFee}. If a repair is needed, you'll get a separate quote.",
+        "जाँच की विज़िट · {inspectionFee}। मरम्मत की ज़रूरत हुई तो उसका खर्च अलग से बताया जाएगा।",
+        "તપાસ માટેની મુલાકાત · {inspectionFee}. સમારકામની જરૂર પડશે તો તેનો ભાવ અલગથી જણાવાશે.",
+        "Jaanch ki visit · {inspectionFee}. Repair ki zaroorat hui to uska quote alag milega.",
+        "Check karva mate visit · {inspectionFee}. Repair ni jarur padse to eno quote alag malse.",
+      ],
+      request: [
+        "Request {requestedTime}",
+        "{requestedTime} का समय माँगें",
+        "{requestedTime} નો સમય માગો",
+        "{requestedTime} ka slot request karein",
+        "{requestedTime} no slot request karo",
+      ],
+      pending: [
+        "Requested time · {requestedTime}. Confirmation pending. Confirmation deadline · {confirmationDeadline}.",
+        "माँगा गया समय · {requestedTime}। पुष्टि बाकी है। पुष्टि की आखिरी समय-सीमा · {confirmationDeadline}।",
+        "માગેલો સમય · {requestedTime}. પુષ્ટિ બાકી છે. પુષ્ટિની છેલ્લી સમયમર્યાદા · {confirmationDeadline}.",
+        "{requestedTime} ka slot request kiya hai. Confirmation baaki hai. Confirmation ki deadline · {confirmationDeadline}.",
+        "{requestedTime} no slot request karyo chhe. Confirmation baki chhe. Confirmation ni deadline · {confirmationDeadline}.",
+      ],
+      confirmed: [
+        "Booking confirmed for {requestedTime}.",
+        "{requestedTime} की बुकिंग पक्की है।",
+        "{requestedTime} ની બુકિંગ પાકી છે.",
+        "{requestedTime} ki booking pakki hai.",
+        "{requestedTime} ni booking pakki chhe.",
+      ],
+      closed: [
+        "Request closed without confirmation.",
+        "पुष्टि के बिना अनुरोध बंद हो गया।",
+        "પુષ્ટિ વગર વિનંતી બંધ થઈ ગઈ.",
+        "Confirmation ke bina request band ho gayi.",
+        "Confirmation vagar request bandh thai gai.",
+      ],
+      otherTimes: [
+        "See other times",
+        "दूसरे समय देखें",
+        "બીજા સમય જુઓ",
+        "Doosre slots dekhein",
+        "Bija slots juo",
+      ],
+      delayed: [
+        "Still waiting for the code? Check your email and spam folder.",
+        "कोड अभी तक नहीं आया? ईमेल और स्पैम फ़ोल्डर देखें।",
+        "કોડ હજુ આવ્યો નથી? ઈમેલ અને સ્પામ ફોલ્ડર તપાસો.",
+        "Code abhi tak nahi aaya? Email aur spam folder check karein.",
+        "Code haju aavyo nathi? Email ane spam folder check karo.",
+      ],
+      resend: [
+        "Send a new code",
+        "नया कोड भेजें",
+        "નવો કોડ મોકલો",
+        "Naya code bhejein",
+        "Navo code moklo",
+      ],
+      offer: [
+        "Adjust cabinet hinge · {baseMinutes} min. Estimated take-home pay {estimatedNet}. Offer ends at {offerExpiry}. Only the approximate area is shown before acceptance.",
+        "कैबिनेट का कब्ज़ा ठीक करना · {baseMinutes} मिनट। कटौती के बाद अनुमानित कमाई {estimatedNet}। ऑफ़र {offerExpiry} पर खत्म होगा। स्वीकार करने से पहले सिर्फ़ आसपास का इलाका दिखेगा।",
+        "કબાટનો મિજાગરો ગોઠવવો · {baseMinutes} મિનિટ. કપાત પછી અંદાજિત કમાણી {estimatedNet}. ઑફર {offerExpiry} વાગ્યે પૂરી થશે. સ્વીકારતાં પહેલાં માત્ર અંદાજિત વિસ્તાર દેખાશે.",
+        "Cabinet ka hinge theek karna · {baseMinutes} min. Katauti ke baad lagbhag {estimatedNet} milenge. Offer {offerExpiry} par khatam hoga. Accept karne se pehle sirf aas-paas ka area dikhega.",
+        "Kabat no hinge gothavvo · {baseMinutes} min. Kapaat pachhi andaje {estimatedNet} malse. Offer {offerExpiry} vage puro thase. Accept karta pahela fakt andajit area dekhase.",
+      ],
+      accept: [
+        "Accept job",
+        "काम स्वीकार करें",
+        "કામ સ્વીકારો",
+        "Job accept karein",
+        "Job accept karo",
+      ],
+      expired: [
+        "Offer expired. You can no longer accept this job.",
+        "ऑफ़र खत्म हो गया। अब आप यह काम स्वीकार नहीं कर सकते।",
+        "ઑફર પૂરી થઈ ગઈ. હવે તમે આ કામ સ્વીકારી શકતા નથી.",
+        "Offer khatam ho gaya. Ab aap ye job accept nahi kar sakte.",
+        "Offer puro thai gayo. Have tame aa job accept kari shakta nathi.",
+      ],
+      accepted: [
+        "Job accepted. View job details for the address.",
+        "आपने काम स्वीकार कर लिया है। पते के लिए काम की जानकारी देखें।",
+        "તમે કામ સ્વીકારી લીધું છે. સરનામા માટે કામની વિગતો જુઓ.",
+        "Aapne job accept kar li hai. Address ke liye job details dekhein.",
+        "Tame job accept kari lidhi chhe. Address mate job ni details juo.",
+      ],
+      extra: [
+        "Also adjust the handle · +{extraPrice} · +{extraMinutes} min. Proposed total · {proposedTotal} · {proposedMinutes} min. Waiting for your approval.",
+        "हैंडल भी ठीक करना · +{extraPrice} · +{extraMinutes} मिनट। प्रस्तावित कुल · {proposedTotal} · {proposedMinutes} मिनट। आपकी मंज़ूरी बाकी है।",
+        "હેન્ડલ પણ ગોઠવવું · +{extraPrice} · +{extraMinutes} મિનિટ. સૂચવેલ કુલ · {proposedTotal} · {proposedMinutes} મિનિટ. તમારી મંજૂરી બાકી છે.",
+        "Handle bhi theek karna · +{extraPrice} · +{extraMinutes} min. Naya proposed total · {proposedTotal} · {proposedMinutes} min. Aapki approval baaki hai.",
+        "Handle pan gothavvo · +{extraPrice} · +{extraMinutes} min. Suchavel total · {proposedTotal} · {proposedMinutes} min. Tamari manjoori baki chhe.",
+      ],
+      approve: [
+        "Approve extra work · {proposedTotal} total · {proposedMinutes} min",
+        "अतिरिक्त काम मंज़ूर करें · कुल {proposedTotal} · {proposedMinutes} मिनट",
+        "વધારાનું કામ મંજૂર કરો · કુલ {proposedTotal} · {proposedMinutes} મિનિટ",
+        "Extra kaam approve karein · total {proposedTotal} · {proposedMinutes} min",
+        "Vadharanu kaam approve karo · total {proposedTotal} · {proposedMinutes} min",
+      ],
+      conflict: [
+        "The extra time overlaps the partner's next job. Only the cabinet hinge adjustment remains booked · {basePrice} · {baseMinutes} min.",
+        "बढ़ा हुआ समय पार्टनर के अगले काम से टकराता है। बस कैबिनेट का कब्ज़ा ठीक करने की बुकिंग है · {basePrice} · {baseMinutes} मिनट।",
+        "વધારાનો સમય પાર્ટનરના પછીના કામ સાથે અથડાય છે. ફક્ત કબાટનો મિજાગરો ગોઠવવાનું કામ બુક છે · {basePrice} · {baseMinutes} મિનિટ.",
+        "Extra time partner ki agli job se takra raha hai. Sirf cabinet ka hinge theek karna booked hai · {basePrice} · {baseMinutes} min.",
+        "Vadharano samay partner na pachhina kaam sathe athday chhe. Fakt kabat no hinge gothavvanu kaam booked chhe · {basePrice} · {baseMinutes} min.",
+      ],
+      askSupport: [
+        "Ask support about another visit",
+        "दूसरी विज़िट के लिए सहायता टीम से पूछें",
+        "બીજી મુલાકાત માટે સહાય ટીમને પૂછો",
+        "Doosri visit ke liye support se poochhein",
+        "Biji visit mate support ne puchho",
+      ],
+      completed: [
+        "Work marked complete. Payment of {basePrice} is still pending.",
+        "काम पूरा दर्ज हो गया है। {basePrice} का भुगतान अभी बाकी है।",
+        "કામ પૂરું થયાનું નોંધાયું છે. {basePrice} ની ચુકવણી હજુ બાકી છે.",
+        "Kaam complete mark ho gaya hai. {basePrice} ki payment abhi pending hai.",
+        "Kaam complete tarike mark thayu chhe. {basePrice} nu payment haju pending chhe.",
+      ],
+      checkPayment: [
+        "Check payment status",
+        "भुगतान की स्थिति देखें",
+        "ચુકવણીની સ્થિતિ જુઓ",
+        "Payment status dekhein",
+        "Payment status juo",
+      ],
+      verified: [
+        "Payment verified and recorded · {basePrice}.",
+        "{basePrice} का भुगतान जाँचकर दर्ज कर लिया गया है।",
+        "{basePrice} ની ચુકવણી ચકાસીને નોંધાઈ છે.",
+        "{basePrice} ki payment verify karke record ho gayi hai.",
+        "{basePrice} nu payment verify kari ne record thayu chhe.",
+      ],
+      viewPayment: [
+        "View payment record",
+        "भुगतान का रिकॉर्ड देखें",
+        "ચુકવણીની નોંધ જુઓ",
+        "Payment record dekhein",
+        "Payment record juo",
+      ],
+      noShow: [
+        "Partner didn't arrive",
+        "पार्टनर नहीं आए",
+        "પાર્ટનર આવ્યા નહીં",
+        "Partner nahi aaye",
+        "Partner na aavya",
+      ],
+      incomplete: [
+        "Work is incomplete",
+        "काम अधूरा है",
+        "કામ અધૂરું છે",
+        "Kaam adhoora hai",
+        "Kaam adhuru chhe",
+      ],
+      sendReport: [
+        "Send report to support",
+        "सहायता टीम को शिकायत भेजें",
+        "સહાય ટીમને ફરિયાદ મોકલો",
+        "Support ko report bhejein",
+        "Support ne report moklo",
+      ],
+      offline: [
+        "You're offline. Your report wasn't sent. Connect to the internet and try again.",
+        "इंटरनेट कनेक्शन नहीं है। आपकी शिकायत नहीं भेजी गई। इंटरनेट से जुड़कर फिर कोशिश करें।",
+        "ઇન્ટરનેટ ચાલુ નથી. તમારી ફરિયાદ મોકલાઈ નથી. ઇન્ટરનેટ સાથે જોડાઈને ફરી પ્રયાસ કરો.",
+        "Internet connection nahi hai. Aapki report nahi bheji gayi. Internet se judkar phir koshish karein.",
+        "Internet connection nathi. Tamari report moklai nathi. Internet sathe jodai ne fari try karo.",
+      ],
+      received: [
+        "Support received your report.",
+        "सहायता टीम को आपकी शिकायत मिल गई है।",
+        "સહાય ટીમને તમારી ફરિયાદ મળી ગઈ છે.",
+        "Support ko aapki report mil gayi hai.",
+        "Support ne tamari report mali gai chhe.",
+      ],
+    };
+
+    // Study navigation and transitions. These additions are draft language-review copy.
+    const labels = {
+      language: ["Language", "भाषा", "ભાષા", "Bhasha", "Bhasha"],
+      hub: ["Walkthrough", "अभ्यास", "અભ્યાસ", "Practice", "Practice"],
+      homeEntry: ["Catalogue from Home", "होम से सेवाएँ", "હોમ પરથી સેવાઓ", "Home se services", "Home parthi services"],
+      servicesEntry: ["Catalogue from Services", "सेवाएँ टैब से सेवाएँ", "સેવાઓ ટૅબ પરથી સેવાઓ", "Services tab se catalogue", "Services tab parthi catalogue"],
+      home: ["Home", "होम", "હોમ", "Home", "Home"],
+      services: ["Services", "सेवाएँ", "સેવાઓ", "Services", "Services"],
+      browse: ["Browse services", "सेवाएँ देखें", "સેવાઓ જુઓ", "Services dekhein", "Services juo"],
+      carpenter: ["Carpenter services", "बढ़ई की सेवाएँ", "સુથારની સેવાઓ", "Carpenter ki services", "Suthar ni services"],
+      booking: ["Booking request", "बुकिंग का अनुरोध", "બુકિંગની વિનંતી", "Booking request", "Booking request"],
+      checkBooking: ["Check request status", "अनुरोध की स्थिति देखें", "વિનંતીની સ્થિતિ જુઓ", "Request ka status dekhein", "Request nu status juo"],
+      afterDeadline: ["Check after {confirmationDeadline}", "{confirmationDeadline} के बाद देखें", "{confirmationDeadline} પછી જુઓ", "{confirmationDeadline} ke baad dekhein", "{confirmationDeadline} pachhi juo"],
+      alternatives: ["Other times", "दूसरे समय", "બીજા સમય", "Doosre slots", "Bija slots"],
+      noAlternatives: ["This walkthrough shows one time only.", "इस अभ्यास में सिर्फ़ एक समय दिखाया गया है।", "આ અભ્યાસમાં એક જ સમય બતાવ્યો છે.", "Is practice mein ek hi slot dikhaya gaya hai.", "Aa practice ma ek j slot batavyo chhe."],
+      signIn: ["Partner sign-in", "पार्टनर साइन-इन", "પાર્ટનર સાઇન-ઇન", "Partner sign-in", "Partner sign-in"],
+      sentCode: ["A new code was sent in this example.", "इस उदाहरण में नया कोड भेजा गया है।", "આ ઉદાહરણમાં નવો કોડ મોકલ્યો છે.", "Is example mein naya code bheja gaya hai.", "Aa example ma navo code mokalyo chhe."],
+      gotCode: ["Continue with code", "कोड से आगे बढ़ें", "કોડથી આગળ વધો", "Code se aage badhein", "Code thi aagal vadho"],
+      jobOffer: ["Job offer", "काम का ऑफ़र", "કામની ઑફર", "Job offer", "Job offer"],
+      afterExpiry: ["Check after {offerExpiry}", "{offerExpiry} के बाद देखें", "{offerExpiry} પછી જુઓ", "{offerExpiry} ke baad dekhein", "{offerExpiry} pachhi juo"],
+      extraTitle: ["Extra work", "अतिरिक्त काम", "વધારાનું કામ", "Extra kaam", "Vadharanu kaam"],
+      checkTime: ["Check extra time", "अतिरिक्त समय जाँचें", "વધારાનો સમય તપાસો", "Extra time check karein", "Vadharano samay check karo"],
+      support: ["Support", "सहायता", "સહાય", "Support", "Support"],
+      separateVisit: ["Ask support to discuss a separate visit for the handle.", "हैंडल के लिए अलग विज़िट पर सहायता टीम से बात करें।", "હેન્ડલ માટે અલગ મુલાકાત વિશે સહાય ટીમ સાથે વાત કરો.", "Handle ke liye alag visit ke baare mein support se baat karein.", "Handle mate alag visit vishe support sathe vaat karo."],
+      payment: ["Work and payment", "काम और भुगतान", "કામ અને ચુકવણી", "Kaam aur payment", "Kaam ane payment"],
+      record: ["Payment record", "भुगतान का रिकॉर्ड", "ચુકવણીની નોંધ", "Payment record", "Payment record"],
+      report: ["Report a problem", "समस्या की शिकायत करें", "સમસ્યાની ફરિયાદ કરો", "Problem report karein", "Problem report karo"],
+      reason: ["What happened?", "क्या हुआ?", "શું થયું?", "Kya hua?", "Shu thayu?"],
+      reconnect: ["Reconnect in this example", "इस उदाहरण में फिर से जुड़ें", "આ ઉદાહરણમાં ફરી જોડાઓ", "Is example mein reconnect karein", "Aa example ma reconnect karo"],
+      readyToRetry: ["Connection restored. Try sending your report again.", "इंटरनेट फिर से जुड़ गया है। शिकायत दोबारा भेजें।", "ઇન્ટરનેટ ફરી જોડાયું છે. ફરિયાદ ફરી મોકલો.", "Internet wapas jud gaya hai. Report phir se bhejein.", "Internet fari jodai gayu chhe. Report fari moklo."],
+    };
+
+    const screen = document.querySelector("#screen");
+    const picker = document.querySelector("#locale");
+    const restart = document.querySelector("#restart");
+    let current = "hub";
+    let reportReason;
+    let separateServices = false;
+
+    function translation(key) {
+      const variants = copy[key] ?? labels[key];
+      return variants[locales.indexOf(picker.value)].replace(
+        /\{(\w+)\}/g,
+        (_, name) => fixture[name],
+      );
+    }
+
+    function element(tag, key) {
+      const node = document.createElement(tag);
+      node.textContent = translation(key);
+      return node;
+    }
+
+    // Each action names its destination. Tone reinforces the visible status text.
+    const steps = {
+      hub: {
+        title: "hub",
+        actions: [
+          ["homeEntry", "homeOnly"],
+          ["servicesEntry", "servicesHome"],
+          ["signIn", "delay"],
+          ["extraTitle", "proposal"],
+          ["payment", "completion"],
+          ["report", "report"],
+        ],
+      },
+      homeOnly: { title: "home", actions: [["browse", "catalogue"]] },
+      servicesHome: { title: "home" },
+      catalogue: {
+        title: "carpenter",
+        messages: ["fixed", "inspection"],
+        actions: [["request", "requestPending"]],
+      },
+      requestPending: {
+        title: "booking",
+        messages: ["pending"],
+        tone: "notice",
+        actions: [["checkBooking", "requestConfirmed"], ["afterDeadline", "requestClosed"]],
+      },
+      requestConfirmed: { title: "booking", messages: ["confirmed"], tone: "success" },
+      requestClosed: {
+        title: "booking",
+        messages: ["closed"],
+        tone: "notice",
+        actions: [["otherTimes", "alternatives"]],
+      },
+      alternatives: { title: "alternatives", messages: ["noAlternatives"] },
+      delay: {
+        title: "signIn",
+        messages: ["delayed"],
+        tone: "notice",
+        actions: [["resend", "resent"], ["gotCode", "eligible"]],
+      },
+      resent: {
+        title: "signIn",
+        messages: ["sentCode"],
+        actions: [["gotCode", "eligible"]],
+      },
+      eligible: {
+        title: "jobOffer",
+        messages: ["offer"],
+        actions: [["accept", "jobAccepted"], ["afterExpiry", "jobExpired"]],
+      },
+      jobAccepted: { title: "jobOffer", messages: ["accepted"], tone: "success" },
+      jobExpired: { title: "jobOffer", messages: ["expired"], tone: "notice" },
+      proposal: {
+        title: "extraTitle",
+        messages: ["extra"],
+        actions: [["checkTime", "extraConflict"]],
+      },
+      extraConflict: {
+        title: "extraTitle",
+        messages: ["conflict"],
+        tone: "notice",
+        actions: [["askSupport", "extraSupport"]],
+      },
+      extraSupport: { title: "support", messages: ["separateVisit"] },
+      completion: {
+        title: "payment",
+        messages: ["completed"],
+        tone: "notice",
+        actions: [["checkPayment", "paymentVerified"]],
+      },
+      paymentVerified: {
+        title: "payment",
+        messages: ["verified"],
+        tone: "success",
+        actions: [["viewPayment", "paymentRecord"]],
+      },
+      paymentRecord: { title: "record", messages: ["verified"], tone: "success" },
+      report: { title: "report" },
+      reportOffline: {
+        title: "report",
+        messages: ["offline"],
+        tone: "notice",
+        actions: [["reconnect", "reportRetry"]],
+      },
+      reportRetry: {
+        title: "report",
+        messages: ["readyToRetry"],
+        actions: [["sendReport", "reportReceived"]],
+      },
+      reportReceived: { title: "report", messages: ["received"], tone: "success" },
+    };
+
+    function reportForm() {
+      const form = document.createElement("form");
+      const reasons = document.createElement("fieldset");
+      reasons.append(element("legend", "reason"));
+      const choices = document.createElement("div");
+      choices.className = "choices";
+
+      for (const reason of ["noShow", "incomplete"]) {
+        const label = element("label", reason);
+        label.className = "choice panel";
+        const radio = document.createElement("input");
+        radio.type = "radio";
+        radio.name = "reason";
+        radio.value = reason;
+        radio.required = true;
+        radio.checked = reportReason === reason;
+        radio.addEventListener("change", () => { reportReason = reason; });
+        label.prepend(radio);
+        choices.append(label);
+      }
+
+      reasons.append(choices);
+      const action = document.createElement("div");
+      action.className = "actions";
+      const send = element("button", "sendReport");
+      send.type = "submit";
+      send.className = "primary";
+      action.append(send);
+      form.append(reasons, action);
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        navigate("reportOffline");
+      });
+      return form;
+    }
+
+    function actionButton(key, destination) {
+      const button = element("button", key);
+      button.type = "button";
+      button.addEventListener("click", () => navigate(destination));
+      return button;
+    }
+
+    function catalogueTabs() {
+      const nav = document.createElement("nav");
+      nav.className = "tabs";
+      const selected = element("span", current === "catalogue" ? "services" : "home");
+      selected.setAttribute("aria-current", "page");
+      if (current === "catalogue") {
+        nav.append(actionButton("home", "servicesHome"), selected);
+      } else {
+        nav.append(selected, actionButton("services", "catalogue"));
+      }
+      return nav;
+    }
+
+    function render(moveFocus) {
+      const { title, messages = [], actions = [], tone = "" } = steps[current];
+      document.documentElement.lang = picker.value;
+      document.title = translation("hub");
+      document.querySelector("#locale-label").textContent = translation("language");
+      restart.textContent = translation("hub");
+      restart.hidden = current === "hub";
+
+      const heading = element("h1", title);
+      heading.tabIndex = -1;
+      screen.replaceChildren(heading);
+
+      if (current === "report") screen.append(reportForm());
+      if (current.startsWith("report") && current !== "report" && reportReason) {
+        screen.append(element("p", reportReason));
+      }
+
+      for (const message of messages) {
+        const paragraph = element("p", message);
+        paragraph.className = `panel ${tone}`;
+        screen.append(paragraph);
+      }
+
+      if (actions.length) {
+        const group = document.createElement("div");
+        group.className = "actions";
+        for (const [key, destination] of actions) {
+          const button = actionButton(key, destination);
+          if (group.childElementCount === 0 && current !== "hub") button.className = "primary";
+          group.append(button);
+        }
+        screen.append(group);
+      }
+
+      if (separateServices && ["servicesHome", "catalogue"].includes(current)) {
+        screen.append(catalogueTabs());
+      }
+
+      if (moveFocus) {
+        heading.focus();
+        window.scrollTo(0, 0);
+      }
+    }
+
+    function navigate(destination) {
+      current = destination;
+      if (destination === "servicesHome") separateServices = true;
+      if (destination === "homeOnly") separateServices = false;
+      if (destination === "hub") reportReason = undefined;
+      render(true);
+    }
+
+    picker.addEventListener("change", () => render(false));
+    restart.addEventListener("click", () => navigate("hub"));
+    render(false);
+  </script>
+</body>
+</html>
