@@ -1,8 +1,8 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
-import { isIP } from "node:net";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { parseLocalMigrationUrl } from "./local-url.mjs";
 
 const connectionString = process.env.DATABASE_MIGRATION_URL;
 if (!connectionString) {
@@ -11,7 +11,7 @@ if (!connectionString) {
   );
 }
 
-const databaseUrl = parseLocalDatabaseUrl(connectionString);
+const databaseUrl = parseLocalMigrationUrl(connectionString);
 const client = new pg.Client({
   connectionString: databaseUrl.href,
   connectionTimeoutMillis: 30000,
@@ -51,24 +51,4 @@ try {
   } finally {
     if (connected) await client.end();
   }
-}
-
-function parseLocalDatabaseUrl(value) {
-  let parsed;
-  try {
-    parsed = new URL(value);
-  } catch {
-    throw new Error("DATABASE_MIGRATION_URL must be a valid PostgreSQL URL");
-  }
-  const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  const localHost =
-    host === "localhost" ||
-    (isIP(host) === 4 && host.startsWith("127.")) ||
-    (isIP(host) === 6 && host === "::1");
-  if (!["postgres:", "postgresql:"].includes(parsed.protocol) || !localHost) {
-    throw new Error(
-      "DATABASE_MIGRATION_URL must target localhost or a loopback IP",
-    );
-  }
-  return parsed;
 }

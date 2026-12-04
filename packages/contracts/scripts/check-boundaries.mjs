@@ -60,11 +60,13 @@ for (const root of sourceRoots) {
 }
 
 function boundaryMessages(result) {
-  return result.messages.filter(
-    ({ ruleId }) =>
-      ruleId === "privateImports/no-private-module-imports" ||
-      ruleId === "no-restricted-imports",
-  );
+  return result.messages
+    .filter(
+      ({ ruleId }) =>
+        ruleId === "privateImports/no-private-module-imports" ||
+        ruleId === "no-restricted-imports",
+    )
+    .map((message) => ({ ...message, filePath: result.filePath }));
 }
 
 const actualResults = await eslint.lintFiles(files);
@@ -125,6 +127,30 @@ const fixtures = [
     file: "packages/api-client/src/__boundary_fixture__.ts",
     code: 'import "../../../apps/api/src/private.js";',
     denied: true,
+  },
+  {
+    name: "generated SDK dynamic API package import",
+    file: "packages/api-client/src/__boundary_fixture__.mts",
+    code: 'void import("@ordelan/api");',
+    denied: true,
+  },
+  {
+    name: "generated SDK relative API build import",
+    file: "packages/api-client/src/__boundary_fixture__.tsx",
+    code: 'import "../../../apps/api/dist/private.js";',
+    denied: true,
+  },
+  {
+    name: "relative TypeScript import-equals to API implementation",
+    file: "apps/customer-mobile/app/__boundary_fixture__.cts",
+    code: 'import PrivateApi = require("../../api/dist/private.js"); void PrivateApi;',
+    denied: true,
+  },
+  {
+    name: "allowed relative TypeScript import-equals",
+    file: "apps/customer-mobile/app/__boundary_fixture__.cts",
+    code: 'import Local = require("./local.js"); void Local;',
+    denied: false,
   },
   {
     name: "non-static dynamic import",

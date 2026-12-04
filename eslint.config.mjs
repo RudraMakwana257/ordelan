@@ -11,7 +11,7 @@ const uiRoots = [
   "apps/admin-web",
 ];
 const databasePath = "packages/database";
-const apiPrivatePath = "apps/api/src";
+const apiPrivatePath = "apps/api";
 
 function staticModuleSpecifier(node) {
   if (node?.type === "Literal" && typeof node.value === "string") {
@@ -67,9 +67,8 @@ const privateImportPlugin = {
           const packagePrivate =
             specifier === "@ordelan/database" ||
             specifier.startsWith("@ordelan/database/") ||
-            (isUi &&
-              (specifier === "@ordelan/api" ||
-                specifier.startsWith("@ordelan/api/")));
+            specifier === "@ordelan/api" ||
+            specifier.startsWith("@ordelan/api/");
           let pathPrivate = false;
           if (specifier.startsWith(".") || path.isAbsolute(specifier)) {
             const target = path.resolve(path.dirname(filename), specifier);
@@ -118,6 +117,9 @@ const privateImportPlugin = {
           },
           TSImportType(node) {
             checkSpecifier(node.argument);
+          },
+          TSExternalModuleReference(node) {
+            checkSpecifier(node.expression);
           },
         };
       },

@@ -124,7 +124,8 @@ health GET routes. The client package contains generated types, not a database
 or server dependency.
 
 The migration runner accepts only `localhost` or a literal loopback IP in
-`DATABASE_MIGRATION_URL`. It checks the connected role/database and holds a
+`DATABASE_MIGRATION_URL`, and rejects connection-query options so the PostgreSQL
+parser cannot replace the validated host. It checks the connected role/database and holds a
 database advisory lock on its dedicated session across journal inspection and
 migration execution, so simultaneous invocations serialize before reading the
 journal.

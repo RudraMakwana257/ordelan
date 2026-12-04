@@ -5,6 +5,7 @@ import test from "node:test";
 import { NestFactory } from "@nestjs/core";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
 import { AppModule, DatabaseProbe } from "../dist/app.js";
+import { parseLocalMigrationUrl } from "../../../packages/database/src/local-url.mjs";
 
 const specification = JSON.parse(
   await readFile(
@@ -12,6 +13,19 @@ const specification = JSON.parse(
     "utf8",
   ),
 );
+
+test("migration URL policy accepts the documented form and rejects host overrides without connecting", () => {
+  const documented =
+    "postgresql://ordelan_migrator:synthetic@127.0.0.1:55432/ordelan_local";
+  assert.equal(parseLocalMigrationUrl(documented).href, documented);
+  assert.throws(
+    () =>
+      parseLocalMigrationUrl(
+        "postgresql://ordelan_migrator:synthetic@127.0.0.1:55432/ordelan_local?host=192.0.2.10",
+      ),
+    /must not include connection-query options/,
+  );
+});
 
 test("generated health contract matches the live API routes and success payloads", async () => {
   assert.deepEqual(Object.keys(specification.paths).sort(), [
