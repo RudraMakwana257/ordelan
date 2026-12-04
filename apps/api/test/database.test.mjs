@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:net";
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import process from "node:process";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { resolve } from "node:path";
+import { URL } from "node:url";
 import { NestFactory } from "@nestjs/core";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
 import { Client } from "pg";
@@ -256,17 +258,67 @@ test("migration advisory-lock acquisition times out before migration and retries
   }
 });
 
-test("retained-volume repair restores missing roles and extensions without losing data", async () => {
+test("isolated retained-volume repair restores missing roles and extensions without losing data", async () => {
   const bootstrapPassword = process.env.ORDELAN_LOCAL_DB_ADMIN_PASSWORD;
   assert.ok(bootstrapPassword, "Set ORDELAN_LOCAL_DB_ADMIN_PASSWORD");
-  const bootstrap = new Client({
-    user: "ordelan_bootstrap",
-    password: bootstrapPassword,
-    connectionTimeoutMillis: 1000,
-  });
-  await bootstrap.connect();
-
+  const repositoryRoot = resolve(import.meta.dirname, "../../..");
+  const projectName = `ordelan-recovery-${process.pid}-${Date.now()}`;
+  const recoveryPort = await availableLocalPort();
+  const composeEnvironment = {
+    ...process.env,
+    ORDELAN_LOCAL_DB_HOST_PORT: String(recoveryPort),
+  };
+  const composeArgs = [
+    "compose",
+    "-f",
+    "infrastructure/compose.yml",
+    "-p",
+    projectName,
+  ];
+  let bootstrap;
+  let bootstrapConnected = false;
   try {
+    const started = spawnSync(
+      "docker",
+      [...composeArgs, "up", "-d", "--wait"],
+      {
+        cwd: repositoryRoot,
+        encoding: "utf8",
+        env: composeEnvironment,
+        timeout: 120000,
+      },
+    );
+    assert.equal(started.status, 0, started.stderr || started.error?.message);
+    bootstrap = new Client({
+      host: process.env.PGHOST,
+      port: recoveryPort,
+      database: "ordelan_local",
+      user: "ordelan_bootstrap",
+      password: bootstrapPassword,
+      connectionTimeoutMillis: 1000,
+    });
+    await bootstrap.connect();
+    bootstrapConnected = true;
+    const recoveryMigrationUrl = new URL(process.env.DATABASE_MIGRATION_URL);
+    recoveryMigrationUrl.port = String(recoveryPort);
+    const initialMigration = spawnSync(
+      process.execPath,
+      [resolve(repositoryRoot, "packages/database/src/migrate.mjs")],
+      {
+        cwd: repositoryRoot,
+        encoding: "utf8",
+        env: {
+          ...composeEnvironment,
+          DATABASE_MIGRATION_URL: recoveryMigrationUrl.href,
+        },
+        timeout: 15000,
+      },
+    );
+    assert.equal(
+      initialMigration.status,
+      0,
+      initialMigration.stderr || initialMigration.error?.message,
+    );
     await bootstrap.query(`
       CREATE TABLE ordelan.t02_recovery_fixture (id text PRIMARY KEY, label text NOT NULL);
       INSERT INTO ordelan.t02_recovery_fixture VALUES ('gbm-t02-recovery-fixture', 'synthetic retained row');
@@ -278,7 +330,9 @@ test("retained-volume repair restores missing roles and extensions without losin
       DROP EXTENSION btree_gist;
     `);
 
-    const missingReady = await requestReadiness();
+    const missingReady = await requestReadiness({
+      PGPORT: String(recoveryPort),
+    });
     assert.equal(missingReady.statusCode, 503);
 
     const repairScript = resolve(
@@ -289,11 +343,7 @@ test("retained-volume repair restores missing roles and extensions without losin
       const repair = spawnSync(
         "docker",
         [
-          "compose",
-          "-f",
-          "infrastructure/compose.yml",
-          "-p",
-          process.env.COMPOSE_PROJECT_NAME ?? "ordelan-local",
+          ...composeArgs,
           "exec",
           "-T",
           "-e",
@@ -313,9 +363,9 @@ test("retained-volume repair restores missing roles and extensions without losin
           "ordelan_local",
         ],
         {
-          cwd: resolve(import.meta.dirname, "../../.."),
+          cwd: repositoryRoot,
           encoding: "utf8",
-          env: process.env,
+          env: composeEnvironment,
           input: await readFile(repairScript, "utf8"),
           timeout: 30000,
         },
@@ -354,8 +404,10 @@ test("retained-volume repair restores missing roles and extensions without losin
     );
     assert.equal(runtimeTemp.rows[0].runtime_temp, false);
 
+    const runtimeUrl = new URL(process.env.DATABASE_URL);
+    runtimeUrl.port = String(recoveryPort);
     const runtime = new Client({
-      connectionString: process.env.DATABASE_URL,
+      connectionString: runtimeUrl.href,
       connectionTimeoutMillis: 1000,
     });
     await runtime.connect();
@@ -370,7 +422,7 @@ test("retained-volume repair restores missing roles and extensions without losin
       await runtime.end();
     }
     const migrator = new Client({
-      connectionString: process.env.DATABASE_MIGRATION_URL,
+      connectionString: recoveryMigrationUrl.href,
       connectionTimeoutMillis: 1000,
     });
     await migrator.connect();
@@ -389,17 +441,8 @@ test("retained-volume repair restores missing roles and extensions without losin
     for (let attempt = 0; attempt < 20 && health !== "healthy"; attempt += 1) {
       const container = spawnSync(
         "docker",
-        [
-          "compose",
-          "-f",
-          "infrastructure/compose.yml",
-          "-p",
-          process.env.COMPOSE_PROJECT_NAME ?? "ordelan-local",
-          "ps",
-          "-q",
-          "db",
-        ],
-        { cwd: resolve(import.meta.dirname, "../../.."), encoding: "utf8" },
+        [...composeArgs, "ps", "-q", "db"],
+        { cwd: repositoryRoot, env: composeEnvironment, encoding: "utf8" },
       );
       assert.equal(container.status, 0, container.stderr);
       const inspected = spawnSync(
@@ -417,12 +460,21 @@ test("retained-volume repair restores missing roles and extensions without losin
       if (health !== "healthy") await delay(1000);
     }
     assert.equal(health, "healthy");
-    const ready = await requestReadiness();
+    const ready = await requestReadiness({ PGPORT: String(recoveryPort) });
     assert.equal(ready.statusCode, 200);
     assert.deepEqual(ready.json(), { status: "ok" });
   } finally {
-    await bootstrap.query("DROP TABLE IF EXISTS ordelan.t02_recovery_fixture");
-    await bootstrap.end();
+    try {
+      if (bootstrapConnected) await bootstrap.end();
+    } finally {
+      const cleanup = spawnSync("docker", [...composeArgs, "down", "-v"], {
+        cwd: repositoryRoot,
+        encoding: "utf8",
+        env: composeEnvironment,
+        timeout: 120000,
+      });
+      assert.equal(cleanup.status, 0, cleanup.stderr || cleanup.error?.message);
+    }
   }
 });
 
@@ -541,16 +593,36 @@ async function assertConnectionRejected(connection) {
   }
 }
 
-async function requestReadiness() {
-  const adapter = new FastifyAdapter();
-  const app = await NestFactory.create(AppModule, adapter, { logger: false });
-
+async function requestReadiness(environment = {}) {
+  const previousEnv = process.env;
+  process.env = { ...previousEnv, ...environment };
+  let app;
   try {
+    const adapter = new FastifyAdapter();
+    app = await NestFactory.create(AppModule, adapter, { logger: false });
     await app.init();
     return await adapter
       .getInstance()
       .inject({ method: "GET", url: "/health/ready" });
   } finally {
-    await app.close();
+    try {
+      if (app) await app.close();
+    } finally {
+      process.env = previousEnv;
+    }
   }
+}
+
+async function availableLocalPort() {
+  const server = createServer();
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  await new Promise((resolve, reject) => {
+    server.close((error) => (error ? reject(error) : resolve()));
+  });
+  return address.port;
 }

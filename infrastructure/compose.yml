@@ -11,7 +11,7 @@ services:
       ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD: ${ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD:?Set a local migrator password}
       ORDELAN_LOCAL_DB_RUNTIME_PASSWORD: ${ORDELAN_LOCAL_DB_RUNTIME_PASSWORD:?Set a local runtime password}
     ports:
-      - "127.0.0.1:55432:5432"
+      - "127.0.0.1:${ORDELAN_LOCAL_DB_HOST_PORT:-55432}:5432"
     volumes:
       - local-db:/var/lib/postgresql/data
     configs:
