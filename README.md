@@ -104,12 +104,16 @@ docker compose -f infrastructure/compose.yml exec -T db \
   -c "SELECT has_database_privilege('ordelan_runtime', current_database(), 'TEMP') AS runtime_temp"
 ```
 
-Expected rows: `ordelan | ordelan_migrator | true` and `ordelan_meta |
-ordelan_migrator | false`; `runtime_temp` must be `false`, and both extensions
-must be listed. The migration journal owner must be `ordelan_migrator`. Then
-export the two URLs shown above and run `pnpm db:migrate` twice to verify the
-retained journal. Set `PGPASSWORD` to the refreshed probe password and restart
-any running API process so readiness uses that login.
+Expected schema rows are `ordelan | ordelan_migrator | true` and
+`ordelan_meta | ordelan_migrator | false`; `runtime_temp` must be `false`, and
+both extensions must be listed. Before the first successful migration, no
+migration journal table is expected, so the `tableowner` query may return no
+rows. If it returns a row, its owner must be `ordelan_migrator`. Export the two
+URLs shown above and run `pnpm db:migrate` once. After it succeeds, verify that
+`ordelan_meta.migration_journal` is owned by `ordelan_migrator`, then run
+`pnpm db:migrate` again to verify the retained journal. Set `PGPASSWORD` to the
+refreshed probe password and restart any running API process so readiness uses
+that login.
 
 `pnpm contracts:generate` rebuilds the API, generates
 `packages/contracts/openapi.json` from Nest route metadata, then generates
@@ -120,11 +124,27 @@ or server dependency.
 
 The migration runner accepts only `localhost` or a literal loopback IP in
 `DATABASE_MIGRATION_URL`, and rejects connection-query options so the PostgreSQL
-parser cannot replace the validated host. It checks the connected role/database and holds a
-database advisory lock on its dedicated session across journal inspection and
-migration execution. Lock acquisition waits at most five seconds and reports a
-distinct contention timeout; the timeout setting is reset before migration SQL
-runs. Simultaneous invocations serialize before reading the journal.
+parser cannot replace the validated host. It checks the connected role/database
+and holds a database advisory lock on its dedicated session across journal
+inspection and migration execution. Lock acquisition waits at most five seconds
+and reports a distinct contention timeout; the timeout setting is reset before
+migration SQL runs. Simultaneous invocations serialize before reading the
+journal.
+
+A session holding the migration advisory lock can still cause a bounded
+contention failure, even while database readiness is healthy. Before retrying,
+check for an active migration or another authorized lock holder:
+
+```sh
+docker compose -f infrastructure/compose.yml exec -T db \
+  psql -X -v ON_ERROR_STOP=1 -U ordelan_bootstrap -d ordelan_local \
+  -c "SELECT a.pid, a.usename, a.application_name, a.state, a.query_start, a.query FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE l.locktype = 'advisory' AND l.database = (SELECT oid FROM pg_database WHERE datname = 'ordelan_local') AND l.granted ORDER BY a.query_start"
+```
+
+Let an authorized migration finish before retrying. Do not unlock or terminate
+a session that is running a legitimate migration. If a holder is not
+recognizable, identify its owner and resolve that session before retrying; do
+not override a legitimate migration.
 
 PostgreSQL runs the bootstrap script only on first initialization. To apply
 the default database restrictions to an existing local volume while preserving
