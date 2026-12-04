@@ -180,6 +180,82 @@ test("local migration and runtime roles have isolated privileges", async () => {
   }
 });
 
+test("migration advisory-lock acquisition times out before migration and retries after release", async () => {
+  const adminPassword = process.env.ORDELAN_LOCAL_DB_ADMIN_PASSWORD;
+  assert.ok(adminPassword, "Set ORDELAN_LOCAL_DB_ADMIN_PASSWORD");
+  const repositoryRoot = resolve(import.meta.dirname, "../../..");
+  const migrationScript = resolve(
+    repositoryRoot,
+    "packages/database/src/migrate.mjs",
+  );
+  const migrationUrl = process.env.DATABASE_MIGRATION_URL;
+  assert.ok(migrationUrl, "Set DATABASE_MIGRATION_URL for ordelan_migrator");
+  const lockKey = "ordelan:packages/database:migrations";
+  const holder = new Client({
+    host: process.env.PGHOST,
+    port: Number(process.env.PGPORT ?? 5432),
+    database: "ordelan_local",
+    user: "ordelan_bootstrap",
+    password: adminPassword,
+  });
+  let lockHeld = false;
+  await holder.connect();
+
+  try {
+    await holder.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [
+      lockKey,
+    ]);
+    lockHeld = true;
+    const before = await holder.query(
+      "SELECT count(*)::integer AS count FROM ordelan_meta.migration_journal",
+    );
+    const start = Date.now();
+    const blocked = spawnSync(process.execPath, [migrationScript], {
+      cwd: repositoryRoot,
+      encoding: "utf8",
+      timeout: 15000,
+      env: { ...process.env, DATABASE_MIGRATION_URL: migrationUrl },
+    });
+    const elapsedMs = Date.now() - start;
+    assert.equal(blocked.status, 1, blocked.stderr);
+    assert.match(
+      blocked.stderr,
+      /Timed out acquiring the migration advisory lock after 5 seconds/,
+    );
+    assert.ok(elapsedMs >= 4500 && elapsedMs < 12000, `Elapsed ${elapsedMs}ms`);
+    const afterTimeout = await holder.query(
+      "SELECT count(*)::integer AS count FROM ordelan_meta.migration_journal",
+    );
+    assert.deepEqual(afterTimeout.rows, before.rows);
+
+    const released = await holder.query(
+      "SELECT pg_advisory_unlock(hashtextextended($1, 0)) AS released",
+      [lockKey],
+    );
+    assert.deepEqual(released.rows, [{ released: true }]);
+    lockHeld = false;
+    const retry = spawnSync(process.execPath, [migrationScript], {
+      cwd: repositoryRoot,
+      encoding: "utf8",
+      timeout: 15000,
+      env: { ...process.env, DATABASE_MIGRATION_URL: migrationUrl },
+    });
+    assert.equal(retry.status, 0, retry.stderr);
+    assert.doesNotMatch(retry.stderr, /lock timeout|Timed out acquiring/i);
+    const afterRetry = await holder.query(
+      "SELECT count(*)::integer AS count FROM ordelan_meta.migration_journal",
+    );
+    assert.deepEqual(afterRetry.rows, before.rows);
+  } finally {
+    if (lockHeld) {
+      await holder.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [
+        lockKey,
+      ]);
+    }
+    await holder.end();
+  }
+});
+
 test("retained-volume repair restores missing roles and extensions without losing data", async () => {
   const bootstrapPassword = process.env.ORDELAN_LOCAL_DB_ADMIN_PASSWORD;
   assert.ok(bootstrapPassword, "Set ORDELAN_LOCAL_DB_ADMIN_PASSWORD");

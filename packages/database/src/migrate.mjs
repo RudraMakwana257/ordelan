@@ -16,6 +16,8 @@ const client = new pg.Client({
   connectionString: databaseUrl.href,
   connectionTimeoutMillis: 30000,
 });
+const migrationLockKey = "ordelan:packages/database:migrations";
+const migrationLockTimeoutSeconds = 5;
 let connected = false;
 let lockHeld = false;
 try {
@@ -32,10 +34,25 @@ try {
       "Migration connection must use ordelan_migrator on ordelan_local",
     );
   }
-  await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [
-    "ordelan:packages/database:migrations",
-  ]);
-  lockHeld = true;
+  await client.query(`SET lock_timeout = '${migrationLockTimeoutSeconds}s'`);
+  try {
+    await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [
+      migrationLockKey,
+    ]);
+    lockHeld = true;
+  } catch (error) {
+    if (error.code === "55P03") {
+      const timeoutError = new Error(
+        `Timed out acquiring the migration advisory lock after ${migrationLockTimeoutSeconds} seconds`,
+        { cause: error },
+      );
+      timeoutError.name = "MigrationLockTimeoutError";
+      throw timeoutError;
+    }
+    throw error;
+  } finally {
+    await client.query("RESET lock_timeout");
+  }
   await migrate(drizzle(client), {
     migrationsFolder: fileURLToPath(new URL("../migrations", import.meta.url)),
     migrationsSchema: "ordelan_meta",
@@ -45,7 +62,7 @@ try {
   try {
     if (lockHeld) {
       await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [
-        "ordelan:packages/database:migrations",
+        migrationLockKey,
       ]);
     }
   } finally {

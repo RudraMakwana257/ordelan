@@ -122,8 +122,9 @@ The migration runner accepts only `localhost` or a literal loopback IP in
 `DATABASE_MIGRATION_URL`, and rejects connection-query options so the PostgreSQL
 parser cannot replace the validated host. It checks the connected role/database and holds a
 database advisory lock on its dedicated session across journal inspection and
-migration execution, so simultaneous invocations serialize before reading the
-journal.
+migration execution. Lock acquisition waits at most five seconds and reports a
+distinct contention timeout; the timeout setting is reset before migration SQL
+runs. Simultaneous invocations serialize before reading the journal.
 
 PostgreSQL runs the bootstrap script only on first initialization. To apply
 the default database restrictions to an existing local volume while preserving
