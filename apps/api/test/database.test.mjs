@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import process from "node:process";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { resolve } from "node:path";
 import { NestFactory } from "@nestjs/core";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
@@ -107,6 +108,10 @@ test("local migration and runtime roles have isolated privileges", async () => {
     assert.deepEqual(identity.rows, [
       { role: "ordelan_runtime", database: "ordelan_local" },
     ]);
+    await assert.rejects(
+      runtime.query("CREATE TEMP TABLE runtime_temp_forbidden (id integer)"),
+      { code: "42501" },
+    );
     await migrator.query(
       "CREATE TABLE ordelan.t02_grant_fixture (id text PRIMARY KEY, label text NOT NULL)",
     );
@@ -151,12 +156,18 @@ test("local migration and runtime roles have isolated privileges", async () => {
     const acl = await admin.query(`
       SELECT has_schema_privilege('ordelan_runtime', 'ordelan', 'USAGE') AS runtime_usage,
              has_schema_privilege('ordelan_runtime', 'ordelan_meta', 'USAGE') AS runtime_meta_usage,
+             has_database_privilege('ordelan_runtime', current_database(), 'TEMP') AS runtime_temp,
              COALESCE((SELECT bool_or(grantee = 0 AND privilege_type = 'USAGE')
                        FROM aclexplode(n.nspacl)), false) AS public_usage
       FROM pg_namespace n WHERE n.nspname = 'ordelan'
     `);
     assert.deepEqual(acl.rows, [
-      { runtime_usage: true, runtime_meta_usage: false, public_usage: false },
+      {
+        runtime_usage: true,
+        runtime_meta_usage: false,
+        runtime_temp: false,
+        public_usage: false,
+      },
     ]);
   } finally {
     try {
@@ -166,6 +177,176 @@ test("local migration and runtime roles have isolated privileges", async () => {
     } finally {
       await Promise.all([...connected].map((client) => client.end()));
     }
+  }
+});
+
+test("retained-volume repair restores missing roles and extensions without losing data", async () => {
+  const bootstrapPassword = process.env.ORDELAN_LOCAL_DB_ADMIN_PASSWORD;
+  assert.ok(bootstrapPassword, "Set ORDELAN_LOCAL_DB_ADMIN_PASSWORD");
+  const bootstrap = new Client({
+    user: "ordelan_bootstrap",
+    password: bootstrapPassword,
+    connectionTimeoutMillis: 1000,
+  });
+  await bootstrap.connect();
+
+  try {
+    await bootstrap.query(`
+      CREATE TABLE ordelan.t02_recovery_fixture (id text PRIMARY KEY, label text NOT NULL);
+      INSERT INTO ordelan.t02_recovery_fixture VALUES ('gbm-t02-recovery-fixture', 'synthetic retained row');
+      GRANT TEMPORARY ON DATABASE ordelan_local TO PUBLIC;
+      REASSIGN OWNED BY ordelan_probe, ordelan_migrator, ordelan_runtime TO ordelan_bootstrap;
+      DROP OWNED BY ordelan_probe, ordelan_migrator, ordelan_runtime;
+      DROP ROLE ordelan_probe, ordelan_migrator, ordelan_runtime;
+      DROP EXTENSION postgis CASCADE;
+      DROP EXTENSION btree_gist;
+    `);
+
+    const missingReady = await requestReadiness();
+    assert.equal(missingReady.statusCode, 503);
+
+    const repairScript = resolve(
+      import.meta.dirname,
+      "../../../packages/database/scripts/repair-local.sql",
+    );
+    for (let run = 0; run < 2; run += 1) {
+      const repair = spawnSync(
+        "docker",
+        [
+          "compose",
+          "-f",
+          "infrastructure/compose.yml",
+          "-p",
+          process.env.COMPOSE_PROJECT_NAME ?? "ordelan-local",
+          "exec",
+          "-T",
+          "-e",
+          "ORDELAN_LOCAL_DB_APP_PASSWORD",
+          "-e",
+          "ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD",
+          "-e",
+          "ORDELAN_LOCAL_DB_RUNTIME_PASSWORD",
+          "db",
+          "psql",
+          "-X",
+          "-v",
+          "ON_ERROR_STOP=1",
+          "-U",
+          "ordelan_bootstrap",
+          "-d",
+          "ordelan_local",
+        ],
+        {
+          cwd: resolve(import.meta.dirname, "../../.."),
+          encoding: "utf8",
+          env: process.env,
+          input: await readFile(repairScript, "utf8"),
+          timeout: 30000,
+        },
+      );
+      assert.equal(
+        repair.status,
+        0,
+        `Local repair run ${run + 1} failed: ${repair.stderr || repair.error?.message}`,
+      );
+    }
+
+    const recovered = await bootstrap.query(`
+      SELECT id, label FROM ordelan.t02_recovery_fixture
+      WHERE id = 'gbm-t02-recovery-fixture'
+    `);
+    assert.deepEqual(recovered.rows, [
+      {
+        id: "gbm-t02-recovery-fixture",
+        label: "synthetic retained row",
+      },
+    ]);
+    const journalOwner = await bootstrap.query(`
+      SELECT tableowner FROM pg_tables
+      WHERE schemaname = 'ordelan_meta' AND tablename = 'migration_journal'
+    `);
+    assert.deepEqual(journalOwner.rows, [{ tableowner: "ordelan_migrator" }]);
+    const extensions = await bootstrap.query(
+      "SELECT extname FROM pg_extension WHERE extname IN ('btree_gist', 'postgis') ORDER BY extname",
+    );
+    assert.deepEqual(
+      extensions.rows.map(({ extname }) => extname),
+      ["btree_gist", "postgis"],
+    );
+    const runtimeTemp = await bootstrap.query(
+      "SELECT has_database_privilege('ordelan_runtime', current_database(), 'TEMP') AS runtime_temp",
+    );
+    assert.equal(runtimeTemp.rows[0].runtime_temp, false);
+
+    const runtime = new Client({
+      connectionString: process.env.DATABASE_URL,
+      connectionTimeoutMillis: 1000,
+    });
+    await runtime.connect();
+    try {
+      await assert.rejects(
+        runtime.query(
+          "CREATE TEMP TABLE recovered_temp_forbidden (id integer)",
+        ),
+        { code: "42501" },
+      );
+    } finally {
+      await runtime.end();
+    }
+    const migrator = new Client({
+      connectionString: process.env.DATABASE_MIGRATION_URL,
+      connectionTimeoutMillis: 1000,
+    });
+    await migrator.connect();
+    try {
+      const identity = await migrator.query(
+        "SELECT session_user AS role, has_database_privilege(current_user, current_database(), 'CREATE') AS can_create",
+      );
+      assert.deepEqual(identity.rows, [
+        { role: "ordelan_migrator", can_create: true },
+      ]);
+    } finally {
+      await migrator.end();
+    }
+
+    let health = "starting";
+    for (let attempt = 0; attempt < 20 && health !== "healthy"; attempt += 1) {
+      const container = spawnSync(
+        "docker",
+        [
+          "compose",
+          "-f",
+          "infrastructure/compose.yml",
+          "-p",
+          process.env.COMPOSE_PROJECT_NAME ?? "ordelan-local",
+          "ps",
+          "-q",
+          "db",
+        ],
+        { cwd: resolve(import.meta.dirname, "../../.."), encoding: "utf8" },
+      );
+      assert.equal(container.status, 0, container.stderr);
+      const inspected = spawnSync(
+        "docker",
+        [
+          "inspect",
+          "--format",
+          "{{.State.Health.Status}}",
+          container.stdout.trim(),
+        ],
+        { encoding: "utf8" },
+      );
+      assert.equal(inspected.status, 0, inspected.stderr);
+      health = inspected.stdout.trim();
+      if (health !== "healthy") await delay(1000);
+    }
+    assert.equal(health, "healthy");
+    const ready = await requestReadiness();
+    assert.equal(ready.statusCode, 200);
+    assert.deepEqual(ready.json(), { status: "ok" });
+  } finally {
+    await bootstrap.query("DROP TABLE IF EXISTS ordelan.t02_recovery_fixture");
+    await bootstrap.end();
   }
 });
 

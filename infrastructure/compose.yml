@@ -41,6 +41,7 @@ configs:
       \getenv runtime_password ORDELAN_LOCAL_DB_RUNTIME_PASSWORD
       CREATE EXTENSION IF NOT EXISTS btree_gist;
       REVOKE CONNECT ON DATABASE ordelan_local, postgres, template1 FROM PUBLIC;
+      REVOKE TEMPORARY ON DATABASE ordelan_local FROM PUBLIC;
       CREATE ROLE ordelan_probe LOGIN PASSWORD :'app_password';
       CREATE ROLE ordelan_migrator LOGIN PASSWORD :'migrator_password';
       CREATE ROLE ordelan_runtime LOGIN PASSWORD :'runtime_password';

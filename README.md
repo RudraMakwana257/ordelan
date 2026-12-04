@@ -72,49 +72,44 @@ bootstrap login to create `ordelan_readiness_fixture`, grant the probe access
 only to that fixture, and drop it after the wrong-database readiness test.
 
 Compose bootstrap scripts run only for a fresh data volume. For an existing
-T01 volume, keep the data and run this one-time provisioning as the local
-bootstrap login, setting the new password variables first. It creates the
-roles/schemas when absent and refreshes their local passwords and grants:
+T01 volume, keep the original bootstrap password and set the probe, migrator,
+and runtime password variables to local-only values. The bootstrap login can
+run inside the container even while the probe login is missing and the health
+check is failing. Run the same idempotent repair after an interrupted first
+bootstrap or when the probe, migrator, or runtime login, either required
+extension, or local grants are absent:
 
 ```sh
 docker compose -f infrastructure/compose.yml exec -T \
+  -e ORDELAN_LOCAL_DB_APP_PASSWORD \
   -e ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD \
   -e ORDELAN_LOCAL_DB_RUNTIME_PASSWORD db \
-  sh -c 'psql -X -v ON_ERROR_STOP=1 -U ordelan_bootstrap -d ordelan_local' <<'SQL'
-BEGIN;
-\getenv migrator_password ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD
-\getenv runtime_password ORDELAN_LOCAL_DB_RUNTIME_PASSWORD
-SELECT format('CREATE ROLE ordelan_migrator LOGIN PASSWORD %L', :'migrator_password')
-WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ordelan_migrator') \gexec
-SELECT format('ALTER ROLE ordelan_migrator LOGIN PASSWORD %L', :'migrator_password') \gexec
-SELECT format('CREATE ROLE ordelan_runtime LOGIN PASSWORD %L', :'runtime_password')
-WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ordelan_runtime') \gexec
-SELECT format('ALTER ROLE ordelan_runtime LOGIN PASSWORD %L', :'runtime_password') \gexec
-GRANT CONNECT ON DATABASE ordelan_local TO ordelan_migrator, ordelan_runtime;
-GRANT CREATE ON DATABASE ordelan_local TO ordelan_migrator;
-CREATE SCHEMA IF NOT EXISTS ordelan AUTHORIZATION ordelan_migrator;
-CREATE SCHEMA IF NOT EXISTS ordelan_meta AUTHORIZATION ordelan_migrator;
-ALTER SCHEMA ordelan OWNER TO ordelan_migrator;
-ALTER SCHEMA ordelan_meta OWNER TO ordelan_migrator;
-REVOKE ALL ON SCHEMA ordelan, ordelan_meta FROM PUBLIC;
-GRANT USAGE ON SCHEMA ordelan TO ordelan_runtime;
-COMMIT;
-SQL
+  psql -X -v ON_ERROR_STOP=1 -U ordelan_bootstrap -d ordelan_local \
+  < packages/database/scripts/repair-local.sql
+docker compose -f infrastructure/compose.yml up -d --wait
 ```
 
-The provisioning statements commit atomically. This changes local role/schema
-metadata and grants; it does not drop or rewrite application data. Verify both
-schema owners and the runtime grant before migrating:
+The repair transaction recreates or refreshes all three local logins, enables
+PostGIS and `btree_gist`, reapplies the database and schema grants, and revokes
+database `TEMPORARY` from `PUBLIC`. It does not drop or rewrite application
+tables or rows. Verify extensions, schema owners, runtime grants, and the denied
+temporary-table privilege before migrating:
 
 ```sh
 docker compose -f infrastructure/compose.yml exec -T db \
   psql -X -v ON_ERROR_STOP=1 -U ordelan_bootstrap -d ordelan_local \
-  -c "SELECT n.nspname, pg_get_userbyid(n.nspowner) AS owner, has_schema_privilege('ordelan_runtime', n.oid, 'USAGE') AS runtime_usage FROM pg_namespace n WHERE n.nspname IN ('ordelan', 'ordelan_meta') ORDER BY n.nspname"
+  -c "SELECT extname, extversion FROM pg_extension WHERE extname IN ('postgis', 'btree_gist') ORDER BY extname" \
+  -c "SELECT n.nspname, pg_get_userbyid(n.nspowner) AS owner, has_schema_privilege('ordelan_runtime', n.oid, 'USAGE') AS runtime_usage FROM pg_namespace n WHERE n.nspname IN ('ordelan', 'ordelan_meta') ORDER BY n.nspname" \
+  -c "SELECT tableowner FROM pg_tables WHERE schemaname = 'ordelan_meta' AND tablename = 'migration_journal'" \
+  -c "SELECT has_database_privilege('ordelan_runtime', current_database(), 'TEMP') AS runtime_temp"
 ```
 
 Expected rows: `ordelan | ordelan_migrator | true` and `ordelan_meta |
-ordelan_migrator | false`. Then export the two URLs shown above and run
-`pnpm db:migrate` twice to verify the retained journal.
+ordelan_migrator | false`; `runtime_temp` must be `false`, and both extensions
+must be listed. The migration journal owner must be `ordelan_migrator`. Then
+export the two URLs shown above and run `pnpm db:migrate` twice to verify the
+retained journal. Set `PGPASSWORD` to the refreshed probe password and restart
+any running API process so readiness uses that login.
 
 `pnpm contracts:generate` rebuilds the API, generates
 `packages/contracts/openapi.json` from Nest route metadata, then generates
