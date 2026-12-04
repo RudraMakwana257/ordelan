@@ -12,7 +12,11 @@
     "build": "turbo run build",
     "test": "turbo run test",
     "test:integration": "turbo run test:integration",
-    "format:check": "prettier --check package.json pnpm-workspace.yaml turbo.json tsconfig.base.json eslint.config.mjs .prettierrc.json .github/workflows/ci.yml README.md apps infrastructure/compose.yml docs/decisions/ADR-003-foundation-stack-and-preview.md"
+    "contracts:check": "pnpm --filter @ordelan/api build && pnpm --filter @ordelan/api openapi:check && pnpm --filter @ordelan/api-client contracts:check",
+    "contracts:generate": "pnpm --filter @ordelan/api build && pnpm --filter @ordelan/api openapi:generate && pnpm --filter @ordelan/api-client generate",
+    "boundaries:check": "node packages/contracts/scripts/check-boundaries.mjs",
+    "db:migrate": "pnpm --filter @ordelan/database migrate",
+    "format:check": "prettier --check package.json pnpm-workspace.yaml turbo.json tsconfig.base.json eslint.config.mjs .prettierrc.json .github/workflows/ci.yml README.md apps infrastructure/compose.yml docs/decisions/ADR-003-foundation-stack-and-preview.md docs/decisions/ADR-004-local-migrations-and-contracts.md packages/database/package.json packages/database/src/migrate.mjs packages/database/migrations/meta/_journal.json packages/contracts/package.json packages/contracts/scripts/check-boundaries.mjs packages/api-client/package.json packages/api-client/scripts/check-generated.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

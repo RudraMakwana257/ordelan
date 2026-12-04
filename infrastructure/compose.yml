@@ -8,8 +8,10 @@ services:
       POSTGRES_USER: ordelan_bootstrap
       POSTGRES_PASSWORD: ${ORDELAN_LOCAL_DB_ADMIN_PASSWORD:?Set a local bootstrap password}
       ORDELAN_LOCAL_DB_APP_PASSWORD: ${ORDELAN_LOCAL_DB_APP_PASSWORD:?Set a local probe password}
+      ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD: ${ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD:?Set a local migrator password}
+      ORDELAN_LOCAL_DB_RUNTIME_PASSWORD: ${ORDELAN_LOCAL_DB_RUNTIME_PASSWORD:?Set a local runtime password}
     ports:
-      - "127.0.0.1:55432:5432"
+      - "127.0.0.1:${ORDELAN_LOCAL_DB_HOST_PORT:-55432}:5432"
     volumes:
       - local-db:/var/lib/postgresql/data
     configs:
@@ -33,9 +35,22 @@ configs:
   local-db-init:
     content: |
       psql -v ON_ERROR_STOP=1 --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" <<'SQL'
+      BEGIN;
       \getenv app_password ORDELAN_LOCAL_DB_APP_PASSWORD
+      \getenv migrator_password ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD
+      \getenv runtime_password ORDELAN_LOCAL_DB_RUNTIME_PASSWORD
       CREATE EXTENSION IF NOT EXISTS btree_gist;
       REVOKE CONNECT ON DATABASE ordelan_local, postgres, template1 FROM PUBLIC;
+      REVOKE TEMPORARY ON DATABASE ordelan_local FROM PUBLIC;
       CREATE ROLE ordelan_probe LOGIN PASSWORD :'app_password';
+      CREATE ROLE ordelan_migrator LOGIN PASSWORD :'migrator_password';
+      CREATE ROLE ordelan_runtime LOGIN PASSWORD :'runtime_password';
       GRANT CONNECT ON DATABASE ordelan_local TO ordelan_probe;
+      GRANT CONNECT ON DATABASE ordelan_local TO ordelan_migrator, ordelan_runtime;
+      GRANT CREATE ON DATABASE ordelan_local TO ordelan_migrator;
+      CREATE SCHEMA ordelan AUTHORIZATION ordelan_migrator;
+      CREATE SCHEMA ordelan_meta AUTHORIZATION ordelan_migrator;
+      REVOKE ALL ON SCHEMA ordelan, ordelan_meta FROM PUBLIC;
+      GRANT USAGE ON SCHEMA ordelan TO ordelan_runtime;
+      COMMIT;
       SQL

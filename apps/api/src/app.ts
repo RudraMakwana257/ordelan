@@ -7,6 +7,7 @@ import {
   Req,
   Injectable,
 } from "@nestjs/common";
+import { ApiOkResponse, ApiOperation, ApiResponse } from "@nestjs/swagger";
 import type { OnApplicationShutdown } from "@nestjs/common";
 import { Pool } from "pg";
 
@@ -48,11 +49,48 @@ class HealthController {
   constructor(private readonly database: DatabaseProbe) {}
 
   @Get("live")
+  @ApiOperation({ summary: "Process liveness" })
+  @ApiOkResponse({
+    description: "The API process is running.",
+    schema: {
+      type: "object",
+      required: ["status"],
+      properties: { status: { type: "string", enum: ["ok"] } },
+    },
+  })
   live() {
     return { status: "ok" };
   }
 
   @Get("ready")
+  @ApiOperation({ summary: "Database readiness" })
+  @ApiOkResponse({
+    description: "The local database probe is ready.",
+    schema: {
+      type: "object",
+      required: ["status"],
+      properties: { status: { type: "string", enum: ["ok"] } },
+    },
+  })
+  @ApiResponse({
+    status: 503,
+    description: "The service or its required database is unavailable.",
+    schema: {
+      type: "object",
+      required: ["error"],
+      properties: {
+        error: {
+          type: "object",
+          required: ["code", "message", "requestId"],
+          properties: {
+            code: { type: "string", enum: ["SERVICE_UNAVAILABLE"] },
+            message: { type: "string", enum: ["Service is unavailable"] },
+            requestId: { type: "string" },
+          },
+        },
+      },
+    },
+  })
   async ready(@Req() request: { id: string }) {
     try {
       await this.database.check();

@@ -1,5 +1,9 @@
 packages:
   - apps/*
+  - packages/*
 
+# @scarf/scarf telemetry is not needed during builds or at runtime.
+allowBuilds:
+  "@scarf/scarf": false
 minimumReleaseAge: 1440
 minimumReleaseAgeStrict: true

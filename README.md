@@ -28,10 +28,15 @@ In a shell at the repository root, generate local-only credentials. Save them ou
 ```sh
 export ORDELAN_LOCAL_DB_ADMIN_PASSWORD="$(openssl rand -hex 24)"
 export ORDELAN_LOCAL_DB_APP_PASSWORD="$(openssl rand -hex 24)"
+export ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD="$(openssl rand -hex 24)"
+export ORDELAN_LOCAL_DB_RUNTIME_PASSWORD="$(openssl rand -hex 24)"
 export PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=ordelan_local PGUSER=ordelan_probe
 export PGPASSWORD="$ORDELAN_LOCAL_DB_APP_PASSWORD"
 
 docker compose -f infrastructure/compose.yml up -d --wait
+export DATABASE_MIGRATION_URL="postgresql://ordelan_migrator:${ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD}@127.0.0.1:55432/ordelan_local"
+export DATABASE_URL="postgresql://ordelan_runtime:${ORDELAN_LOCAL_DB_RUNTIME_PASSWORD}@127.0.0.1:55432/ordelan_local"
+pnpm db:migrate
 docker compose -f infrastructure/compose.yml exec -T db \
   psql -U ordelan_bootstrap -d ordelan_local \
   -c 'SHOW server_version' \
@@ -39,8 +44,12 @@ docker compose -f infrastructure/compose.yml exec -T db \
 ```
 
 The Compose healthcheck connects to the `db` service over TCP and authenticates
-as `ordelan_probe`. A retained
-volume keeps the passwords from its first initialization. If Compose reports an
+as the health-only `ordelan_probe`. `ordelan_migrator` owns the application and
+migration schemas; `ordelan_runtime` has application-schema usage and receives
+object grants only when a reviewed migration names them. It cannot create
+schemas, run DDL, or read the migration journal. Keep the admin, probe, runtime
+and migration URLs in separate shells/processes. A retained volume keeps the
+passwords and role setup from its first initialization. If Compose reports an
 unhealthy database after changing the password variables, restore the original
 `ORDELAN_LOCAL_DB_ADMIN_PASSWORD` and `ORDELAN_LOCAL_DB_APP_PASSWORD`, set
 `PGPASSWORD` from the original probe password, and rerun
@@ -61,6 +70,81 @@ New local volumes revoke public database access to `postgres` and
 connections to `template0` by default. The integration suite uses the local
 bootstrap login to create `ordelan_readiness_fixture`, grant the probe access
 only to that fixture, and drop it after the wrong-database readiness test.
+
+Compose bootstrap scripts run only for a fresh data volume. For an existing
+T01 volume, keep the original bootstrap password and set the probe, migrator,
+and runtime password variables to local-only values. The bootstrap login can
+run inside the container even while the probe login is missing and the health
+check is failing. Run the same idempotent repair after an interrupted first
+bootstrap or when the probe, migrator, or runtime login, either required
+extension, or local grants are absent:
+
+```sh
+docker compose -f infrastructure/compose.yml exec -T \
+  -e ORDELAN_LOCAL_DB_APP_PASSWORD \
+  -e ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD \
+  -e ORDELAN_LOCAL_DB_RUNTIME_PASSWORD db \
+  psql -X -v ON_ERROR_STOP=1 -U ordelan_bootstrap -d ordelan_local \
+  < packages/database/scripts/repair-local.sql
+docker compose -f infrastructure/compose.yml up -d --wait
+```
+
+The repair transaction recreates or refreshes all three local logins, enables
+PostGIS and `btree_gist`, reapplies the database and schema grants, and revokes
+database `TEMPORARY` from `PUBLIC`. It does not drop or rewrite application
+tables or rows. Verify extensions, schema owners, runtime grants, and the denied
+temporary-table privilege before migrating:
+
+```sh
+docker compose -f infrastructure/compose.yml exec -T db \
+  psql -X -v ON_ERROR_STOP=1 -U ordelan_bootstrap -d ordelan_local \
+  -c "SELECT extname, extversion FROM pg_extension WHERE extname IN ('postgis', 'btree_gist') ORDER BY extname" \
+  -c "SELECT n.nspname, pg_get_userbyid(n.nspowner) AS owner, has_schema_privilege('ordelan_runtime', n.oid, 'USAGE') AS runtime_usage FROM pg_namespace n WHERE n.nspname IN ('ordelan', 'ordelan_meta') ORDER BY n.nspname" \
+  -c "SELECT tableowner FROM pg_tables WHERE schemaname = 'ordelan_meta' AND tablename = 'migration_journal'" \
+  -c "SELECT has_database_privilege('ordelan_runtime', current_database(), 'TEMP') AS runtime_temp"
+```
+
+Expected schema rows are `ordelan | ordelan_migrator | true` and
+`ordelan_meta | ordelan_migrator | false`; `runtime_temp` must be `false`, and
+both extensions must be listed. Before the first successful migration, no
+migration journal table is expected, so the `tableowner` query may return no
+rows. If it returns a row, its owner must be `ordelan_migrator`. Export the two
+URLs shown above and run `pnpm db:migrate` once. After it succeeds, verify that
+`ordelan_meta.migration_journal` is owned by `ordelan_migrator`, then run
+`pnpm db:migrate` again to verify the retained journal. Set `PGPASSWORD` to the
+refreshed probe password and restart any running API process so readiness uses
+that login.
+
+`pnpm contracts:generate` rebuilds the API, generates
+`packages/contracts/openapi.json` from Nest route metadata, then generates
+`packages/api-client/src/schema.d.ts` from that artifact. `pnpm contracts:check`
+checks both outputs without rewriting them. The contract contains only the two
+health GET routes. The client package contains generated types, not a database
+or server dependency.
+
+The migration runner accepts only `localhost` or a literal loopback IP in
+`DATABASE_MIGRATION_URL`, and rejects connection-query options so the PostgreSQL
+parser cannot replace the validated host. It checks the connected role/database
+and holds a database advisory lock on its dedicated session across journal
+inspection and migration execution. Lock acquisition waits at most five seconds
+and reports a distinct contention timeout; the timeout setting is reset before
+migration SQL runs. Simultaneous invocations serialize before reading the
+journal.
+
+A session holding the migration advisory lock can still cause a bounded
+contention failure, even while database readiness is healthy. Before retrying,
+check for an active migration or another authorized lock holder:
+
+```sh
+docker compose -f infrastructure/compose.yml exec -T db \
+  psql -X -v ON_ERROR_STOP=1 -U ordelan_bootstrap -d ordelan_local \
+  -c "SELECT a.pid, a.usename, a.application_name, a.state, a.query_start, a.query FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE l.locktype = 'advisory' AND l.database = (SELECT oid FROM pg_database WHERE datname = 'ordelan_local') AND l.granted ORDER BY a.query_start"
+```
+
+Let an authorized migration finish before retrying. Do not unlock or terminate
+a session that is running a legitimate migration. If a holder is not
+recognizable, identify its owner and resolve that session before retrying; do
+not override a legitimate migration.
 
 PostgreSQL runs the bootstrap script only on first initialization. To apply
 the default database restrictions to an existing local volume while preserving
@@ -107,9 +191,9 @@ Use an Android emulator with an Expo Go runtime compatible with SDK 58. Connect 
 | `pnpm test`             | API liveness and controlled readiness failure                                              |
 | `pnpm test:integration` | PostgreSQL version and extensions plus API readiness, using the local database setup above |
 | `pnpm build`            | Backend compilation, Next builds, and Android bundle exports                               |
-| `pnpm contracts:check`  | Pending canonical OpenAPI and generated SDK in T02                                         |
-| `pnpm boundaries:check` | Pending shared packages and business module interfaces                                     |
+| `pnpm contracts:check`  | OpenAPI route artifact and generated SDK drift check                                       |
+| `pnpm boundaries:check` | UI/server/database and generated SDK dependency boundaries                                 |
 
 The worker shell maintains a process and handles shutdown. It will connect to the job store when the queue and its lifecycle are implemented.
 
-See [ADR-003](docs/decisions/ADR-003-foundation-stack-and-preview.md) for the local stack and pending Gate B evidence.
+See [ADR-003](docs/decisions/ADR-003-foundation-stack-and-preview.md) for the local stack and [ADR-004](docs/decisions/ADR-004-local-migrations-and-contracts.md) for migrations, role grants, contract generation and pending Gate B evidence.

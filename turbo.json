@@ -14,7 +14,8 @@
         "PGPORT",
         "PGDATABASE",
         "PGUSER",
-        "PGPASSWORD"
+        "PGPASSWORD",
+        "DATABASE_URL"
       ],
       "with": ["@ordelan/api#dev:compile"]
     },
@@ -39,7 +40,12 @@
         "PGDATABASE",
         "PGUSER",
         "PGPASSWORD",
-        "ORDELAN_LOCAL_DB_ADMIN_PASSWORD"
+        "ORDELAN_LOCAL_DB_ADMIN_PASSWORD",
+        "ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD",
+        "ORDELAN_LOCAL_DB_RUNTIME_PASSWORD",
+        "ORDELAN_LOCAL_DB_APP_PASSWORD",
+        "DATABASE_MIGRATION_URL",
+        "DATABASE_URL"
       ],
       "dependsOn": ["build"]
     },
