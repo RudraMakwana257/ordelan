@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import process from "node:process";
 import test from "node:test";
@@ -77,11 +78,13 @@ test("local migration and runtime roles have isolated privileges", async () => {
     user: "ordelan_probe",
     password: probePassword,
   });
-  await admin.connect();
-  await runtime.connect();
-  await migrator.connect();
-  await probe.connect();
+  const connected = new Set();
+  let fixtureCreated = false;
   try {
+    for (const client of [admin, runtime, migrator, probe]) {
+      await client.connect();
+      connected.add(client);
+    }
     const ownership = await admin.query(`
       SELECT n.nspname, pg_get_userbyid(n.nspowner) AS owner
       FROM pg_namespace n WHERE n.nspname IN ('ordelan', 'ordelan_meta') ORDER BY n.nspname
@@ -107,6 +110,7 @@ test("local migration and runtime roles have isolated privileges", async () => {
     await migrator.query(
       "CREATE TABLE ordelan.t02_grant_fixture (id text PRIMARY KEY, label text NOT NULL)",
     );
+    fixtureCreated = true;
     await migrator.query(
       "GRANT SELECT, INSERT ON TABLE ordelan.t02_grant_fixture TO ordelan_runtime",
     );
@@ -155,14 +159,35 @@ test("local migration and runtime roles have isolated privileges", async () => {
       { runtime_usage: true, runtime_meta_usage: false, public_usage: false },
     ]);
   } finally {
-    await migrator.query("DROP TABLE IF EXISTS ordelan.t02_grant_fixture");
-    await Promise.all([
-      admin.end(),
-      runtime.end(),
-      migrator.end(),
-      probe.end(),
-    ]);
+    try {
+      if (fixtureCreated && connected.has(migrator)) {
+        await migrator.query("DROP TABLE IF EXISTS ordelan.t02_grant_fixture");
+      }
+    } finally {
+      await Promise.all([...connected].map((client) => client.end()));
+    }
   }
+});
+
+test("migration runner rejects non-loopback URLs before connecting", () => {
+  const repositoryRoot = resolve(import.meta.dirname, "../../..");
+  const migrationScript = resolve(
+    repositoryRoot,
+    "packages/database/src/migrate.mjs",
+  );
+  const result = spawnSync(process.execPath, [migrationScript], {
+    cwd: repositoryRoot,
+    encoding: "utf8",
+    timeout: 5000,
+    env: {
+      ...process.env,
+      DATABASE_MIGRATION_URL:
+        "postgresql://ordelan_migrator:synthetic@192.0.2.10:5432/ordelan_local",
+    },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /must target localhost or a loopback IP/);
+  assert.doesNotMatch(result.stderr, /ECONNREFUSED|ETIMEDOUT|connect timeout/i);
 });
 
 test("probe login is denied on unused default databases", async (t) => {

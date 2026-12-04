@@ -81,6 +81,7 @@ docker compose -f infrastructure/compose.yml exec -T \
   -e ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD \
   -e ORDELAN_LOCAL_DB_RUNTIME_PASSWORD db \
   sh -c 'psql -X -v ON_ERROR_STOP=1 -U ordelan_bootstrap -d ordelan_local' <<'SQL'
+BEGIN;
 \getenv migrator_password ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD
 \getenv runtime_password ORDELAN_LOCAL_DB_RUNTIME_PASSWORD
 SELECT format('CREATE ROLE ordelan_migrator LOGIN PASSWORD %L', :'migrator_password')
@@ -97,12 +98,23 @@ ALTER SCHEMA ordelan OWNER TO ordelan_migrator;
 ALTER SCHEMA ordelan_meta OWNER TO ordelan_migrator;
 REVOKE ALL ON SCHEMA ordelan, ordelan_meta FROM PUBLIC;
 GRANT USAGE ON SCHEMA ordelan TO ordelan_runtime;
+COMMIT;
 SQL
 ```
 
-This changes local role/schema metadata and grants; it does not drop or rewrite
-application data. Then export the two URLs shown above and run `pnpm db:migrate`
-twice to verify the retained journal.
+The provisioning statements commit atomically. This changes local role/schema
+metadata and grants; it does not drop or rewrite application data. Verify both
+schema owners and the runtime grant before migrating:
+
+```sh
+docker compose -f infrastructure/compose.yml exec -T db \
+  psql -X -v ON_ERROR_STOP=1 -U ordelan_bootstrap -d ordelan_local \
+  -c "SELECT n.nspname, pg_get_userbyid(n.nspowner) AS owner, has_schema_privilege('ordelan_runtime', n.oid, 'USAGE') AS runtime_usage FROM pg_namespace n WHERE n.nspname IN ('ordelan', 'ordelan_meta') ORDER BY n.nspname"
+```
+
+Expected rows: `ordelan | ordelan_migrator | true` and `ordelan_meta |
+ordelan_migrator | false`. Then export the two URLs shown above and run
+`pnpm db:migrate` twice to verify the retained journal.
 
 `pnpm contracts:generate` rebuilds the API, generates
 `packages/contracts/openapi.json` from Nest route metadata, then generates
@@ -110,6 +122,12 @@ twice to verify the retained journal.
 checks both outputs without rewriting them. The contract contains only the two
 health GET routes. The client package contains generated types, not a database
 or server dependency.
+
+The migration runner accepts only `localhost` or a literal loopback IP in
+`DATABASE_MIGRATION_URL`. It checks the connected role/database and holds a
+database advisory lock on its dedicated session across journal inspection and
+migration execution, so simultaneous invocations serialize before reading the
+journal.
 
 PostgreSQL runs the bootstrap script only on first initialization. To apply
 the default database restrictions to an existing local volume while preserving

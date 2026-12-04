@@ -35,6 +35,7 @@ configs:
   local-db-init:
     content: |
       psql -v ON_ERROR_STOP=1 --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" <<'SQL'
+      BEGIN;
       \getenv app_password ORDELAN_LOCAL_DB_APP_PASSWORD
       \getenv migrator_password ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD
       \getenv runtime_password ORDELAN_LOCAL_DB_RUNTIME_PASSWORD
@@ -50,4 +51,5 @@ configs:
       CREATE SCHEMA ordelan_meta AUTHORIZATION ordelan_migrator;
       REVOKE ALL ON SCHEMA ordelan, ordelan_meta FROM PUBLIC;
       GRANT USAGE ON SCHEMA ordelan TO ordelan_runtime;
+      COMMIT;
       SQL

@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import test from "node:test";
 import { NestFactory } from "@nestjs/core";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
-import { AppModule } from "../dist/app.js";
+import { AppModule, DatabaseProbe } from "../dist/app.js";
 
 const specification = JSON.parse(
   await readFile(
@@ -22,6 +22,9 @@ test("generated health contract matches the live API routes and success payloads
   const adapter = new FastifyAdapter();
   const app = await NestFactory.create(AppModule, adapter, { logger: false });
   try {
+    app.get(DatabaseProbe).check = async () => {
+      throw new Error("synthetic readiness failure");
+    };
     await app.init();
     const live = await adapter
       .getInstance()
