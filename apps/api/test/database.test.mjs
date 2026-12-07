@@ -17,10 +17,17 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { join, resolve } from "node:path";
 import { URL } from "node:url";
+import { Controller, Get, Module, Req } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Client } from "pg";
 import { AppModule } from "../dist/app.js";
+import {
+  AuthModule,
+  RequireApplicationRole,
+} from "../dist/auth/auth.module.js";
+import { PostgresAuthState } from "../dist/auth/postgres-auth-state.js";
 
 const healthContract = JSON.parse(
   await readFile(
@@ -185,7 +192,8 @@ test("local migration and runtime roles have isolated privileges", async (t) => 
     await assertMigrationJournal(admin, journalEntries);
     await t.test(
       "identity constraints and object grants apply on a fresh migration",
-      () => checkIdentityTables(admin, migrator, runtime, probe),
+      (subtest) =>
+        checkIdentityTables(subtest, admin, migrator, runtime, probe),
     );
 
     const identity = await runtime.query(
@@ -266,11 +274,9 @@ test("local migration and runtime roles have isolated privileges", async (t) => 
   }
 });
 
-async function checkIdentityTables(admin, migrator, runtime, probe) {
-  const [userA, userB, customer, adminRole, subject, absent] = Array.from(
-    { length: 6 },
-    () => randomUUID(),
-  );
+async function checkIdentityTables(t, admin, migrator, runtime, probe) {
+  const [userA, userB, customer, adminRole, subject, absent, unknownRole] =
+    Array.from({ length: 7 }, () => randomUUID());
   const issuerA = "https://identity-a.example.invalid/auth/v1";
   const issuerB = "https://identity-b.example.invalid/auth/v1";
 
@@ -393,6 +399,21 @@ async function checkIdentityTables(admin, migrator, runtime, probe) {
       ).rows,
       [{ role_id: customer }],
     );
+    await t.test(
+      "signed protected requests use current PostgreSQL roles and bound session state",
+      () =>
+        checkPostgresAuthState(migrator, {
+          userA,
+          userB,
+          customer,
+          adminRole,
+          unknownRole,
+          subject,
+          issuerA,
+          issuerB,
+          absent,
+        }),
+    );
   } finally {
     const users = [userA, userB];
     await migrator.query(
@@ -404,10 +425,249 @@ async function checkIdentityTables(admin, migrator, runtime, probe) {
       [users],
     );
     await migrator.query("DELETE FROM ordelan.roles WHERE id = ANY($1)", [
-      [customer, adminRole],
+      [customer, adminRole, unknownRole],
     ]);
     await migrator.query("DELETE FROM ordelan.users WHERE id = ANY($1)", [
       users,
+    ]);
+  }
+}
+
+async function openProtectedFixture(issuer, jwk, trustedState) {
+  class ProtectedController {
+    customer(request) {
+      return request.actor;
+    }
+    admin(request) {
+      return request.actor;
+    }
+  }
+  Controller("fixture")(ProtectedController);
+  for (const role of ["customer", "admin"]) {
+    const handler = Object.getOwnPropertyDescriptor(
+      ProtectedController.prototype,
+      role,
+    );
+    Get(role)(ProtectedController.prototype, role, handler);
+    Req()(ProtectedController.prototype, role, 0);
+    RequireApplicationRole(role)(ProtectedController.prototype, role, handler);
+  }
+
+  class ProtectedFixtureModule {}
+  Module({
+    imports: [
+      AuthModule.register({
+        supabaseUrl: new URL(issuer).origin,
+        trustedState,
+        async fetchJwks(url) {
+          assert.equal(url, `${issuer}/.well-known/jwks.json`);
+          return globalThis.Response.json({ keys: [jwk] });
+        },
+      }),
+    ],
+    controllers: [ProtectedController],
+  })(ProtectedFixtureModule);
+
+  const app = await NestFactory.create(
+    ProtectedFixtureModule,
+    new FastifyAdapter(),
+    { logger: false, abortOnError: false },
+  );
+  try {
+    await app.init();
+    const server = app.getHttpAdapter().getInstance();
+    await server.ready();
+    return {
+      close: () => app.close(),
+      get: (role, token) =>
+        server.inject({
+          method: "GET",
+          url: `/fixture/${role}`,
+          headers: { authorization: `Bearer ${token}` },
+        }),
+    };
+  } catch (error) {
+    await app.close();
+    throw error;
+  }
+}
+
+function expectAuthError(response, status) {
+  const messages = {
+    401: { code: "UNAUTHENTICATED", message: "Authentication required" },
+    403: { code: "FORBIDDEN", message: "Access denied" },
+    503: { code: "SERVICE_UNAVAILABLE", message: "Service is unavailable" },
+  };
+  assert.equal(response.statusCode, status);
+  const body = response.json();
+  assert.match(body.error.requestId, /.+/);
+  assert.deepEqual(body, {
+    error: { ...messages[status], requestId: body.error.requestId },
+  });
+}
+
+async function checkPostgresAuthState(migrator, fixture) {
+  const {
+    userA,
+    userB,
+    customer,
+    adminRole,
+    unknownRole,
+    subject,
+    issuerA,
+    issuerB,
+    absent,
+  } = fixture;
+  const database = new Client({
+    connectionString: process.env.DATABASE_URL,
+    connectionTimeoutMillis: 1000,
+  });
+  const { publicKey, privateKey } = await generateKeyPair("ES256");
+  const jwk = {
+    ...(await exportJWK(publicKey)),
+    kid: "postgres-auth-fixture",
+    alg: "ES256",
+  };
+
+  // The database resolves application identity and roles. Only the provider session facts are synthetic.
+  const currentSession = (issuer, providerSubject = subject) => ({
+    issuer,
+    subject: providerSubject,
+    expiresAt: Date.now() + 300_000,
+    revoked: false,
+  });
+  const sessionA = randomUUID();
+  const sessionB = randomUUID();
+  const expired = randomUUID();
+  const revoked = randomUUID();
+  const unmapped = randomUUID();
+  const sessions = new Map([
+    [sessionA, currentSession(issuerA)],
+    [sessionB, currentSession(issuerB)],
+    [expired, { ...currentSession(issuerA), expiresAt: Date.now() - 1000 }],
+    [revoked, { ...currentSession(issuerA), revoked: true }],
+    [unmapped, currentSession(issuerA, absent)],
+  ]);
+  let sessionSourceUnavailable = false;
+  const state = new PostgresAuthState(database, async (requested) => {
+    if (sessionSourceUnavailable)
+      throw new Error("synthetic session source detail");
+    const session = sessions.get(requested.sessionId);
+    return Boolean(
+      session &&
+      session.issuer === requested.issuer &&
+      session.subject === requested.subject &&
+      session.expiresAt > Date.now() &&
+      !session.revoked,
+    );
+  });
+  function sign(
+    issuer,
+    sessionId,
+    { providerSubject = subject, aal = "aal2" } = {},
+  ) {
+    const now = Math.floor(Date.now() / 1000);
+    return new SignJWT({ session_id: sessionId, aal, role: "admin" })
+      .setProtectedHeader({ alg: "ES256", kid: jwk.kid })
+      .setIssuer(issuer)
+      .setAudience("authenticated")
+      .setSubject(providerSubject)
+      .setIssuedAt(now - 5)
+      .setExpirationTime(now + 300)
+      .sign(privateKey);
+  }
+
+  let apiA;
+  let apiB;
+  let connected = false;
+  try {
+    await database.connect();
+    connected = true;
+    assert.deepEqual(
+      (await database.query("SELECT current_user AS role")).rows,
+      [{ role: "ordelan_runtime" }],
+    );
+    apiA = await openProtectedFixture(issuerA, jwk, state);
+    apiB = await openProtectedFixture(issuerB, jwk, state);
+    const credentialA = await sign(issuerA, sessionA);
+    const credentialB = await sign(issuerB, sessionB);
+
+    const customerResponse = await apiA.get("customer", credentialA);
+    assert.equal(customerResponse.statusCode, 200);
+    assert.deepEqual(customerResponse.json(), { userId: userA });
+    const adminResponse = await apiB.get("admin", credentialB);
+    assert.equal(adminResponse.statusCode, 200);
+    assert.deepEqual(adminResponse.json(), { userId: userB });
+
+    expectAuthError(await apiA.get("admin", credentialA), 403);
+    expectAuthError(
+      await apiB.get("admin", await sign(issuerB, sessionB, { aal: "aal1" })),
+      403,
+    );
+    expectAuthError(
+      await apiA.get(
+        "customer",
+        await sign(issuerA, unmapped, { providerSubject: absent }),
+      ),
+      401,
+    );
+    expectAuthError(
+      await apiA.get(
+        "customer",
+        await sign(issuerA, sessionA, { providerSubject: absent }),
+      ),
+      401,
+    );
+    for (const invalid of [sessionB, expired, revoked, randomUUID()]) {
+      expectAuthError(
+        await apiA.get("customer", await sign(issuerA, invalid)),
+        401,
+      );
+    }
+
+    await migrator.query(
+      "UPDATE ordelan.users SET status = 'inactive' WHERE id = $1",
+      [userA],
+    );
+    expectAuthError(await apiA.get("customer", credentialA), 401);
+    await migrator.query(
+      "UPDATE ordelan.users SET status = 'active' WHERE id = $1",
+      [userA],
+    );
+    await migrator.query(
+      "UPDATE ordelan.user_roles SET role_id = $1 WHERE user_id = $2 AND role_id = $3",
+      [adminRole, userA, customer],
+    );
+    expectAuthError(await apiA.get("customer", credentialA), 403);
+    const promoted = await apiA.get("admin", credentialA);
+    assert.equal(promoted.statusCode, 200);
+    assert.deepEqual(promoted.json(), { userId: userA });
+
+    await migrator.query("DELETE FROM ordelan.user_roles WHERE user_id = $1", [
+      userA,
+    ]);
+    expectAuthError(await apiA.get("admin", credentialA), 403);
+    await migrator.query(
+      "INSERT INTO ordelan.roles (id, code) VALUES ($1, 'ADMIN')",
+      [unknownRole],
+    );
+    await migrator.query(
+      "INSERT INTO ordelan.user_roles (user_id, role_id) VALUES ($1, $2)",
+      [userA, unknownRole],
+    );
+    expectAuthError(await apiA.get("admin", credentialA), 403);
+
+    sessionSourceUnavailable = true;
+    expectAuthError(await apiB.get("admin", credentialB), 503);
+    sessionSourceUnavailable = false;
+    await database.end();
+    connected = false;
+    expectAuthError(await apiB.get("admin", credentialB), 503);
+  } finally {
+    await Promise.all([
+      apiA?.close(),
+      apiB?.close(),
+      connected ? database.end() : undefined,
     ]);
   }
 }
