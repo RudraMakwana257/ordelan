@@ -4,7 +4,7 @@
     "name": "ordelan",
     "repo": "RudraMakwana257/ordelan",
     "hqPort": 7420,
-    "exportPlan": true,
+    "exportPlan": false,
     "path": ""
   },
   "team": [
