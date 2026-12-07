@@ -1,11 +1,21 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
 import { spawnSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
 import process from "node:process";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { URL } from "node:url";
 import { NestFactory } from "@nestjs/core";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
@@ -18,6 +28,77 @@ const healthContract = JSON.parse(
     "utf8",
   ),
 );
+
+const databasePackage = resolve(
+  import.meta.dirname,
+  "../../../packages/database",
+);
+const migrations = join(databasePackage, "migrations");
+const journalEntries = JSON.parse(
+  await readFile(join(migrations, "meta/_journal.json"), "utf8"),
+).entries;
+
+async function assertMigrationJournal(db, entries) {
+  const expected = await Promise.all(
+    entries.map(async ({ tag, when }) => ({
+      hash: createHash("sha256")
+        .update(await readFile(join(migrations, `${tag}.sql`)))
+        .digest("hex"),
+      created_at: String(when),
+    })),
+  );
+  const journal = await db.query(
+    "SELECT hash, created_at FROM ordelan_meta.migration_journal ORDER BY id",
+  );
+  assert.deepEqual(journal.rows, expected);
+}
+
+async function runBaselineMigration(env) {
+  // Use the same runner and dependencies with only the immutable baseline available.
+  const folder = await mkdtemp(join(tmpdir(), "ordelan baseline "));
+  try {
+    await mkdir(join(folder, "src"));
+    await mkdir(join(folder, "migrations/meta"), { recursive: true });
+    await Promise.all([
+      symlink(
+        join(databasePackage, "node_modules"),
+        join(folder, "node_modules"),
+      ),
+      copyFile(
+        join(databasePackage, "src/migrate.mjs"),
+        join(folder, "src/migrate.mjs"),
+      ),
+      copyFile(
+        join(databasePackage, "src/local-url.mjs"),
+        join(folder, "src/local-url.mjs"),
+      ),
+      copyFile(
+        join(migrations, "0000_local_foundation.sql"),
+        join(folder, "migrations/0000_local_foundation.sql"),
+      ),
+      writeFile(
+        join(folder, "migrations/meta/_journal.json"),
+        JSON.stringify({
+          version: "7",
+          dialect: "postgresql",
+          entries: journalEntries.slice(0, 1),
+        }),
+      ),
+    ]);
+    runMigration(join(folder, "src/migrate.mjs"), env);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
+function runMigration(script, env) {
+  const result = spawnSync(process.execPath, [script], {
+    encoding: "utf8",
+    env,
+    timeout: 15000,
+  });
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
+}
 
 test("local PostgreSQL supports both extensions and the API is ready", async () => {
   const db = new Client({ connectionTimeoutMillis: 1000 });
@@ -56,7 +137,7 @@ test("local PostgreSQL supports both extensions and the API is ready", async () 
   assert.equal(ready.json().status, readySchema.properties.status.enum[0]);
 });
 
-test("local migration and runtime roles have isolated privileges", async () => {
+test("local migration and runtime roles have isolated privileges", async (t) => {
   const adminPassword = process.env.ORDELAN_LOCAL_DB_ADMIN_PASSWORD;
   const runtimeUrl = process.env.DATABASE_URL;
   assert.ok(adminPassword, "Set ORDELAN_LOCAL_DB_ADMIN_PASSWORD");
@@ -97,12 +178,15 @@ test("local migration and runtime roles have isolated privileges", async () => {
       { nspname: "ordelan_meta", owner: "ordelan_migrator" },
     ]);
     const journal = await admin.query(`
-      SELECT tableowner, (SELECT count(*) FROM ordelan_meta.migration_journal) AS migration_count FROM pg_tables
+      SELECT tableowner FROM pg_tables
       WHERE schemaname = 'ordelan_meta' AND tablename = 'migration_journal'
     `);
-    assert.deepEqual(journal.rows, [
-      { tableowner: "ordelan_migrator", migration_count: "1" },
-    ]);
+    assert.deepEqual(journal.rows, [{ tableowner: "ordelan_migrator" }]);
+    await assertMigrationJournal(admin, journalEntries);
+    await t.test(
+      "identity constraints and object grants apply on a fresh migration",
+      () => checkIdentityTables(admin, migrator, runtime, probe),
+    );
 
     const identity = await runtime.query(
       "SELECT session_user AS role, current_database() AS database",
@@ -182,6 +266,152 @@ test("local migration and runtime roles have isolated privileges", async () => {
   }
 });
 
+async function checkIdentityTables(admin, migrator, runtime, probe) {
+  const [userA, userB, customer, adminRole, subject, absent] = Array.from(
+    { length: 6 },
+    () => randomUUID(),
+  );
+  const issuerA = "https://identity-a.example.invalid/auth/v1";
+  const issuerB = "https://identity-b.example.invalid/auth/v1";
+
+  const tables = ["auth_identities", "roles", "user_roles", "users"];
+  const access = await admin.query(
+    `SELECT c.relname AS table_name, c.relowner::regrole::text AS owner,
+            ARRAY(SELECT p.privilege_type FROM aclexplode(c.relacl) p
+                  JOIN pg_roles r ON r.oid = p.grantee
+                  WHERE r.rolname = 'ordelan_runtime' ORDER BY p.privilege_type) AS runtime_grants,
+            EXISTS(SELECT 1 FROM aclexplode(c.relacl) p
+                   WHERE p.grantee = 0 OR p.grantee = 'ordelan_probe'::regrole) AS forbidden_grant
+     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'ordelan' AND c.relname = ANY($1)
+     ORDER BY c.relname`,
+    [tables],
+  );
+  assert.deepEqual(
+    access.rows,
+    tables.map((table) => ({
+      table_name: table,
+      owner: "ordelan_migrator",
+      runtime_grants: ["SELECT"],
+      forbidden_grant: false,
+    })),
+  );
+  for (const table of tables) {
+    await assert.rejects(probe.query(`SELECT * FROM ordelan.${table}`), {
+      code: "42501",
+    });
+  }
+
+  try {
+    await migrator.query(
+      "INSERT INTO ordelan.users (id, status) VALUES ($1, 'active'), ($2, 'active')",
+      [userA, userB],
+    );
+    await migrator.query(
+      "INSERT INTO ordelan.roles (id, code) VALUES ($1, 'customer'), ($2, 'admin')",
+      [customer, adminRole],
+    );
+    await migrator.query(
+      "INSERT INTO ordelan.auth_identities (user_id, issuer, subject) VALUES ($1, $3, $5), ($2, $4, $5)",
+      [userA, userB, issuerA, issuerB, subject],
+    );
+    await migrator.query(
+      "INSERT INTO ordelan.user_roles (user_id, role_id) VALUES ($1, $3), ($2, $4)",
+      [userA, userB, customer, adminRole],
+    );
+
+    const mapped = await runtime.query(
+      `SELECT a.issuer, u.id AS user_id, u.status, r.code
+       FROM ordelan.auth_identities a
+       JOIN ordelan.users u ON u.id = a.user_id
+       JOIN ordelan.user_roles ur ON ur.user_id = u.id
+       JOIN ordelan.roles r ON r.id = ur.role_id
+       WHERE a.issuer IN ($1, $2) AND a.subject = $3 ORDER BY a.issuer`,
+      [issuerA, issuerB, subject],
+    );
+    assert.deepEqual(mapped.rows, [
+      { issuer: issuerA, user_id: userA, status: "active", code: "customer" },
+      { issuer: issuerB, user_id: userB, status: "active", code: "admin" },
+    ]);
+
+    const identityInsert =
+      "INSERT INTO ordelan.auth_identities (user_id, issuer, subject) VALUES ($1, $2, $3)";
+    const membershipInsert =
+      "INSERT INTO ordelan.user_roles (user_id, role_id) VALUES ($1, $2)";
+    await assert.rejects(
+      migrator.query(identityInsert, [userB, issuerA, subject]),
+      { code: "23505" },
+    );
+    await assert.rejects(
+      migrator.query(identityInsert, [absent, issuerA, absent]),
+      { code: "23503" },
+    );
+    await assert.rejects(migrator.query(membershipInsert, [absent, customer]), {
+      code: "23503",
+    });
+    await assert.rejects(migrator.query(membershipInsert, [userA, absent]), {
+      code: "23503",
+    });
+    await assert.rejects(migrator.query(membershipInsert, [userA, customer]), {
+      code: "23505",
+    });
+    await assert.rejects(
+      migrator.query("DELETE FROM ordelan.users WHERE id = $1", [userA]),
+      { code: "23503" },
+    );
+    await assert.rejects(
+      migrator.query("DELETE FROM ordelan.roles WHERE id = $1", [customer]),
+      { code: "23503" },
+    );
+
+    await assert.rejects(runtime.query(membershipInsert, [userA, adminRole]), {
+      code: "42501",
+    });
+    await assert.rejects(
+      runtime.query(
+        "UPDATE ordelan.user_roles SET role_id = $1 WHERE user_id = $2",
+        [adminRole, userA],
+      ),
+      { code: "42501" },
+    );
+    await assert.rejects(
+      runtime.query("DELETE FROM ordelan.user_roles WHERE user_id = $1", [
+        userA,
+      ]),
+      { code: "42501" },
+    );
+    await assert.rejects(
+      runtime.query("ALTER TABLE ordelan.user_roles ADD COLUMN forbidden text"),
+      { code: "42501" },
+    );
+    assert.deepEqual(
+      (
+        await runtime.query(
+          "SELECT role_id FROM ordelan.user_roles WHERE user_id = $1",
+          [userA],
+        )
+      ).rows,
+      [{ role_id: customer }],
+    );
+  } finally {
+    const users = [userA, userB];
+    await migrator.query(
+      "DELETE FROM ordelan.user_roles WHERE user_id = ANY($1)",
+      [users],
+    );
+    await migrator.query(
+      "DELETE FROM ordelan.auth_identities WHERE user_id = ANY($1)",
+      [users],
+    );
+    await migrator.query("DELETE FROM ordelan.roles WHERE id = ANY($1)", [
+      [customer, adminRole],
+    ]);
+    await migrator.query("DELETE FROM ordelan.users WHERE id = ANY($1)", [
+      users,
+    ]);
+  }
+}
+
 test("migration advisory-lock acquisition times out before migration and retries after release", async () => {
   const adminPassword = process.env.ORDELAN_LOCAL_DB_ADMIN_PASSWORD;
   assert.ok(adminPassword, "Set ORDELAN_LOCAL_DB_ADMIN_PASSWORD");
@@ -258,7 +488,7 @@ test("migration advisory-lock acquisition times out before migration and retries
   }
 });
 
-test("isolated retained-volume repair restores missing roles and extensions without losing data", async () => {
+test("retained-volume repair and baseline upgrade preserve data and restore readiness", async () => {
   const bootstrapPassword = process.env.ORDELAN_LOCAL_DB_ADMIN_PASSWORD;
   assert.ok(bootstrapPassword, "Set ORDELAN_LOCAL_DB_ADMIN_PASSWORD");
   const repositoryRoot = resolve(import.meta.dirname, "../../..");
@@ -301,24 +531,16 @@ test("isolated retained-volume repair restores missing roles and extensions with
     bootstrapConnected = true;
     const recoveryMigrationUrl = new URL(process.env.DATABASE_MIGRATION_URL);
     recoveryMigrationUrl.port = String(recoveryPort);
-    const initialMigration = spawnSync(
-      process.execPath,
-      [resolve(repositoryRoot, "packages/database/src/migrate.mjs")],
-      {
-        cwd: repositoryRoot,
-        encoding: "utf8",
-        env: {
-          ...composeEnvironment,
-          DATABASE_MIGRATION_URL: recoveryMigrationUrl.href,
-        },
-        timeout: 15000,
-      },
+    const migrationEnv = {
+      ...composeEnvironment,
+      DATABASE_MIGRATION_URL: recoveryMigrationUrl.href,
+    };
+    await runBaselineMigration(migrationEnv);
+    await assertMigrationJournal(bootstrap, journalEntries.slice(0, 1));
+    const beforeUpgrade = await bootstrap.query(
+      "SELECT to_regclass('ordelan.users') AS users",
     );
-    assert.equal(
-      initialMigration.status,
-      0,
-      initialMigration.stderr || initialMigration.error?.message,
-    );
+    assert.deepEqual(beforeUpgrade.rows, [{ users: null }]);
     await bootstrap.query(`
       CREATE TABLE ordelan.t02_recovery_fixture (id text PRIMARY KEY, label text NOT NULL);
       INSERT INTO ordelan.t02_recovery_fixture VALUES ('gbm-t02-recovery-fixture', 'synthetic retained row');
@@ -460,6 +682,43 @@ test("isolated retained-volume repair restores missing roles and extensions with
       if (health !== "healthy") await delay(1000);
     }
     assert.equal(health, "healthy");
+    const fullMigration = join(databasePackage, "src/migrate.mjs");
+    runMigration(fullMigration, migrationEnv);
+    await assertMigrationJournal(bootstrap, journalEntries);
+
+    const upgradedMigrator = new Client({
+      connectionString: recoveryMigrationUrl.href,
+    });
+    await upgradedMigrator.connect();
+    try {
+      const userId = randomUUID();
+      await upgradedMigrator.query(
+        "INSERT INTO ordelan.users (id, status) VALUES ($1, 'active')",
+        [userId],
+      );
+      runMigration(fullMigration, migrationEnv);
+      await assertMigrationJournal(bootstrap, journalEntries);
+      assert.deepEqual(
+        (
+          await upgradedMigrator.query(
+            "SELECT id, status FROM ordelan.users WHERE id = $1",
+            [userId],
+          )
+        ).rows,
+        [{ id: userId, status: "active" }],
+      );
+      assert.deepEqual(
+        (
+          await bootstrap.query(
+            "SELECT id, label FROM ordelan.t02_recovery_fixture",
+          )
+        ).rows,
+        recovered.rows,
+      );
+    } finally {
+      await upgradedMigrator.end();
+    }
+
     const ready = await requestReadiness({ PGPORT: String(recoveryPort) });
     assert.equal(ready.statusCode, 200);
     assert.deepEqual(ready.json(), { status: "ok" });
