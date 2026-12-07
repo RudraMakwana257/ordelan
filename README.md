@@ -23,7 +23,7 @@ pnpm install --frozen-lockfile
 
 ## Local database
 
-In a shell at the repository root, generate local-only credentials. Save them outside Git if you want to reuse a database across shell sessions. The two passwords are applied on first initialization of the local Docker volume.
+In a shell at the repository root, generate local-only credentials. Save them outside Git if you want to reuse a database across shell sessions. Compose applies these passwords on first initialization of the local Docker volume.
 
 ```sh
 export ORDELAN_LOCAL_DB_ADMIN_PASSWORD="$(openssl rand -hex 24)"
@@ -71,6 +71,25 @@ connections to `template0` by default. The integration suite uses the local
 bootstrap login to create `ordelan_readiness_fixture`, grant the probe access
 only to that fixture, and drop it after the wrong-database readiness test.
 
+### Optional local worker login
+
+To opt in on a fresh local volume, generate a separate password before starting
+Compose. Keep the variable unset to use the four-password setup.
+
+```sh
+export ORDELAN_LOCAL_DB_WORKER_PASSWORD="$(openssl rand -hex 24)"
+docker compose -f infrastructure/compose.yml up -d --wait
+PGPASSWORD="$ORDELAN_LOCAL_DB_WORKER_PASSWORD" \
+  psql -X -w -h 127.0.0.1 -p "${ORDELAN_LOCAL_DB_HOST_PORT:-55432}" \
+  -U ordelan_worker -d ordelan_local \
+  -c 'SELECT current_database(), session_user, 1 AS ready'
+```
+
+Expect `ordelan_local | ordelan_worker | 1`. The login receives only database
+CONNECT on `ordelan_local`. Worker table access and queue wiring are separate.
+An existing volume needs the repair command below with the worker variable
+exported. Keep the generated password for later connections and repairs.
+
 Compose bootstrap scripts run only for a fresh data volume. For an existing
 T01 volume, keep the original bootstrap password and set the probe, migrator,
 and runtime password variables to local-only values. The bootstrap login can
@@ -83,16 +102,20 @@ extension, or local grants are absent:
 docker compose -f infrastructure/compose.yml exec -T \
   -e ORDELAN_LOCAL_DB_APP_PASSWORD \
   -e ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD \
-  -e ORDELAN_LOCAL_DB_RUNTIME_PASSWORD db \
+  -e ORDELAN_LOCAL_DB_RUNTIME_PASSWORD \
+  -e ORDELAN_LOCAL_DB_WORKER_PASSWORD db \
   psql -X -v ON_ERROR_STOP=1 -U ordelan_bootstrap -d ordelan_local \
   < packages/database/scripts/repair-local.sql
 docker compose -f infrastructure/compose.yml up -d --wait
 ```
 
-The repair transaction recreates or refreshes all three local logins, enables
-PostGIS and `btree_gist`, reapplies the database and schema grants, and revokes
-database `TEMPORARY` from `PUBLIC`. It does not drop or rewrite application
-tables or rows. Verify extensions, schema owners, runtime grants, and the denied
+The repair transaction recreates or refreshes the probe, migrator and runtime
+logins, enables PostGIS and `btree_gist`, reapplies database and schema grants,
+and revokes database `TEMPORARY` from `PUBLIC`. With a nonempty
+`ORDELAN_LOCAL_DB_WORKER_PASSWORD`, it also provisions the connection-only
+worker login or refreshes its password. Repair rejects a reused role password
+and refuses to refresh an existing worker role with unrelated privileges.
+Application tables and rows are preserved. Verify extensions, schema owners, runtime grants, and the denied
 temporary-table privilege before migrating:
 
 ```sh

@@ -1088,7 +1088,128 @@ test("migration advisory-lock acquisition times out before migration and retries
   }
 });
 
-test("retained-volume repair and baseline upgrade preserve data and restore readiness", async () => {
+function localWorkerClient(port, password, database = "ordelan_local") {
+  return new Client({
+    host: process.env.PGHOST,
+    port,
+    database,
+    user: "ordelan_worker",
+    password,
+    connectionTimeoutMillis: 1000,
+  });
+}
+
+async function checkWorkerLogin(worker) {
+  const identity = await worker.query(
+    "SELECT current_database() AS database, session_user AS login, current_user AS role, 1 AS ready",
+  );
+  assert.deepEqual(identity.rows, [
+    {
+      database: "ordelan_local",
+      login: "ordelan_worker",
+      role: "ordelan_worker",
+      ready: 1,
+    },
+  ]);
+}
+
+test("local worker opt-in provisions a connection-only login", async (t) => {
+  const workerPassword = process.env.ORDELAN_LOCAL_DB_WORKER_PASSWORD;
+  const port = Number(process.env.PGPORT ?? 5432);
+  const admin = new Client({
+    user: "ordelan_bootstrap",
+    password: process.env.ORDELAN_LOCAL_DB_ADMIN_PASSWORD,
+    connectionTimeoutMillis: 1000,
+  });
+  await admin.connect();
+  try {
+    const { rows } = await admin.query(`
+      SELECT r.rolcanlogin AS can_login,
+             (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolinherit
+              OR r.rolreplication OR r.rolbypassrls) AS elevated,
+             EXISTS(SELECT FROM pg_auth_members m WHERE r.oid IN (m.member, m.roleid)) AS member,
+             EXISTS(SELECT FROM pg_shdepend d WHERE d.refclassid = 'pg_authid'::regclass
+                    AND d.refobjid = r.oid AND d.deptype = 'o') AS owns_objects,
+             ARRAY(
+               SELECT db.datname || ':' || p.privilege_type || ':' || p.is_grantable::text
+               FROM pg_database db, LATERAL aclexplode(db.datacl) p
+               WHERE p.grantee = r.oid ORDER BY db.datname, p.privilege_type
+             ) AS database_grants,
+             EXISTS(
+               SELECT FROM pg_shdepend d WHERE d.refclassid = 'pg_authid'::regclass
+                 AND d.refobjid = r.oid AND d.deptype = 'a' AND d.classid <> 'pg_database'::regclass
+             ) AS other_grants,
+             has_schema_privilege(r.oid, 'ordelan', 'USAGE') AS app_schema,
+             has_schema_privilege(r.oid, 'ordelan_meta', 'USAGE') AS journal_schema
+      FROM pg_roles r WHERE r.rolname = 'ordelan_worker'
+    `);
+    assert.deepEqual(
+      rows,
+      workerPassword
+        ? [
+            {
+              can_login: true,
+              elevated: false,
+              member: false,
+              owns_objects: false,
+              database_grants: ["ordelan_local:CONNECT:false"],
+              other_grants: false,
+              app_schema: false,
+              journal_schema: false,
+            },
+          ]
+        : [],
+    );
+  } finally {
+    await admin.end();
+  }
+  if (!workerPassword) {
+    t.diagnostic("Worker opt-out: confirmed no worker role");
+    return;
+  }
+
+  const worker = localWorkerClient(port, workerPassword);
+  await worker.connect();
+  try {
+    await checkWorkerLogin(worker);
+    for (const statement of [
+      "SELECT * FROM ordelan_meta.migration_journal",
+      "SELECT * FROM ordelan.outbox_events",
+      "SELECT * FROM ordelan.consumed_events",
+      "SELECT * FROM ordelan.users",
+      "SELECT * FROM ordelan.auth_identities",
+      "SELECT * FROM ordelan.user_roles",
+      "SELECT * FROM ordelan.roles",
+      "CREATE SCHEMA t13_worker_denied",
+      "CREATE TABLE public.t13_worker_denied (id integer)",
+      "CREATE TEMP TABLE t13_worker_denied (id integer)",
+    ]) {
+      await assert.rejects(worker.query(statement), { code: "42501" });
+    }
+  } finally {
+    await worker.end();
+  }
+  const wrongPassword = localWorkerClient(
+    port,
+    process.env.ORDELAN_LOCAL_DB_APP_PASSWORD,
+  );
+  try {
+    await assert.rejects(wrongPassword.connect(), { code: "28P01" });
+  } finally {
+    await wrongPassword.end();
+  }
+  for (const database of ["postgres", "template1"]) {
+    const denied = localWorkerClient(port, workerPassword, database);
+    try {
+      await assert.rejects(denied.connect(), { code: "42501" });
+    } finally {
+      await denied.end();
+    }
+  }
+  t.diagnostic("Worker opt-in: verified login and permission denials");
+});
+
+test("retained-volume repair and baseline upgrade preserve data and restore readiness", async (t) => {
   const bootstrapPassword = process.env.ORDELAN_LOCAL_DB_ADMIN_PASSWORD;
   assert.ok(bootstrapPassword, "Set ORDELAN_LOCAL_DB_ADMIN_PASSWORD");
   const repositoryRoot = resolve(import.meta.dirname, "../../..");
@@ -1098,6 +1219,7 @@ test("retained-volume repair and baseline upgrade preserve data and restore read
     ...process.env,
     ORDELAN_LOCAL_DB_HOST_PORT: String(recoveryPort),
   };
+  const workerPassword = composeEnvironment.ORDELAN_LOCAL_DB_WORKER_PASSWORD;
   const composeArgs = [
     "compose",
     "-f",
@@ -1114,7 +1236,7 @@ test("retained-volume repair and baseline upgrade preserve data and restore read
       {
         cwd: repositoryRoot,
         encoding: "utf8",
-        env: composeEnvironment,
+        env: { ...composeEnvironment, ORDELAN_LOCAL_DB_WORKER_PASSWORD: "" },
         timeout: 120000,
       },
     );
@@ -1136,7 +1258,12 @@ test("retained-volume repair and baseline upgrade preserve data and restore read
       DATABASE_MIGRATION_URL: recoveryMigrationUrl.href,
     };
     await runBaselineMigration(migrationEnv, journalEntries.slice(0, 1));
-    await assertMigrationJournal(bootstrap, journalEntries.slice(0, 1));
+    const initialEntries = journalEntries.slice(0, 1);
+    await assertMigrationJournal(bootstrap, initialEntries);
+    const missingWorker = await bootstrap.query(
+      "SELECT 1 FROM pg_roles WHERE rolname = 'ordelan_worker'",
+    );
+    assert.equal(missingWorker.rowCount, 0);
     const beforeUpgrade = await bootstrap.query(
       "SELECT to_regclass('ordelan.users') AS users",
     );
@@ -1161,8 +1288,9 @@ test("retained-volume repair and baseline upgrade preserve data and restore read
       import.meta.dirname,
       "../../../packages/database/scripts/repair-local.sql",
     );
-    for (let run = 0; run < 2; run += 1) {
-      const repair = spawnSync(
+    const repairSql = await readFile(repairScript, "utf8");
+    const repair = (workerPassword) =>
+      spawnSync(
         "docker",
         [
           ...composeArgs,
@@ -1174,6 +1302,8 @@ test("retained-volume repair and baseline upgrade preserve data and restore read
           "ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD",
           "-e",
           "ORDELAN_LOCAL_DB_RUNTIME_PASSWORD",
+          "-e",
+          "ORDELAN_LOCAL_DB_WORKER_PASSWORD",
           "db",
           "psql",
           "-X",
@@ -1187,17 +1317,75 @@ test("retained-volume repair and baseline upgrade preserve data and restore read
         {
           cwd: repositoryRoot,
           encoding: "utf8",
-          env: composeEnvironment,
-          input: await readFile(repairScript, "utf8"),
+          env: {
+            ...composeEnvironment,
+            ORDELAN_LOCAL_DB_WORKER_PASSWORD: workerPassword ?? "",
+          },
+          input: repairSql,
           timeout: 30000,
         },
       );
+    if (workerPassword) {
+      const reusedPassword = repair(
+        composeEnvironment.ORDELAN_LOCAL_DB_APP_PASSWORD,
+      );
+      assert.equal(reusedPassword.status, 3);
+      assert.match(
+        reusedPassword.stderr,
+        /Use a separate local worker password/,
+      );
       assert.equal(
-        repair.status,
+        (
+          await bootstrap.query(
+            "SELECT 1 FROM pg_roles WHERE rolname = 'ordelan_worker'",
+          )
+        ).rowCount,
         0,
-        `Local repair run ${run + 1} failed: ${repair.stderr || repair.error?.message}`,
       );
     }
+    for (let run = 0; run < 2; run += 1) {
+      const result = repair(workerPassword);
+      assert.equal(
+        result.status,
+        0,
+        `Local repair run ${run + 1} failed: ${result.stderr || result.error?.message}`,
+      );
+      await assertMigrationJournal(bootstrap, initialEntries);
+      if (workerPassword) {
+        const worker = localWorkerClient(recoveryPort, workerPassword);
+        await worker.connect();
+        try {
+          await checkWorkerLogin(worker);
+        } finally {
+          await worker.end();
+        }
+      }
+    }
+    if (workerPassword) {
+      await bootstrap.query("GRANT USAGE ON SCHEMA ordelan TO ordelan_worker");
+      try {
+        const drifted = repair(workerPassword);
+        assert.equal(drifted.status, 3);
+        assert.match(
+          drifted.stderr,
+          /Existing ordelan_worker is not a connection-only role/,
+        );
+      } finally {
+        await bootstrap.query(
+          "REVOKE USAGE ON SCHEMA ordelan FROM ordelan_worker",
+        );
+      }
+    } else {
+      assert.equal(
+        (
+          await bootstrap.query(
+            "SELECT 1 FROM pg_roles WHERE rolname = 'ordelan_worker'",
+          )
+        ).rowCount,
+        0,
+      );
+    }
+    await assertMigrationJournal(bootstrap, initialEntries);
 
     const recovered = await bootstrap.query(`
       SELECT id, label FROM ordelan.t02_recovery_fixture
@@ -1351,6 +1539,9 @@ test("retained-volume repair and baseline upgrade preserve data and restore read
     const ready = await requestReadiness({ PGPORT: String(recoveryPort) });
     assert.equal(ready.statusCode, 200);
     assert.deepEqual(ready.json(), { status: "ok" });
+    if (workerPassword) {
+      t.diagnostic("Worker opt-in: verified both retained-volume repairs");
+    }
   } finally {
     try {
       if (bootstrapConnected) await bootstrap.end();

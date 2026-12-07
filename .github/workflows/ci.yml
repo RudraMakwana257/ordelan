@@ -60,6 +60,7 @@ jobs:
           export ORDELAN_LOCAL_DB_APP_PASSWORD="$(openssl rand -hex 24)"
           export ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD="$(openssl rand -hex 24)"
           export ORDELAN_LOCAL_DB_RUNTIME_PASSWORD="$(openssl rand -hex 24)"
+          export ORDELAN_LOCAL_DB_WORKER_PASSWORD="$(openssl rand -hex 24)"
           trap 'docker compose -f infrastructure/compose.yml down -v' EXIT
           docker compose -f infrastructure/compose.yml up -d --wait
           export DATABASE_MIGRATION_URL="postgresql://ordelan_migrator:${ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD}@127.0.0.1:55432/ordelan_local"
