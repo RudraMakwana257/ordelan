@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { randomUUID } from "node:crypto";
 import {
   Controller,
   Get,
@@ -11,6 +12,11 @@ import { ApiOkResponse, ApiOperation, ApiResponse } from "@nestjs/swagger";
 import type { OnApplicationShutdown } from "@nestjs/common";
 import { Pool } from "pg";
 
+export const requestIdOptions = {
+  requestIdHeader: false as const,
+  genReqId: () => randomUUID(),
+};
+
 @Injectable()
 export class DatabaseProbe implements OnApplicationShutdown {
   private readonly pool = new Pool({
@@ -21,9 +27,9 @@ export class DatabaseProbe implements OnApplicationShutdown {
   });
 
   constructor() {
-    this.pool.on("error", () =>
-      console.error("Database health connection closed unexpectedly"),
-    );
+    this.pool.on("error", () => {
+      console.error(JSON.stringify({ event: "database_probe_pool_error" }));
+    });
   }
 
   async check() {
@@ -96,6 +102,12 @@ class HealthController {
       await this.database.check();
       return { status: "ok" };
     } catch {
+      console.error(
+        JSON.stringify({
+          event: "database_readiness_failed",
+          requestId: request.id,
+        }),
+      );
       throw new HttpException(
         {
           error: {

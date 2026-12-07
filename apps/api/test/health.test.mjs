@@ -2,31 +2,71 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { NestFactory } from "@nestjs/core";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
-import { AppModule, DatabaseProbe } from "../dist/app.js";
+import { AppModule, DatabaseProbe, requestIdOptions } from "../dist/app.js";
 
-test("health routes distinguish liveness from unavailable readiness", async () => {
-  const adapter = new FastifyAdapter();
+test("readiness failures correlate with the server request ID and log only safe fields", async (t) => {
+  const logError = t.mock.method(console, "error", () => {});
+  const adapter = new FastifyAdapter(requestIdOptions);
   const app = await NestFactory.create(AppModule, adapter, { logger: false });
 
   try {
-    app.get(DatabaseProbe).check = async () => {
-      throw new Error("private database diagnostic");
-    };
+    const probe = app.get(DatabaseProbe);
+    probe.check = async () => {};
     await app.init();
     const server = adapter.getInstance();
     const live = await server.inject({ method: "GET", url: "/health/live" });
     const ready = await server.inject({ method: "GET", url: "/health/ready" });
     assert.equal(live.statusCode, 200);
     assert.deepEqual(live.json(), { status: "ok" });
-    assert.equal(ready.statusCode, 503);
-    const { error } = ready.json();
-    assert.match(error.requestId, /.+/);
-    assert.deepEqual(error, {
-      code: "SERVICE_UNAVAILABLE",
-      message: "Service is unavailable",
-      requestId: error.requestId,
+    assert.equal(ready.statusCode, 200);
+    assert.deepEqual(ready.json(), { status: "ok" });
+    assert.equal(logError.mock.callCount(), 0);
+
+    probe.check = async () => {
+      throw new Error("private database diagnostic");
+    };
+    const failed = await server.inject({
+      method: "GET",
+      url: "/health/ready?private=synthetic-query",
+      headers: {
+        authorization: "Bearer synthetic-credential",
+        "request-id": "untrusted-request-id",
+        "x-request-id": "untrusted-forwarded-request-id",
+      },
     });
+    assert.equal(failed.statusCode, 503);
+    const { requestId } = failed.json().error;
+    assert.match(
+      requestId,
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    assert.deepEqual(failed.json(), {
+      error: {
+        code: "SERVICE_UNAVAILABLE",
+        message: "Service is unavailable",
+        requestId,
+      },
+    });
+    assert.deepEqual(
+      logError.mock.calls.map(({ arguments: args }) => args),
+      [[JSON.stringify({ event: "database_readiness_failed", requestId })]],
+    );
   } finally {
     await app.close();
+  }
+});
+
+test("idle pool errors log only the stable event", async (t) => {
+  const logError = t.mock.method(console, "error", () => {});
+  const probe = new DatabaseProbe();
+
+  try {
+    probe.pool.emit("error", new Error("private idle connection diagnostic"));
+    assert.deepEqual(
+      logError.mock.calls.map(({ arguments: args }) => args),
+      [[JSON.stringify({ event: "database_probe_pool_error" })]],
+    );
+  } finally {
+    await probe.onApplicationShutdown();
   }
 });
