@@ -155,13 +155,14 @@ test("local migration and runtime roles have isolated privileges", async (t) => 
   assert.ok(migratorUrl, "Set DATABASE_MIGRATION_URL for ordelan_migrator");
   const probePassword = process.env.ORDELAN_LOCAL_DB_APP_PASSWORD;
   assert.ok(probePassword, "Set ORDELAN_LOCAL_DB_APP_PASSWORD");
-  const admin = new Client({
+  const adminConnection = {
     host: process.env.PGHOST,
     port: Number(process.env.PGPORT ?? 5432),
     database: "ordelan_local",
     user: "ordelan_bootstrap",
     password: adminPassword,
-  });
+  };
+  const admin = new Client(adminConnection);
   const runtime = new Client({ connectionString: runtimeUrl });
   const migrator = new Client({ connectionString: migratorUrl });
   const probe = new Client({
@@ -221,6 +222,17 @@ test("local migration and runtime roles have isolated privileges", async (t) => 
     await t.test(
       "outbox appends atomically and enforces event uniqueness",
       () => checkOutbox(admin, migrator, runtime, probe, runtimeUrl),
+    );
+    await t.test(
+      "consumer receipt and local projection commit together under duplicate delivery",
+      () =>
+        checkConsumerDeduplication(
+          admin,
+          migrator,
+          runtime,
+          probe,
+          adminConnection,
+        ),
     );
     const allowed = await runtime.query(
       "SELECT label FROM ordelan.t02_grant_fixture WHERE id = $1",
@@ -361,7 +373,7 @@ async function checkOutbox(admin, migrator, runtime, probe, runtimeUrl) {
     });
     // Handle early rejection while the database lock barrier is being observed.
     void contention.catch(() => {});
-    await waitForOutboxBlock(admin, contenderPid, runtime.processID);
+    await waitForTransactionBlock(admin, contenderPid, runtime.processID);
     await runtime.query("COMMIT");
     await contention;
 
@@ -417,7 +429,7 @@ async function checkOutbox(admin, migrator, runtime, probe, runtimeUrl) {
   }
 }
 
-async function waitForOutboxBlock(admin, contenderPid, writerPid) {
+async function waitForTransactionBlock(admin, contenderPid, writerPid) {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const { rows } = await admin.query(
       "SELECT $2::integer = ANY(pg_blocking_pids($1)) AS blocked",
@@ -426,7 +438,180 @@ async function waitForOutboxBlock(admin, contenderPid, writerPid) {
     if (rows[0].blocked) return;
     await delay(20);
   }
-  assert.fail("The competing outbox append never blocked on the writer");
+  assert.fail("The competing transaction never blocked on the writer");
+}
+
+async function checkConsumerDeduplication(
+  admin,
+  migrator,
+  runtime,
+  probe,
+  adminConnection,
+) {
+  const eventId = randomUUID();
+  const primaryConsumer = "fixture-primary";
+  const otherConsumer = "fixture-secondary";
+  const rollbackConsumer = "fixture-retry";
+  const racedRollbackConsumer = "fixture-contended-retry";
+  const claimReceipt = (client, consumer) =>
+    client.query(
+      `INSERT INTO ordelan.consumed_events (consumer, event_id)
+       VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+      [consumer, eventId],
+    );
+  const applyDelivery = async (client, consumer) => {
+    const { rowCount } = await claimReceipt(client, consumer);
+    if (rowCount === 0) return false;
+    assert.equal(rowCount, 1);
+    await client.query(
+      `INSERT INTO ordelan.t12_projection_fixture (consumer, event_id)
+       VALUES ($1, $2)`,
+      [consumer, eventId],
+    );
+    return true;
+  };
+  const assertDeliveryCounts = async (consumer, expected) => {
+    const { rows } = await migrator.query(
+      `SELECT
+         (SELECT count(*)::integer FROM ordelan.consumed_events
+          WHERE consumer = $1 AND event_id = $2) AS receipts,
+         (SELECT count(*)::integer FROM ordelan.t12_projection_fixture
+          WHERE consumer = $1 AND event_id = $2) AS effects`,
+      [consumer, eventId],
+    );
+    assert.deepEqual(rows, [{ receipts: expected, effects: expected }]);
+  };
+
+  const { rows: acl } = await admin.query(`
+    SELECT c.relowner::regrole::text AS owner,
+           EXISTS(SELECT 1 FROM aclexplode(c.relacl) WHERE grantee <> c.relowner) AS other_grants
+    FROM pg_class c WHERE c.oid = 'ordelan.consumed_events'::regclass
+  `);
+  assert.deepEqual(acl, [{ owner: "ordelan_migrator", other_grants: false }]);
+  for (const client of [runtime, probe]) {
+    await assert.rejects(claimReceipt(client, primaryConsumer), {
+      code: "42501",
+    });
+    await assert.rejects(
+      client.query("SELECT * FROM ordelan.consumed_events"),
+      {
+        code: "42501",
+      },
+    );
+  }
+
+  await admin.query(`
+    BEGIN;
+    CREATE ROLE ordelan_t12_consumer_fixture NOLOGIN;
+    CREATE TABLE ordelan.t12_projection_fixture (consumer text NOT NULL, event_id uuid NOT NULL);
+    ALTER TABLE ordelan.t12_projection_fixture OWNER TO ordelan_migrator;
+    GRANT USAGE ON SCHEMA ordelan TO ordelan_t12_consumer_fixture;
+    GRANT INSERT ON ordelan.consumed_events, ordelan.t12_projection_fixture
+      TO ordelan_t12_consumer_fixture;
+    COMMIT;
+  `);
+
+  const writer = new Client({
+    ...adminConnection,
+    connectionTimeoutMillis: 1000,
+    statement_timeout: 8000,
+  });
+  const contender = new Client({
+    ...adminConnection,
+    connectionTimeoutMillis: 1000,
+    statement_timeout: 8000,
+  });
+  const connected = [];
+  try {
+    await runtime.query(
+      `INSERT INTO ordelan.outbox_events (event_id, aggregate_id, sequence, payload)
+       VALUES ($1, $2, 1, '{"type":"fixture.delivered","version":1,"data":{}}')`,
+      [eventId, randomUUID()],
+    );
+    for (const client of [writer, contender]) {
+      await client.connect();
+      connected.push(client);
+      await client.query("SET ROLE ordelan_t12_consumer_fixture");
+      const identity = await client.query("SELECT current_user AS role");
+      assert.deepEqual(identity.rows, [
+        { role: "ordelan_t12_consumer_fixture" },
+      ]);
+    }
+
+    for (const statement of [
+      "SELECT * FROM ordelan.consumed_events",
+      "UPDATE ordelan.consumed_events SET consumer = 'fixture-rewritten'",
+      "DELETE FROM ordelan.consumed_events",
+      "SELECT * FROM ordelan_meta.migration_journal",
+    ]) {
+      await assert.rejects(writer.query(statement), { code: "42501" });
+    }
+    await assert.rejects(claimReceipt(writer, " "), { code: "23514" });
+
+    // The contender's INSERT is blocked by the uncommitted receipt in each race.
+    for (const [consumer, writerCommits] of [
+      [primaryConsumer, true],
+      [racedRollbackConsumer, false],
+    ]) {
+      await writer.query("BEGIN");
+      await contender.query("BEGIN");
+      assert.equal(await applyDelivery(writer, consumer), true);
+      await assertDeliveryCounts(consumer, 0);
+
+      const competingDelivery = applyDelivery(contender, consumer);
+      // Observe early rejection while waiting on the server-side lock barrier.
+      void competingDelivery.catch(() => {});
+      try {
+        await waitForTransactionBlock(
+          admin,
+          contender.processID,
+          writer.processID,
+        );
+        await writer.query(writerCommits ? "COMMIT" : "ROLLBACK");
+        assert.equal(await competingDelivery, !writerCommits);
+        await assertDeliveryCounts(consumer, writerCommits ? 1 : 0);
+        await contender.query("COMMIT");
+      } finally {
+        await writer.query("ROLLBACK");
+        await competingDelivery.catch(() => {});
+      }
+      await assertDeliveryCounts(consumer, 1);
+    }
+
+    await writer.query("BEGIN");
+    assert.equal(await applyDelivery(writer, primaryConsumer), false);
+    assert.equal(await applyDelivery(writer, otherConsumer), true);
+    await writer.query("COMMIT");
+    await assertDeliveryCounts(primaryConsumer, 1);
+    await assertDeliveryCounts(otherConsumer, 1);
+
+    await writer.query("BEGIN");
+    assert.equal((await claimReceipt(writer, rollbackConsumer)).rowCount, 1);
+    await writer.query("ROLLBACK");
+    await assertDeliveryCounts(rollbackConsumer, 0);
+
+    await writer.query("BEGIN");
+    assert.equal(await applyDelivery(writer, rollbackConsumer), true);
+    await writer.query("COMMIT");
+    await assertDeliveryCounts(rollbackConsumer, 1);
+  } finally {
+    await Promise.all(connected.map((client) => client.end()));
+    await migrator.query(
+      "DELETE FROM ordelan.consumed_events WHERE event_id = $1",
+      [eventId],
+    );
+    await migrator.query(
+      "DELETE FROM ordelan.outbox_events WHERE event_id = $1",
+      [eventId],
+    );
+    await admin.query(`
+      BEGIN;
+      DROP TABLE ordelan.t12_projection_fixture;
+      DROP OWNED BY ordelan_t12_consumer_fixture;
+      DROP ROLE ordelan_t12_consumer_fixture;
+      COMMIT;
+    `);
+  }
 }
 
 async function checkIdentityTables(t, admin, migrator, runtime, probe) {
@@ -1106,12 +1291,26 @@ test("retained-volume repair and baseline upgrade preserve data and restore read
     );
     assert.deepEqual(beforeOutbox.rows, [{ outbox: null }]);
 
+    const preReceiptEntries = journalEntries.slice(0, 3);
+    await runBaselineMigration(migrationEnv, preReceiptEntries);
+    await assertMigrationJournal(bootstrap, preReceiptEntries);
+    const beforeReceipt = await bootstrap.query(
+      "SELECT to_regclass('ordelan.consumed_events') AS receipts",
+    );
+    assert.deepEqual(beforeReceipt.rows, [{ receipts: null }]);
+
     const upgradedMigrator = new Client({
       connectionString: recoveryMigrationUrl.href,
     });
     await upgradedMigrator.connect();
     try {
       const userId = randomUUID();
+      const retainedEventId = randomUUID();
+      await upgradedMigrator.query(
+        `INSERT INTO ordelan.outbox_events (event_id, aggregate_id, sequence, payload)
+         VALUES ($1, $2, 1, '{"type":"fixture.retained","version":1,"data":{}}')`,
+        [retainedEventId, userId],
+      );
       await upgradedMigrator.query(
         "INSERT INTO ordelan.users (id, status) VALUES ($1, 'active')",
         [userId],
@@ -1121,9 +1320,13 @@ test("retained-volume repair and baseline upgrade preserve data and restore read
         await assertMigrationJournal(bootstrap, journalEntries);
       }
       const outbox = await upgradedMigrator.query(
-        "SELECT count(*)::integer AS count FROM ordelan.outbox_events",
+        "SELECT event_id FROM ordelan.outbox_events",
       );
-      assert.deepEqual(outbox.rows, [{ count: 0 }]);
+      assert.deepEqual(outbox.rows, [{ event_id: retainedEventId }]);
+      const receipts = await upgradedMigrator.query(
+        "SELECT event_id FROM ordelan.consumed_events",
+      );
+      assert.deepEqual(receipts.rows, []);
       assert.deepEqual(
         (
           await upgradedMigrator.query(
