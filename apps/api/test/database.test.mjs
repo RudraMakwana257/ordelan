@@ -1113,7 +1113,7 @@ async function checkWorkerLogin(worker) {
   ]);
 }
 
-test("local worker opt-in provisions a connection-only login", async () => {
+test("local worker opt-in provisions a connection-only login", async (t) => {
   const workerPassword = process.env.ORDELAN_LOCAL_DB_WORKER_PASSWORD;
   const port = Number(process.env.PGPORT ?? 5432);
   const admin = new Client({
@@ -1163,7 +1163,10 @@ test("local worker opt-in provisions a connection-only login", async () => {
   } finally {
     await admin.end();
   }
-  if (!workerPassword) return;
+  if (!workerPassword) {
+    t.diagnostic("Worker opt-out: confirmed no worker role");
+    return;
+  }
 
   const worker = localWorkerClient(port, workerPassword);
   await worker.connect();
@@ -1203,9 +1206,10 @@ test("local worker opt-in provisions a connection-only login", async () => {
       await denied.end();
     }
   }
+  t.diagnostic("Worker opt-in: verified login and permission denials");
 });
 
-test("retained-volume repair and baseline upgrade preserve data and restore readiness", async () => {
+test("retained-volume repair and baseline upgrade preserve data and restore readiness", async (t) => {
   const bootstrapPassword = process.env.ORDELAN_LOCAL_DB_ADMIN_PASSWORD;
   assert.ok(bootstrapPassword, "Set ORDELAN_LOCAL_DB_ADMIN_PASSWORD");
   const repositoryRoot = resolve(import.meta.dirname, "../../..");
@@ -1535,6 +1539,9 @@ test("retained-volume repair and baseline upgrade preserve data and restore read
     const ready = await requestReadiness({ PGPORT: String(recoveryPort) });
     assert.equal(ready.statusCode, 200);
     assert.deepEqual(ready.json(), { status: "ok" });
+    if (workerPassword) {
+      t.diagnostic("Worker opt-in: verified both retained-volume repairs");
+    }
   } finally {
     try {
       if (bootstrapConnected) await bootstrap.end();
