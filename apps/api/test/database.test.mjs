@@ -60,7 +60,7 @@ async function assertMigrationJournal(db, entries) {
   assert.deepEqual(journal.rows, expected);
 }
 
-async function runBaselineMigration(env) {
+async function runBaselineMigration(env, entries) {
   // Use the same runner and dependencies with only the immutable baseline available.
   const folder = await mkdtemp(join(tmpdir(), "ordelan baseline "));
   try {
@@ -79,16 +79,18 @@ async function runBaselineMigration(env) {
         join(databasePackage, "src/local-url.mjs"),
         join(folder, "src/local-url.mjs"),
       ),
-      copyFile(
-        join(migrations, "0000_local_foundation.sql"),
-        join(folder, "migrations/0000_local_foundation.sql"),
+      ...entries.map(({ tag }) =>
+        copyFile(
+          join(migrations, `${tag}.sql`),
+          join(folder, "migrations", `${tag}.sql`),
+        ),
       ),
       writeFile(
         join(folder, "migrations/meta/_journal.json"),
         JSON.stringify({
           version: "7",
           dialect: "postgresql",
-          entries: journalEntries.slice(0, 1),
+          entries,
         }),
       ),
     ]);
@@ -216,6 +218,10 @@ test("local migration and runtime roles have isolated privileges", async (t) => 
     await migrator.query(
       "INSERT INTO ordelan.t02_grant_fixture VALUES ('gbm-t02-grant-fixture', 'synthetic')",
     );
+    await t.test(
+      "outbox appends atomically and enforces event uniqueness",
+      () => checkOutbox(admin, migrator, runtime, probe, runtimeUrl),
+    );
     const allowed = await runtime.query(
       "SELECT label FROM ordelan.t02_grant_fixture WHERE id = $1",
       ["gbm-t02-grant-fixture"],
@@ -273,6 +279,155 @@ test("local migration and runtime roles have isolated privileges", async (t) => 
     }
   }
 });
+
+async function checkOutbox(admin, migrator, runtime, probe, runtimeUrl) {
+  const aggregate = randomUUID();
+  const otherAggregate = randomUUID();
+  const eventId = randomUUID();
+  const rolledBackId = randomUUID();
+  const envelope = { type: "fixture.changed", version: 1, data: {} };
+  const append = (client, id, aggregateId, sequence, payload = envelope) =>
+    client.query(
+      "INSERT INTO ordelan.outbox_events (event_id, aggregate_id, sequence, payload) VALUES ($1, $2, $3, $4)",
+      [id, aggregateId, sequence, JSON.stringify(payload)],
+    );
+  const state = () =>
+    migrator.query(
+      "SELECT label FROM ordelan.t02_grant_fixture WHERE id = $1",
+      [aggregate],
+    );
+  const events = () =>
+    migrator.query(
+      "SELECT event_id, sequence FROM ordelan.outbox_events WHERE aggregate_id = $1 ORDER BY sequence",
+      [aggregate],
+    );
+  const committed = [{ event_id: eventId, sequence: "1" }];
+  const ownerAndGrants = await admin.query(`
+    SELECT c.relowner::regrole::text AS owner,
+           ARRAY(SELECT privilege_type FROM aclexplode(c.relacl)
+                 WHERE grantee = 'ordelan_runtime'::regrole ORDER BY privilege_type) AS runtime_grants,
+           EXISTS(SELECT 1 FROM aclexplode(c.relacl)
+                  WHERE grantee IN (0, 'ordelan_probe'::regrole)) AS forbidden_grant
+    FROM pg_class c WHERE c.oid = 'ordelan.outbox_events'::regclass
+  `);
+  assert.deepEqual(ownerAndGrants.rows, [
+    {
+      owner: "ordelan_migrator",
+      runtime_grants: ["INSERT"],
+      forbidden_grant: false,
+    },
+  ]);
+  for (const statement of [
+    "SELECT * FROM ordelan.outbox_events",
+    "UPDATE ordelan.outbox_events SET created_at = now()",
+    "DELETE FROM ordelan.outbox_events",
+  ]) {
+    await assert.rejects(runtime.query(statement), { code: "42501" });
+  }
+  await assert.rejects(probe.query("SELECT * FROM ordelan.outbox_events"), {
+    code: "42501",
+  });
+  await assert.rejects(append(probe, eventId, aggregate, 1), { code: "42501" });
+  await migrator.query(
+    "GRANT UPDATE ON ordelan.t02_grant_fixture TO ordelan_runtime",
+  );
+  await migrator.query(
+    "INSERT INTO ordelan.t02_grant_fixture VALUES ($1, 'before')",
+    [aggregate],
+  );
+
+  const contender = new Client({
+    connectionString: runtimeUrl,
+    connectionTimeoutMillis: 1000,
+    statement_timeout: 8000,
+  });
+  let contention;
+  try {
+    await runtime.query("BEGIN");
+    await runtime.query(
+      "UPDATE ordelan.t02_grant_fixture SET label = 'committed' WHERE id = $1",
+      [aggregate],
+    );
+    await append(runtime, eventId, aggregate, 1);
+    assert.deepEqual((await state()).rows, [{ label: "before" }]);
+    assert.deepEqual((await events()).rows, []);
+    await contender.connect();
+    const {
+      rows: [{ pid: contenderPid }],
+    } = await contender.query("SELECT pg_backend_pid() AS pid");
+    contention = assert.rejects(append(contender, randomUUID(), aggregate, 1), {
+      code: "23505",
+      constraint: "outbox_events_aggregate_sequence_key",
+    });
+    // Handle early rejection while the database lock barrier is being observed.
+    void contention.catch(() => {});
+    await waitForOutboxBlock(admin, contenderPid, runtime.processID);
+    await runtime.query("COMMIT");
+    await contention;
+
+    assert.deepEqual((await state()).rows, [{ label: "committed" }]);
+    assert.deepEqual((await events()).rows, committed);
+    await assert.rejects(append(runtime, eventId, otherAggregate, 1), {
+      code: "23505",
+      constraint: "outbox_events_pkey",
+    });
+    await assert.rejects(append(runtime, eventId, aggregate, 1), {
+      code: "23505",
+    });
+    assert.deepEqual((await events()).rows, committed);
+    await append(runtime, randomUUID(), otherAggregate, 1);
+
+    await runtime.query("BEGIN");
+    await runtime.query(
+      "UPDATE ordelan.t02_grant_fixture SET label = 'rolled back' WHERE id = $1",
+      [aggregate],
+    );
+    await append(runtime, rolledBackId, aggregate, 2);
+    await runtime.query("ROLLBACK");
+    assert.deepEqual((await state()).rows, [{ label: "committed" }]);
+    assert.deepEqual((await events()).rows, committed);
+
+    await assert.rejects(append(runtime, randomUUID(), aggregate, 0), {
+      code: "23514",
+    });
+    for (const badPayload of [
+      [],
+      { type: "fixture.changed", data: {} },
+      { ...envelope, version: "1" },
+      { ...envelope, version: 0 },
+      { ...envelope, type: " " },
+      { ...envelope, data: [] },
+    ]) {
+      await assert.rejects(
+        append(runtime, randomUUID(), aggregate, 2, badPayload),
+        { code: "23514", constraint: "outbox_events_payload_envelope" },
+      );
+    }
+  } finally {
+    try {
+      await runtime.query("ROLLBACK");
+      await contention?.catch(() => {});
+    } finally {
+      await contender.end();
+      await migrator.query(
+        "DELETE FROM ordelan.outbox_events WHERE aggregate_id IN ($1, $2)",
+        [aggregate, otherAggregate],
+      );
+    }
+  }
+}
+
+async function waitForOutboxBlock(admin, contenderPid, writerPid) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const { rows } = await admin.query(
+      "SELECT $2::integer = ANY(pg_blocking_pids($1)) AS blocked",
+      [contenderPid, writerPid],
+    );
+    if (rows[0].blocked) return;
+    await delay(20);
+  }
+  assert.fail("The competing outbox append never blocked on the writer");
+}
 
 async function checkIdentityTables(t, admin, migrator, runtime, probe) {
   const [userA, userB, customer, adminRole, subject, absent, unknownRole] =
@@ -795,7 +950,7 @@ test("retained-volume repair and baseline upgrade preserve data and restore read
       ...composeEnvironment,
       DATABASE_MIGRATION_URL: recoveryMigrationUrl.href,
     };
-    await runBaselineMigration(migrationEnv);
+    await runBaselineMigration(migrationEnv, journalEntries.slice(0, 1));
     await assertMigrationJournal(bootstrap, journalEntries.slice(0, 1));
     const beforeUpgrade = await bootstrap.query(
       "SELECT to_regclass('ordelan.users') AS users",
@@ -943,8 +1098,13 @@ test("retained-volume repair and baseline upgrade preserve data and restore read
     }
     assert.equal(health, "healthy");
     const fullMigration = join(databasePackage, "src/migrate.mjs");
-    runMigration(fullMigration, migrationEnv);
-    await assertMigrationJournal(bootstrap, journalEntries);
+    const preOutboxEntries = journalEntries.slice(0, 2);
+    await runBaselineMigration(migrationEnv, preOutboxEntries);
+    await assertMigrationJournal(bootstrap, preOutboxEntries);
+    const beforeOutbox = await bootstrap.query(
+      "SELECT to_regclass('ordelan.outbox_events') AS outbox",
+    );
+    assert.deepEqual(beforeOutbox.rows, [{ outbox: null }]);
 
     const upgradedMigrator = new Client({
       connectionString: recoveryMigrationUrl.href,
@@ -956,8 +1116,14 @@ test("retained-volume repair and baseline upgrade preserve data and restore read
         "INSERT INTO ordelan.users (id, status) VALUES ($1, 'active')",
         [userId],
       );
-      runMigration(fullMigration, migrationEnv);
-      await assertMigrationJournal(bootstrap, journalEntries);
+      for (let run = 0; run < 2; run += 1) {
+        runMigration(fullMigration, migrationEnv);
+        await assertMigrationJournal(bootstrap, journalEntries);
+      }
+      const outbox = await upgradedMigrator.query(
+        "SELECT count(*)::integer AS count FROM ordelan.outbox_events",
+      );
+      assert.deepEqual(outbox.rows, [{ count: 0 }]);
       assert.deepEqual(
         (
           await upgradedMigrator.query(
