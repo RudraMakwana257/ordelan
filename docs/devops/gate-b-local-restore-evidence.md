@@ -40,7 +40,7 @@ The matching journal rows are shown as `id|hash|created_at`.
 
 ## Commands executed
 
-The rehearsal ran from the repository root with `bash /tmp/gbm-t09-rehearse.sh > /tmp/gbm-t09-results.txt 2>&1` and exited successfully. The script below includes the volume preflight correction recorded after the run.
+The rehearsal ran from the repository root with `bash /tmp/gbm-t09-rehearse.sh > /tmp/gbm-t09-results.txt 2>&1` and exited successfully. The script below includes the preflight and cleanup corrections recorded after the run.
 
 ```bash
 set -euo pipefail
@@ -63,24 +63,38 @@ for project in "$src" "$dst"; do
     printf 'Refusing to reuse existing volume %s\n' "${project}_local-db" >&2
     rm -r -- "$work"
     exit 1
+  else
+    search_status=$?
+    if [ "$search_status" -ne 1 ]; then
+      printf 'Unable to check volume inventory (rg exited %s)\n' "$search_status" >&2
+      rm -r -- "$work"
+      exit "$search_status"
+    fi
   fi
 done
 for role in ADMIN APP MIGRATOR RUNTIME; do
   export "ORDELAN_LOCAL_DB_${role}_PASSWORD=$(openssl rand -hex 24)"
 done
 cleanup() {
-  dc "$src" down -v
-  ORDELAN_LOCAL_DB_HOST_PORT=55439 dc "$dst" down -v
-  docker volume ls --format '{{.Name}}' | sort > "$work/volumes-after"
-  docker ps -aq --no-trunc | sort > "$work/containers-after"
-  diff -u "$work/volumes-before" "$work/volumes-after"
-  diff -u "$work/containers-before" "$work/containers-after"
+  local rehearsal_status=$? cleanup_failed=0 project networks
+  dc "$src" down -v || cleanup_failed=1
+  ORDELAN_LOCAL_DB_HOST_PORT=55439 dc "$dst" down -v || cleanup_failed=1
+  docker volume ls --format '{{.Name}}' | sort > "$work/volumes-after" || cleanup_failed=1
+  docker ps -aq --no-trunc | sort > "$work/containers-after" || cleanup_failed=1
+  diff -u "$work/volumes-before" "$work/volumes-after" || cleanup_failed=1
+  diff -u "$work/containers-before" "$work/containers-after" || cleanup_failed=1
   for project in "$src" "$dst"; do
-    test -z "$(docker network ls -q --filter "label=com.docker.compose.project=$project")"
+    networks=$(docker network ls -q --filter "label=com.docker.compose.project=$project") || cleanup_failed=1
+    test -z "$networks" || cleanup_failed=1
   done
-  rm -r -- "$work"
-  test ! -e "$work"
+  rm -r -- "$work" || cleanup_failed=1
+  test ! -e "$work" || cleanup_failed=1
+  if [ "$cleanup_failed" -ne 0 ]; then
+    printf 'Rehearsal cleanup failed (rehearsal exit status %s)\n' "$rehearsal_status" >&2
+    exit 1
+  fi
   echo 'Cleanup verified: original volumes and containers match, rehearsal networks and temporary files removed.'
+  exit "$rehearsal_status"
 }
 trap cleanup EXIT
 
@@ -238,3 +252,7 @@ The target runtime read returned only the user ending in `0042`. Both journal ha
 The original negated `rg` check could continue on a matching volume under Bash `set -e`. The revised preflight exits explicitly before installing the Compose cleanup trap when the inventory contains either intended volume name.
 
 The updated script passed `bash -n`. A Bash test replaced Docker with a shell function that supplied one matching volume name at a time, returned empty results for all project-label checks, and rejected any unexpected Docker call. Both `ordelan-gbm-t09-src_local-db` and `ordelan-gbm-t09-dst_local-db` produced `Refusing to reuse existing volume` with the matching name and exited with status 1 before any Compose startup or teardown. The test used synthetic inventory entries and made no Docker calls.
+
+A second test injected `rg` exit status 2. Preflight reported the inventory check failure, removed its temporary directory and exited with status 2 before any Compose call. The isolated denial checker also exited with status 2 when its search failed, even with a synthetic SQLSTATE `42501` in the output.
+
+A teardown test simulated source startup exiting with status 7 and source teardown exiting with status 8. The trap still attempted destination teardown and removed the temporary directory, then reported cleanup failure and exited with status 1. These tests used shell substitutes for Docker and PostgreSQL commands.
