@@ -215,3 +215,16 @@ deny runtime 'SELECT id FROM ordelan_meta.migration_journal;'
 deny probe 'SELECT id FROM ordelan_meta.migration_journal;'
 echo "Verification complete: $(stamp "$dst")"
 ```
+
+## Independent lead corroboration
+
+Michael reported a separate run on main at `faa9db214373b1000b8f0fbd639ada2ee8b33612`, using Node 24.23.0, pnpm 12.26.0, and PostgreSQL dump and restore clients 17.11. He ran `pnpm db:migrate` twice on the source and inserted a synthetic user with a UUID ending in `0042`. The dump ran from 15:20:04 to 15:20:06 UTC on 2026-12-07. He then inserted the synthetic user ending in `0043`.
+
+In the second disposable Compose project, he created the empty `ordelan_restore_fixture` database, installed PostGIS and `btree_gist`, and granted database CREATE to the target migrator. The restore ran from 15:20:11 to 15:20:12 UTC. He reapplied role grants separately.
+
+```sh
+pg_dump -w -h 127.0.0.1 -U ordelan_migrator -d ordelan_local --format=custom --schema=ordelan --schema=ordelan_meta
+pg_restore -w -h 127.0.0.1 -U ordelan_migrator -d ordelan_restore_fixture --exit-on-error --no-owner --no-acl
+```
+
+The target runtime read returned only the user ending in `0042`. Both journal hashes and timestamps matched the source, and the target migrator owned both restored schemas and the journal. Runtime writes, runtime journal read, and probe private read were denied with SQLSTATE `42501`. Michael verified that both projects' containers and volumes were absent after cleanup.
