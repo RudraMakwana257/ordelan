@@ -40,7 +40,7 @@ The matching journal rows are shown as `id|hash|created_at`.
 
 ## Commands executed
 
-The following Bash script was run from the repository root with `bash /tmp/gbm-t09-rehearse.sh > /tmp/gbm-t09-results.txt 2>&1`. It exited successfully.
+The rehearsal ran from the repository root with `bash /tmp/gbm-t09-rehearse.sh > /tmp/gbm-t09-results.txt 2>&1` and exited successfully. The script below includes the volume preflight correction recorded after the run.
 
 ```bash
 set -euo pipefail
@@ -59,7 +59,11 @@ for project in "$src" "$dst"; do
   test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")"
   test -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$project")"
   test -z "$(docker network ls -q --filter "label=com.docker.compose.project=$project")"
-  ! rg -Fx "${project}_local-db" "$work/volumes-before"
+  if rg -Fxq "${project}_local-db" "$work/volumes-before"; then
+    printf 'Refusing to reuse existing volume %s\n' "${project}_local-db" >&2
+    rm -r -- "$work"
+    exit 1
+  fi
 done
 for role in ADMIN APP MIGRATOR RUNTIME; do
   export "ORDELAN_LOCAL_DB_${role}_PASSWORD=$(openssl rand -hex 24)"
@@ -228,3 +232,9 @@ pg_restore -w -h 127.0.0.1 -U ordelan_migrator -d ordelan_restore_fixture --exit
 ```
 
 The target runtime read returned only the user ending in `0042`. Both journal hashes and timestamps matched the source, and the target migrator owned both restored schemas and the journal. Runtime writes, runtime journal read, and probe private read were denied with SQLSTATE `42501`. Michael verified that both projects' containers and volumes were absent after cleanup.
+
+## Volume preflight correction
+
+The original negated `rg` check could continue on a matching volume under Bash `set -e`. The revised preflight exits explicitly before installing the Compose cleanup trap when the inventory contains either intended volume name.
+
+The updated script passed `bash -n`. A Bash test replaced Docker with a shell function that supplied one matching volume name at a time, returned empty results for all project-label checks, and rejected any unexpected Docker call. Both `ordelan-gbm-t09-src_local-db` and `ordelan-gbm-t09-dst_local-db` produced `Refusing to reuse existing volume` with the matching name and exited with status 1 before any Compose startup or teardown. The test used synthetic inventory entries and made no Docker calls.
