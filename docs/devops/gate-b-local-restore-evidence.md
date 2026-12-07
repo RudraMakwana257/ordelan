@@ -1,0 +1,217 @@
+# Gate B local PostgreSQL logical restore evidence
+
+GBM-T09 exercised the [isolated logical restore recipe](gate-b-managed-database-validation.md#isolated-recovery-rehearsal) on main at `faa9db214373b1000b8f0fbd639ada2ee8b33612`. This is local evidence for REL-01 and T02, with the database restore step rehearsed ahead of REL-02/T20. Managed restore, PITR, lost-interval reconciliation, and T20 remain open.
+
+The two Compose projects used separate containers, volumes, networks, and freshly generated role passwords. Both used the repository-pinned PostgreSQL/PostGIS image. Only the database service was started. The target bootstrap creates both schemas by default, so the target migrator removed those still-empty schemas using `RESTRICT` before restore. The archive excluded ownership and ACL replay. The migrator created and owned the restored objects, then explicitly reapplied the runtime schema grant, the reviewed identity-table ACLs from migration `0001_identity_roles.sql`, and the synthetic fixture's read grant.
+
+## Observed evidence
+
+| Component                                          | Source and target                               |
+| -------------------------------------------------- | ----------------------------------------------- |
+| PostgreSQL server, `psql`, `pg_dump`, `pg_restore` | 17.11 (Debian 17.11-1.pgdg13+2)                 |
+| Extensions                                         | `public.postgis` 3.6.4, `public.btree_gist` 1.7 |
+| Docker client and engine, Compose                  | 29.10.1, v5.8.1                                 |
+| Node, pnpm                                         | v24.23.0, 12.26.0                               |
+
+| Event                                   | UTC (2026-12-07) |
+| --------------------------------------- | ---------------- |
+| Pre-snapshot commit observed, row `42`  | 15:22:32.483109  |
+| Dump started                            | 15:22:33.639775  |
+| Dump completed                          | 15:22:41.232422  |
+| Post-snapshot commit observed, row `43` | 15:22:41.982422  |
+| Restore started                         | 15:22:42.584392  |
+| Archive restore completed               | 15:22:44.555257  |
+| Grants applied                          | 15:22:45.413926  |
+| Verification completed                  | 15:22:58.880943  |
+
+The dump timestamps bracket the snapshot. There were no fixture writes during that interval. The local archive restore took approximately 1.97 seconds, with grants in place 2.83 seconds after restore began.
+
+- The source returned `42, 43`. The target runtime returned `42` alone and could read the empty `ordelan.users` table. The target migrator read private row `44`. The target probe returned `1` from `SELECT 1`.
+- The source and target journal outputs matched with two entries. Both schemas and `ordelan_meta.migration_journal` were owned by `ordelan_migrator`. The target migrator, runtime and probe had no superuser, role creation, database creation, replication, or bypass-RLS flags.
+- SQLSTATE `42501` was returned for runtime INSERT, UPDATE, DELETE, CREATE TABLE and private fixture SELECT, probe SELECT on both fixtures, and journal SELECT by both the runtime and probe.
+- Cleanup removed the two rehearsal volumes, containers, networks, and temporary dump directory. The before and after inventories matched for pre-existing volumes and containers, including the normal local volume.
+
+The matching journal rows are shown as `id|hash|created_at`.
+
+```text
+1|9466f68cf6ae30c7f508fc0df971e95764d2f04b105f6741be78e0ab3ff66c12|1796428800000
+2|b1ca489dfc2c9d4eda41ac52a184029c6e19c25574ac3bdab76e5767bbee9fcb|1796601600000
+```
+
+## Commands executed
+
+The following Bash script was run from the repository root with `bash /tmp/gbm-t09-rehearse.sh > /tmp/gbm-t09-results.txt 2>&1`. It exited successfully.
+
+```bash
+set -euo pipefail
+umask 077
+src=ordelan-gbm-t09-src
+dst=ordelan-gbm-t09-dst
+work=$(mktemp -d)
+dc() {
+  local project=$1
+  shift
+  docker compose -f infrastructure/compose.yml -p "$project" "$@"
+}
+docker volume ls --format '{{.Name}}' | sort > "$work/volumes-before"
+docker ps -aq --no-trunc | sort > "$work/containers-before"
+for project in "$src" "$dst"; do
+  test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")"
+  test -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$project")"
+  test -z "$(docker network ls -q --filter "label=com.docker.compose.project=$project")"
+  ! rg -Fx "${project}_local-db" "$work/volumes-before"
+done
+for role in ADMIN APP MIGRATOR RUNTIME; do
+  export "ORDELAN_LOCAL_DB_${role}_PASSWORD=$(openssl rand -hex 24)"
+done
+cleanup() {
+  dc "$src" down -v
+  ORDELAN_LOCAL_DB_HOST_PORT=55439 dc "$dst" down -v
+  docker volume ls --format '{{.Name}}' | sort > "$work/volumes-after"
+  docker ps -aq --no-trunc | sort > "$work/containers-after"
+  diff -u "$work/volumes-before" "$work/volumes-after"
+  diff -u "$work/containers-before" "$work/containers-after"
+  for project in "$src" "$dst"; do
+    test -z "$(docker network ls -q --filter "label=com.docker.compose.project=$project")"
+  done
+  rm -r -- "$work"
+  test ! -e "$work"
+  echo 'Cleanup verified: original volumes and containers match, rehearsal networks and temporary files removed.'
+}
+trap cleanup EXIT
+
+export ORDELAN_LOCAL_DB_HOST_PORT=55438
+dc "$src" up -d --wait --pull never db
+DATABASE_MIGRATION_URL="postgresql://ordelan_migrator:${ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD}@127.0.0.1:55438/ordelan_local" pnpm db:migrate
+(
+  for role in ADMIN APP MIGRATOR RUNTIME; do
+    export "ORDELAN_LOCAL_DB_${role}_PASSWORD=$(openssl rand -hex 24)"
+  done
+  export ORDELAN_LOCAL_DB_HOST_PORT=55439
+  dc "$dst" up -d --wait --pull never db
+)
+db() {
+  local project=$1 role=$2
+  shift 2
+  dc "$project" exec -T db sh -eu -c '
+    role=$1
+    command=$2
+    shift 2
+    case "$role" in
+      migrator) export PGPASSWORD="$ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD" ;;
+      runtime) export PGPASSWORD="$ORDELAN_LOCAL_DB_RUNTIME_PASSWORD" ;;
+      probe) export PGPASSWORD="$ORDELAN_LOCAL_DB_APP_PASSWORD" ;;
+    esac
+    export PGHOST=127.0.0.1 PGPORT=5432 PGDATABASE=ordelan_local PGUSER="ordelan_$role"
+    exec "$command" "$@"
+  ' sh "$role" "$@"
+}
+sql() {
+  local project=$1 role=$2
+  shift 2
+  db "$project" "$role" psql -X -w -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -At "$@"
+}
+stamp() {
+  sql "$1" migrator -c "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"');"
+}
+for tool in psql pg_dump pg_restore; do
+  db "$src" migrator "$tool" --version
+  db "$dst" migrator "$tool" --version
+done
+for project in "$src" "$dst"; do
+  echo "$project"
+  sql "$project" migrator -c 'SHOW server_version' -c "
+    SELECT extname, extversion, extnamespace::regnamespace
+    FROM pg_extension WHERE extname IN ('postgis', 'btree_gist') ORDER BY extname;"
+done
+
+sql "$dst" migrator <<'SQL'
+BEGIN;
+DROP SCHEMA ordelan, ordelan_meta RESTRICT;
+COMMIT;
+SQL
+test "$(sql "$dst" migrator -c "
+  SELECT count(*) FROM pg_namespace WHERE nspname IN ('ordelan','ordelan_meta');")" = 0
+test "$(sql "$dst" migrator -c "SELECT has_database_privilege(current_database(), 'CREATE');")" = t
+echo 'Target application schemas absent; migrator can create them.'
+
+sql "$src" migrator <<'SQL'
+BEGIN;
+CREATE TABLE ordelan.gbm_t09_restore_fixture (id integer PRIMARY KEY);
+CREATE TABLE ordelan.gbm_t09_private_fixture (id integer PRIMARY KEY);
+INSERT INTO ordelan.gbm_t09_restore_fixture VALUES (42);
+INSERT INTO ordelan.gbm_t09_private_fixture VALUES (44);
+GRANT SELECT ON ordelan.gbm_t09_restore_fixture TO ordelan_runtime;
+COMMIT;
+SQL
+echo "Pre-snapshot commit watermark: $(stamp "$src")"
+echo "Dump start: $(stamp "$src")"
+db "$src" migrator pg_dump -w --format=custom --schema=ordelan --schema=ordelan_meta > "$work/restore.dump"
+echo "Dump complete: $(stamp "$src")"
+sql "$src" migrator -c 'INSERT INTO ordelan.gbm_t09_restore_fixture VALUES (43);'
+echo "Post-snapshot commit watermark: $(stamp "$src")"
+
+echo "Restore start: $(stamp "$dst")"
+db "$dst" migrator pg_restore -w --dbname=ordelan_local --exit-on-error --no-owner --no-acl < "$work/restore.dump"
+echo "Archive restored: $(stamp "$dst")"
+sql "$dst" migrator <<'SQL'
+BEGIN;
+REVOKE ALL ON SCHEMA ordelan, ordelan_meta FROM PUBLIC;
+GRANT USAGE ON SCHEMA ordelan TO ordelan_runtime;
+REVOKE ALL ON TABLE ordelan.users, ordelan.auth_identities, ordelan.roles, ordelan.user_roles
+  FROM PUBLIC, ordelan_probe, ordelan_runtime;
+GRANT SELECT ON TABLE ordelan.users, ordelan.auth_identities, ordelan.roles, ordelan.user_roles
+  TO ordelan_runtime;
+GRANT SELECT ON ordelan.gbm_t09_restore_fixture TO ordelan_runtime;
+COMMIT;
+SQL
+echo "Grants applied: $(stamp "$dst")"
+
+journal='SELECT count(*) FROM ordelan_meta.migration_journal;
+SELECT id, hash, created_at FROM ordelan_meta.migration_journal ORDER BY id;'
+sql "$src" migrator -c "$journal" > "$work/source-journal"
+sql "$dst" migrator -c "$journal" > "$work/target-journal"
+diff -u "$work/source-journal" "$work/target-journal"
+test "$(head -n 1 "$work/target-journal")" = 2
+cat "$work/target-journal"
+owners=$(sql "$dst" migrator -c "
+  SELECT nspname, pg_get_userbyid(nspowner) FROM pg_namespace
+  WHERE nspname IN ('ordelan','ordelan_meta') ORDER BY nspname;
+  SELECT c.relname, pg_get_userbyid(c.relowner)
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'ordelan_meta' AND c.relname = 'migration_journal';")
+test "$owners" = "$(printf '%s\n' 'ordelan|ordelan_migrator' 'ordelan_meta|ordelan_migrator' 'migration_journal|ordelan_migrator')"
+printf '%s\n' "$owners"
+restricted=$(sql "$dst" migrator -c "
+  SELECT rolname, rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls
+  FROM pg_roles WHERE rolname IN ('ordelan_probe','ordelan_runtime','ordelan_migrator')
+  ORDER BY rolname;")
+test "$restricted" = "$(printf '%s\n' 'ordelan_migrator|f|f|f|f|f' 'ordelan_probe|f|f|f|f|f' 'ordelan_runtime|f|f|f|f|f')"
+printf '%s\n' "$restricted"
+
+rows='SELECT id FROM ordelan.gbm_t09_restore_fixture ORDER BY id;'
+test "$(sql "$src" migrator -c "$rows")" = "$(printf '%s\n' 42 43)"
+test "$(sql "$dst" runtime -c "$rows")" = 42
+test "$(sql "$dst" migrator -c 'SELECT id FROM ordelan.gbm_t09_private_fixture;')" = 44
+test "$(sql "$dst" runtime -c 'SELECT count(*) FROM ordelan.users;')" = 0
+test "$(sql "$dst" probe -c 'SELECT 1;')" = 1
+echo 'Source rows 42,43; target runtime row 42; target owner private row 44; runtime users count 0; probe SELECT 1.'
+
+deny() {
+  local role=$1 statement=$2 status=0
+  sql "$dst" "$role" -c "$statement" > "$work/denial" 2>&1 || status=$?
+  test "$status" = 1
+  rg 'ERROR: +42501:' "$work/denial"
+  printf '%s denied: %s\n' "$role" "$statement"
+}
+deny runtime 'BEGIN; INSERT INTO ordelan.gbm_t09_restore_fixture VALUES (45); ROLLBACK;'
+deny runtime 'BEGIN; UPDATE ordelan.gbm_t09_restore_fixture SET id = 45; ROLLBACK;'
+deny runtime 'BEGIN; DELETE FROM ordelan.gbm_t09_restore_fixture; ROLLBACK;'
+deny runtime 'BEGIN; CREATE TABLE ordelan.gbm_t09_denied (id integer); ROLLBACK;'
+deny runtime 'SELECT id FROM ordelan.gbm_t09_private_fixture;'
+deny probe 'SELECT id FROM ordelan.gbm_t09_restore_fixture;'
+deny probe 'SELECT id FROM ordelan.gbm_t09_private_fixture;'
+deny runtime 'SELECT id FROM ordelan_meta.migration_journal;'
+deny probe 'SELECT id FROM ordelan_meta.migration_journal;'
+echo "Verification complete: $(stamp "$dst")"
+```
