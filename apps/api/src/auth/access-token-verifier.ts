@@ -67,10 +67,10 @@ export class AccessTokenVerifier {
         return await remoteKeys(header, token);
       } catch (error) {
         if (
+          !(error instanceof errors.JOSEError) ||
           error instanceof errors.JWKSInvalid ||
           error instanceof errors.JWKSTimeout ||
-          (error instanceof errors.JOSEError &&
-            error.code === "ERR_JOSE_GENERIC")
+          error.code === "ERR_JOSE_GENERIC"
         ) {
           throw new KeySourceUnavailable();
         }

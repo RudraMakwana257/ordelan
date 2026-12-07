@@ -165,6 +165,11 @@ async function fixture(t, { jwksMode = "ok" } = {}) {
           if (jwksMode === "malformed") {
             return globalThis.Response.json({ diagnostic: providerDetail });
           }
+          if (jwksMode === "invalid matching key") {
+            return globalThis.Response.json({
+              keys: [{ ...jwks.keys[0], x: "AA" }],
+            });
+          }
           return globalThis.Response.json(jwks);
         },
       }),
@@ -361,7 +366,13 @@ test("invalid credentials never reach trusted state", async (t) => {
 });
 
 test("unavailable or redirected key source fails closed", async (t) => {
-  for (const jwksMode of ["throw", "redirect", "malformed", "timeout"]) {
+  for (const jwksMode of [
+    "throw",
+    "redirect",
+    "malformed",
+    "invalid matching key",
+    "timeout",
+  ]) {
     await t.test(jwksMode, async (subtest) => {
       const api = await fixture(subtest, { jwksMode });
       unavailable(
