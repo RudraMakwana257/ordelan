@@ -10,6 +10,7 @@ services:
       ORDELAN_LOCAL_DB_APP_PASSWORD: ${ORDELAN_LOCAL_DB_APP_PASSWORD:?Set a local probe password}
       ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD: ${ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD:?Set a local migrator password}
       ORDELAN_LOCAL_DB_RUNTIME_PASSWORD: ${ORDELAN_LOCAL_DB_RUNTIME_PASSWORD:?Set a local runtime password}
+      ORDELAN_LOCAL_DB_WORKER_PASSWORD: ${ORDELAN_LOCAL_DB_WORKER_PASSWORD:-}
     ports:
       - "127.0.0.1:${ORDELAN_LOCAL_DB_HOST_PORT:-55432}:5432"
     volumes:
@@ -39,6 +40,8 @@ configs:
       \getenv app_password ORDELAN_LOCAL_DB_APP_PASSWORD
       \getenv migrator_password ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD
       \getenv runtime_password ORDELAN_LOCAL_DB_RUNTIME_PASSWORD
+      \getenv worker_password ORDELAN_LOCAL_DB_WORKER_PASSWORD
+      \getenv bootstrap_password POSTGRES_PASSWORD
       CREATE EXTENSION IF NOT EXISTS btree_gist;
       REVOKE CONNECT ON DATABASE ordelan_local, postgres, template1 FROM PUBLIC;
       REVOKE TEMPORARY ON DATABASE ordelan_local FROM PUBLIC;
@@ -48,6 +51,15 @@ configs:
       GRANT CONNECT ON DATABASE ordelan_local TO ordelan_probe;
       GRANT CONNECT ON DATABASE ordelan_local TO ordelan_migrator, ordelan_runtime;
       GRANT CREATE ON DATABASE ordelan_local TO ordelan_migrator;
+      SELECT :'worker_password' <> '' AS worker_enabled,
+             :'worker_password' IN (:'bootstrap_password', :'app_password', :'migrator_password', :'runtime_password') AS worker_password_reused \gset
+      \if :worker_enabled
+        \if :worker_password_reused
+          DO $$$$ BEGIN RAISE EXCEPTION 'Use a separate local worker password'; END $$$$;
+        \endif
+        CREATE ROLE ordelan_worker LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'worker_password';
+        GRANT CONNECT ON DATABASE ordelan_local TO ordelan_worker;
+      \endif
       CREATE SCHEMA ordelan AUTHORIZATION ordelan_migrator;
       CREATE SCHEMA ordelan_meta AUTHORIZATION ordelan_migrator;
       REVOKE ALL ON SCHEMA ordelan, ordelan_meta FROM PUBLIC;
