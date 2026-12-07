@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import console from "node:console";
 import test from "node:test";
 import { NestFactory } from "@nestjs/core";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
