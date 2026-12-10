@@ -1,0 +1,321 @@
+import assert from "node:assert/strict";
+import { execFile, fork } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import { performance } from "node:perf_hooks";
+import process from "node:process";
+import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { URL } from "node:url";
+import { promisify } from "node:util";
+import pg from "pg";
+import { getConstructionPlans, PgBoss } from "pg-boss";
+import { assertWorker, bossOptions, connection, queue } from "./fixture.mjs";
+
+const exec = promisify(execFile);
+const password = () => randomBytes(24).toString("hex");
+
+function startWorker(port, schema, mode, workerPassword) {
+  const child = fork(
+    new URL("./recovery-worker.mjs", import.meta.url),
+    [String(port), schema, mode],
+    {
+      env: { ORDELAN_LOCAL_DB_WORKER_PASSWORD: workerPassword },
+      stdio: ["ignore", "inherit", "inherit", "ipc"],
+    },
+  );
+  const exited = once(child, "exit");
+  const unexpectedExit = exited.then(([code, signal]) => {
+    throw new Error(`Worker ${mode} exited early (${code ?? signal})`);
+  });
+  // Observe early failure even while the parent is checking persisted state.
+  unexpectedExit.catch(() => {});
+  const ready = waitForMessage();
+  const delivery = ready.then((message) => {
+    assert.equal(message, "ready");
+    return waitForMessage();
+  });
+  delivery.catch(() => {});
+  function waitForMessage() {
+    return Promise.race([
+      once(child, "message").then(([message]) => message),
+      unexpectedExit,
+      delay(90000, undefined, { ref: false }).then(() => {
+        throw new Error(`Worker ${mode} IPC timed out`);
+      }),
+    ]);
+  }
+  return { child, exited, ready, delivery, unexpectedExit };
+}
+
+async function availableLocalPort() {
+  const server = createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  await promisify(server.close.bind(server))();
+  return port;
+}
+
+async function until(read, matches) {
+  const deadline = performance.now() + 45000;
+  do {
+    const state = await read();
+    if (matches(state)) return state;
+    await delay(100);
+  } while (performance.now() < deadline);
+  assert.fail("Timed out waiting for persisted job state");
+}
+
+test(
+  "a worker restart redelivers a committed job without repeating its local effect",
+  { timeout: 620000 },
+  async (t) => {
+    const schema = `t14_${randomUUID().replaceAll("-", "")}`;
+    const project = `ordelan-${schema.replace("_", "-")}`;
+    const workerPassword = password();
+    const port = await availableLocalPort();
+    const env = {
+      ...process.env,
+      ORDELAN_LOCAL_DB_HOST_PORT: String(port),
+      ORDELAN_LOCAL_DB_ADMIN_PASSWORD: password(),
+      ORDELAN_LOCAL_DB_APP_PASSWORD: password(),
+      ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD: password(),
+      ORDELAN_LOCAL_DB_RUNTIME_PASSWORD: password(),
+      ORDELAN_LOCAL_DB_WORKER_PASSWORD: workerPassword,
+    };
+    const composeArgs = [
+      "compose",
+      "-f",
+      "infrastructure/compose.yml",
+      "-f",
+      "apps/worker/test/compose.health.yml",
+      "-p",
+      project,
+    ];
+    const compose = (...args) =>
+      exec("docker", [...composeArgs, ...args], {
+        cwd: new URL("../../..", import.meta.url),
+        env,
+        timeout: 300000,
+      });
+
+    const clients = [];
+    const workers = [];
+    const connect = async (config) => {
+      const client = new pg.Client(config);
+      clients.push(client);
+      await client.connect();
+      return client;
+    };
+
+    try {
+      try {
+        await compose(
+          "up",
+          "-d",
+          "--wait",
+          "--wait-timeout",
+          "240",
+          "--pull",
+          "never",
+        );
+      } catch (error) {
+        const { stdout } = await compose("logs", "--tail", "30", "db");
+        t.diagnostic(stdout);
+        throw error;
+      }
+      const setupConfig = connection(
+        port,
+        "ordelan_migrator",
+        env.ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD,
+      );
+      const setup = await connect(setupConfig);
+      const {
+        rows: [identity],
+      } = await setup.query(
+        "SELECT session_user AS login, current_database() AS db, current_setting('server_version') AS version",
+      );
+      assert.equal(identity.login, "ordelan_migrator");
+      assert.equal(identity.db, "ordelan_local");
+      assert.match(identity.version, /^17\./);
+      t.diagnostic(
+        `PostgreSQL ${identity.version}, Node ${process.version}, project ${project}`,
+      );
+
+      const workerConfig = connection(port, "ordelan_worker", workerPassword);
+      const worker = await connect(workerConfig);
+      await assertWorker(worker);
+      const missingSchema = new PgBoss(bossOptions(workerConfig, schema));
+      try {
+        await assert.rejects(missingSchema.start(), /not installed|version/i);
+      } finally {
+        await missingSchema.stop();
+      }
+      const {
+        rows: [beforeSetup],
+      } = await setup.query("SELECT to_regnamespace($1) AS schema", [schema]);
+      assert.equal(beforeSetup.schema, null);
+
+      await setup.query(getConstructionPlans(schema));
+      const producer = new PgBoss(bossOptions(setupConfig, schema));
+      try {
+        await producer.start();
+        await producer.createQueue(queue, {
+          expireInSeconds: 15,
+          retryLimit: 1,
+          retryDelay: 0,
+        });
+        await setup.query(`
+        CREATE TABLE ${schema}.receipt (consumer text, event_id uuid, PRIMARY KEY (consumer, event_id));
+        CREATE TABLE ${schema}.effect (event_id uuid NOT NULL);
+        REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA ${schema} FROM PUBLIC;
+        GRANT USAGE ON SCHEMA ${schema} TO ordelan_worker;
+        GRANT EXECUTE ON FUNCTION ${schema}.job_now() TO ordelan_worker;
+        GRANT SELECT ON ${schema}.version TO ordelan_worker;
+        GRANT UPDATE (monitor_backoff_on) ON ${schema}.version TO ordelan_worker;
+        GRANT SELECT, UPDATE ON ${schema}.queue TO ordelan_worker;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON ${schema}.job_common TO ordelan_worker;
+        -- The expiry statement includes a dead-letter insert through the partitioned parent.
+        GRANT INSERT ON ${schema}.job TO ordelan_worker;
+        GRANT SELECT, DELETE ON ${schema}.job_dependency TO ordelan_worker;
+        -- Supervision prunes the instance registry even when registration is disabled.
+        GRANT SELECT, DELETE ON ${schema}.instance TO ordelan_worker;
+        GRANT UPDATE (id) ON ${schema}.instance TO ordelan_worker;
+        GRANT SELECT (consumer, event_id), INSERT ON ${schema}.receipt TO ordelan_worker;
+        GRANT INSERT ON ${schema}.effect TO ordelan_worker;
+      `);
+        const eventId = randomUUID();
+        const jobId = await producer.send(queue, { eventId });
+        assert.ok(jobId);
+
+        for (const [role, secret] of [
+          ["ordelan_runtime", env.ORDELAN_LOCAL_DB_RUNTIME_PASSWORD],
+          ["ordelan_probe", env.ORDELAN_LOCAL_DB_APP_PASSWORD],
+        ]) {
+          const client = await connect(connection(port, role, secret));
+          for (const sql of [
+            `SELECT * FROM ${schema}.job_common`,
+            `INSERT INTO ${schema}.effect (event_id) VALUES ($1)`,
+          ]) {
+            await assert.rejects(
+              client.query(sql, sql.includes("$1") ? [eventId] : []),
+              { code: "42501" },
+            );
+          }
+          t.diagnostic(`${role}: queue read and effect insert denied (42501)`);
+        }
+
+        for (const sql of [
+          "CREATE SCHEMA t14_denied",
+          `CREATE TABLE ${schema}.denied (id int)`,
+          `SELECT ${schema}.create_queue('denied', '{}'::jsonb)`,
+          `SELECT * FROM ${schema}.effect`,
+          `DELETE FROM ${schema}.receipt`,
+        ]) {
+          await assert.rejects(worker.query(sql), { code: "42501" });
+        }
+        t.diagnostic(
+          "ordelan_worker: database and fixture DDL, queue creation, effect read and receipt delete denied (42501)",
+        );
+
+        const readJob = async () => {
+          const { rows } = await setup.query(
+            `SELECT state, retry_count, output,
+                  clock_timestamp() > started_on + expire_seconds * interval '1 second' AS expired
+           FROM ${schema}.job_common WHERE name = $1 AND id = $2`,
+            [queue, jobId],
+          );
+          assert.equal(rows.length, 1);
+          return rows[0];
+        };
+        const assertEffect = async () => {
+          const { rows } = await setup.query(`
+          SELECT (SELECT count(*)::int FROM ${schema}.receipt) AS receipts,
+                 (SELECT count(*)::int FROM ${schema}.effect) AS effects,
+                 (SELECT event_id FROM ${schema}.effect LIMIT 1) AS event_id
+        `);
+          assert.deepEqual(rows, [
+            { receipts: 1, effects: 1, event_id: eventId },
+          ]);
+        };
+
+        const first = startWorker(port, schema, "interrupt", workerPassword);
+        workers.push(first);
+        assert.deepEqual(await first.delivery, { jobId, applied: true });
+        const active = await readJob();
+        assert.equal(active.state, "active");
+        assert.equal(active.retry_count, 0);
+        assert.equal(active.expired, false);
+        await assertEffect();
+        assert.ok(first.child.kill("SIGKILL"));
+        assert.deepEqual(await first.exited, [null, "SIGKILL"]);
+        assert.equal((await readJob()).state, "active");
+        t.diagnostic(
+          `PID ${first.child.pid}: receipt=1, effect=1, job active at SIGKILL`,
+        );
+
+        const restartedAt = performance.now();
+        const second = startWorker(port, schema, "recover", workerPassword);
+        workers.push(second);
+        await second.ready;
+        t.diagnostic(
+          `PID ${second.child.pid}: restarted with the restricted worker login`,
+        );
+        await Promise.race([
+          until(readJob, (job) => job.state === "active" && job.expired),
+          second.unexpectedExit,
+        ]);
+        assert.ok(second.child.connected);
+        second.child.send("supervise");
+        t.diagnostic(
+          "Database clock confirmed the interrupted job's claim had expired",
+        );
+        assert.deepEqual(await second.delivery, { jobId, applied: false });
+        const completed = await Promise.race([
+          until(readJob, (job) => job.state === "completed"),
+          second.unexpectedExit,
+        ]);
+        assert.equal(completed.retry_count, 1);
+        assert.deepEqual(completed.output, { applied: false });
+        await assertEffect();
+        assert.ok(second.child.kill("SIGTERM"));
+        assert.deepEqual(
+          await Promise.race([
+            second.exited,
+            delay(30000, "shutdown timed out", { ref: false }),
+          ]),
+          [0, null],
+        );
+        t.diagnostic(
+          `PID ${second.child.pid}: completed in ${Math.round(performance.now() - restartedAt)} ms, retry_count=1, receipt=1, effect=1, SIGTERM exit=0`,
+        );
+      } finally {
+        await producer.stop();
+      }
+    } finally {
+      try {
+        for (const { child, exited } of workers) {
+          if (child.exitCode === null && child.signalCode === null)
+            child.kill("SIGKILL");
+          await exited;
+        }
+        for (const client of clients) await client.end();
+      } finally {
+        await compose("down", "--volumes", "--remove-orphans");
+        const { stdout } = await exec("docker", [
+          "volume",
+          "ls",
+          "-q",
+          "--filter",
+          `label=com.docker.compose.project=${project}`,
+        ]);
+        assert.equal(stdout.trim(), "");
+        t.diagnostic(
+          `Removed disposable Compose project ${project} and verified its volume is gone`,
+        );
+      }
+    }
+  },
+);
