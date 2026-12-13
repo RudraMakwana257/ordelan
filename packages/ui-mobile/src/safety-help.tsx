@@ -1,13 +1,50 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { emergencyNumber, safetyLocales, safetyText } from "./safety-text";
 import type { SafetyLocale } from "./safety-text";
 
-export function SafetyHelp() {
+const localeStorageKey = "ordelan.safety.locale";
+
+type LocaleStorage = {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+};
+
+export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
   const [isOpen, setIsOpen] = useState(false);
   const [locale, setLocale] = useState<SafetyLocale>("en");
+  const selectedByUser = useRef(false);
+  const pendingWrite = useRef(Promise.resolve());
   const [dialerUnavailable, setDialerUnavailable] = useState(false);
   const copy = safetyText[locale];
+
+  useEffect(() => {
+    let mounted = true;
+    void Promise.resolve()
+      .then(() => storage.getItem(localeStorageKey))
+      .then((saved) => {
+        if (!mounted || selectedByUser.current) return;
+        const supported = safetyLocales.find(({ id }) => id === saved);
+        setLocale(supported?.id ?? "en");
+      })
+      .catch(() => {
+        // Storage is optional for rendering offline safety guidance.
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [storage]);
+
+  function selectLocale(next: SafetyLocale) {
+    selectedByUser.current = true;
+    setLocale(next);
+    // Keep rapid selections ordered even if a previous write is slow or fails.
+    pendingWrite.current = pendingWrite.current
+      .then(() => storage.setItem(localeStorageKey, next))
+      .catch(() => {
+        // The selected language stays available for this session.
+      });
+  }
 
   async function openDialer() {
     setDialerUnavailable(false);
@@ -63,7 +100,7 @@ export function SafetyHelp() {
             key={id}
             accessibilityRole="radio"
             accessibilityState={{ checked: id === locale }}
-            onPress={() => setLocale(id)}
+            onPress={() => selectLocale(id)}
             style={[styles.button, id === locale && styles.selectedLanguage]}
           >
             <Text style={styles.buttonText}>{label}</Text>

@@ -1,4 +1,5 @@
 import { SafetyHelp } from "@ordelan/ui-mobile";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { registerRootComponent } from "expo";
 import { ScrollView, StyleSheet, Text } from "react-native";
 import config from "../app.json";
@@ -10,7 +11,7 @@ function App() {
         {config.expo.name}
       </Text>
       <Text>Partner app</Text>
-      <SafetyHelp />
+      <SafetyHelp storage={AsyncStorage} />
     </ScrollView>
   );
 }
