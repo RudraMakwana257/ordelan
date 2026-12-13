@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, fork } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { performance } from "node:perf_hooks";
 import process from "node:process";
@@ -11,7 +12,14 @@ import { URL } from "node:url";
 import { promisify } from "node:util";
 import pg from "pg";
 import { getConstructionPlans, PgBoss } from "pg-boss";
-import { assertWorker, bossOptions, connection, queue } from "./fixture.mjs";
+import { consumeOutboxEvent } from "../dist/outbox/consume-once.js";
+import {
+  assertWorker,
+  bossOptions,
+  connection,
+  consumer,
+  queue,
+} from "./fixture.mjs";
 
 const exec = promisify(execFile);
 const password = () => randomBytes(24).toString("hex");
@@ -159,6 +167,15 @@ test(
       assert.equal(beforeSetup.schema, null);
 
       await setup.query(getConstructionPlans(schema));
+      await setup.query(
+        await readFile(
+          new URL(
+            "../../../packages/database/migrations/0003_consumed_events.sql",
+            import.meta.url,
+          ),
+          "utf8",
+        ),
+      );
       const producer = new PgBoss(bossOptions(setupConfig, schema));
       try {
         await producer.start();
@@ -168,7 +185,6 @@ test(
           retryDelay: 0,
         });
         await setup.query(`
-        CREATE TABLE ${schema}.receipt (consumer text, event_id uuid, PRIMARY KEY (consumer, event_id));
         CREATE TABLE ${schema}.effect (event_id uuid NOT NULL);
         REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA ${schema} FROM PUBLIC;
         GRANT USAGE ON SCHEMA ${schema} TO ordelan_worker;
@@ -183,7 +199,8 @@ test(
         -- Supervision prunes the instance registry even when registration is disabled.
         GRANT SELECT, DELETE ON ${schema}.instance TO ordelan_worker;
         GRANT UPDATE (id) ON ${schema}.instance TO ordelan_worker;
-        GRANT SELECT (consumer, event_id), INSERT ON ${schema}.receipt TO ordelan_worker;
+        GRANT USAGE ON SCHEMA ordelan TO ordelan_worker;
+        GRANT INSERT ON ordelan.consumed_events TO ordelan_worker;
         GRANT INSERT ON ${schema}.effect TO ordelan_worker;
       `);
         const eventId = randomUUID();
@@ -212,12 +229,13 @@ test(
           `CREATE TABLE ${schema}.denied (id int)`,
           `SELECT ${schema}.create_queue('denied', '{}'::jsonb)`,
           `SELECT * FROM ${schema}.effect`,
-          `DELETE FROM ${schema}.receipt`,
+          "SELECT * FROM ordelan.consumed_events",
+          "DELETE FROM ordelan.consumed_events",
         ]) {
           await assert.rejects(worker.query(sql), { code: "42501" });
         }
         t.diagnostic(
-          "ordelan_worker: database and fixture DDL, queue creation, effect read and receipt delete denied (42501)",
+          "ordelan_worker: database and fixture DDL, queue creation, effect read, receipt read and receipt delete denied (42501)",
         );
 
         const readJob = async () => {
@@ -230,16 +248,42 @@ test(
           assert.equal(rows.length, 1);
           return rows[0];
         };
-        const assertEffect = async () => {
+        const assertEffect = async (count) => {
           const { rows } = await setup.query(`
-          SELECT (SELECT count(*)::int FROM ${schema}.receipt) AS receipts,
+          SELECT (SELECT count(*)::int FROM ordelan.consumed_events) AS receipts,
                  (SELECT count(*)::int FROM ${schema}.effect) AS effects,
                  (SELECT event_id FROM ${schema}.effect LIMIT 1) AS event_id
         `);
           assert.deepEqual(rows, [
-            { receipts: 1, effects: 1, event_id: eventId },
+            {
+              receipts: count,
+              effects: count,
+              event_id: count ? eventId : null,
+            },
           ]);
         };
+
+        const failedEffect = new Error(
+          "Synthetic effect failed after its database write",
+        );
+        await assert.rejects(
+          consumeOutboxEvent(
+            worker,
+            { consumer, eventId },
+            async (transaction) => {
+              await transaction.query(
+                `INSERT INTO ${schema}.effect (event_id) VALUES ($1)`,
+                [eventId],
+              );
+              throw failedEffect;
+            },
+          ),
+          (error) => error === failedEffect,
+        );
+        await assertEffect(0);
+        t.diagnostic(
+          "The failed effect rolled back its canonical receipt and projection",
+        );
 
         const first = startWorker(port, schema, "interrupt", workerPassword);
         workers.push(first);
@@ -248,7 +292,7 @@ test(
         assert.equal(active.state, "active");
         assert.equal(active.retry_count, 0);
         assert.equal(active.expired, false);
-        await assertEffect();
+        await assertEffect(1);
         assert.ok(first.child.kill("SIGKILL"));
         assert.deepEqual(await first.exited, [null, "SIGKILL"]);
         assert.equal((await readJob()).state, "active");
@@ -279,7 +323,7 @@ test(
         ]);
         assert.equal(completed.retry_count, 1);
         assert.deepEqual(completed.output, { applied: false });
-        await assertEffect();
+        await assertEffect(1);
         assert.ok(second.child.kill("SIGTERM"));
         assert.deepEqual(
           await Promise.race([
