@@ -28,6 +28,7 @@ import {
   RequireApplicationRole,
 } from "../dist/auth/auth.module.js";
 import { PostgresAuthState } from "../dist/auth/postgres-auth-state.js";
+import { appendOutboxEvent } from "../dist/outbox/append-event.js";
 
 const healthContract = JSON.parse(
   await readFile(
@@ -299,10 +300,7 @@ async function checkOutbox(admin, migrator, runtime, probe, runtimeUrl) {
   const rolledBackId = randomUUID();
   const envelope = { type: "fixture.changed", version: 1, data: {} };
   const append = (client, id, aggregateId, sequence, payload = envelope) =>
-    client.query(
-      "INSERT INTO ordelan.outbox_events (event_id, aggregate_id, sequence, payload) VALUES ($1, $2, $3, $4)",
-      [id, aggregateId, sequence, JSON.stringify(payload)],
-    );
+    appendOutboxEvent(client, { eventId: id, aggregateId, sequence, payload });
   const state = () =>
     migrator.query(
       "SELECT label FROM ordelan.t02_grant_fixture WHERE id = $1",
@@ -339,7 +337,9 @@ async function checkOutbox(admin, migrator, runtime, probe, runtimeUrl) {
   await assert.rejects(probe.query("SELECT * FROM ordelan.outbox_events"), {
     code: "42501",
   });
-  await assert.rejects(append(probe, eventId, aggregate, 1), { code: "42501" });
+  await assert.rejects(append(probe, eventId, aggregate, 1n), {
+    code: "42501",
+  });
   await migrator.query(
     "GRANT UPDATE ON ordelan.t02_grant_fixture TO ordelan_runtime",
   );
@@ -360,17 +360,20 @@ async function checkOutbox(admin, migrator, runtime, probe, runtimeUrl) {
       "UPDATE ordelan.t02_grant_fixture SET label = 'committed' WHERE id = $1",
       [aggregate],
     );
-    await append(runtime, eventId, aggregate, 1);
+    await append(runtime, eventId, aggregate, 1n);
     assert.deepEqual((await state()).rows, [{ label: "before" }]);
     assert.deepEqual((await events()).rows, []);
     await contender.connect();
     const {
       rows: [{ pid: contenderPid }],
     } = await contender.query("SELECT pg_backend_pid() AS pid");
-    contention = assert.rejects(append(contender, randomUUID(), aggregate, 1), {
-      code: "23505",
-      constraint: "outbox_events_aggregate_sequence_key",
-    });
+    contention = assert.rejects(
+      append(contender, randomUUID(), aggregate, 1n),
+      {
+        code: "23505",
+        constraint: "outbox_events_aggregate_sequence_key",
+      },
+    );
     // Handle early rejection while the database lock barrier is being observed.
     void contention.catch(() => {});
     await waitForTransactionBlock(admin, contenderPid, runtime.processID);
@@ -379,27 +382,64 @@ async function checkOutbox(admin, migrator, runtime, probe, runtimeUrl) {
 
     assert.deepEqual((await state()).rows, [{ label: "committed" }]);
     assert.deepEqual((await events()).rows, committed);
-    await assert.rejects(append(runtime, eventId, otherAggregate, 1), {
+    await assert.rejects(append(runtime, eventId, otherAggregate, 1n), {
       code: "23505",
       constraint: "outbox_events_pkey",
     });
-    await assert.rejects(append(runtime, eventId, aggregate, 1), {
+    await assert.rejects(append(runtime, eventId, aggregate, 1n), {
       code: "23505",
     });
     assert.deepEqual((await events()).rows, committed);
-    await append(runtime, randomUUID(), otherAggregate, 1);
+    const largeSequence = 9_007_199_254_740_993n;
+    const otherEventId = randomUUID();
+    const otherEnvelope = {
+      type: "fixture.changed",
+      version: 2,
+      data: { changes: ["owner's label"], extra: { applied: true } },
+    };
+    await append(
+      runtime,
+      otherEventId,
+      otherAggregate,
+      largeSequence,
+      otherEnvelope,
+    );
+    const otherEvent = await migrator.query(
+      "SELECT event_id, sequence, payload FROM ordelan.outbox_events WHERE aggregate_id = $1",
+      [otherAggregate],
+    );
+    assert.deepEqual(otherEvent.rows, [
+      {
+        event_id: otherEventId,
+        sequence: largeSequence.toString(),
+        payload: otherEnvelope,
+      },
+    ]);
 
     await runtime.query("BEGIN");
     await runtime.query(
       "UPDATE ordelan.t02_grant_fixture SET label = 'rolled back' WHERE id = $1",
       [aggregate],
     );
-    await append(runtime, rolledBackId, aggregate, 2);
+    await append(runtime, rolledBackId, aggregate, 2n);
     await runtime.query("ROLLBACK");
     assert.deepEqual((await state()).rows, [{ label: "committed" }]);
     assert.deepEqual((await events()).rows, committed);
 
-    await assert.rejects(append(runtime, randomUUID(), aggregate, 0), {
+    await runtime.query("BEGIN");
+    await runtime.query(
+      "UPDATE ordelan.t02_grant_fixture SET label = 'duplicate event' WHERE id = $1",
+      [aggregate],
+    );
+    await assert.rejects(append(runtime, eventId, aggregate, 2n), {
+      code: "23505",
+      constraint: "outbox_events_pkey",
+    });
+    await runtime.query("ROLLBACK");
+    assert.deepEqual((await state()).rows, [{ label: "committed" }]);
+    assert.deepEqual((await events()).rows, committed);
+
+    await assert.rejects(append(runtime, randomUUID(), aggregate, 0n), {
       code: "23514",
     });
     for (const badPayload of [
@@ -411,7 +451,7 @@ async function checkOutbox(admin, migrator, runtime, probe, runtimeUrl) {
       { ...envelope, data: [] },
     ]) {
       await assert.rejects(
-        append(runtime, randomUUID(), aggregate, 2, badPayload),
+        append(runtime, randomUUID(), aggregate, 2n, badPayload),
         { code: "23514", constraint: "outbox_events_payload_envelope" },
       );
     }
