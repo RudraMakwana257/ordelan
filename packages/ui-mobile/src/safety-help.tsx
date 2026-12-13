@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
-import { emergencyNumber, safetyLocales, safetyText } from "./safety-text";
+import {
+  emergencyNumber,
+  getSafetyTranslation,
+  safetyLocales,
+} from "./safety-text";
 import type { SafetyLocale } from "./safety-text";
 
 const localeStorageKey = "ordelan.safety.locale";
@@ -15,8 +19,10 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
   const [locale, setLocale] = useState<SafetyLocale>("en");
   const selectedByUser = useRef(false);
   const pendingWrite = useRef(Promise.resolve());
+  const writeRequest = useRef(0);
   const [dialerUnavailable, setDialerUnavailable] = useState(false);
-  const copy = safetyText[locale];
+  const [localeSaveUnavailable, setLocaleSaveUnavailable] = useState(false);
+  const t = getSafetyTranslation(locale);
 
   useEffect(() => {
     let mounted = true;
@@ -28,7 +34,9 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
         setLocale(supported?.id ?? "en");
       })
       .catch(() => {
-        // Storage is optional for rendering offline safety guidance.
+        console.warn(
+          "Unable to restore the safety guidance language preference.",
+        );
       });
     return () => {
       mounted = false;
@@ -38,11 +46,21 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
   function selectLocale(next: SafetyLocale) {
     selectedByUser.current = true;
     setLocale(next);
+    setLocaleSaveUnavailable(false);
+    const request = ++writeRequest.current;
     // Keep rapid selections ordered even if a previous write is slow or fails.
     pendingWrite.current = pendingWrite.current
-      .then(() => storage.setItem(localeStorageKey, next))
-      .catch(() => {
-        // The selected language stays available for this session.
+      .catch(() => undefined)
+      .then(async () => {
+        try {
+          await storage.setItem(localeStorageKey, next);
+          if (request === writeRequest.current) setLocaleSaveUnavailable(false);
+        } catch {
+          console.warn(
+            "Unable to save the safety guidance language preference.",
+          );
+          if (request === writeRequest.current) setLocaleSaveUnavailable(true);
+        }
       });
   }
 
@@ -62,7 +80,7 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
         onPress={() => setIsOpen(true)}
         style={styles.button}
       >
-        <Text style={styles.buttonText}>{copy.title}</Text>
+        <Text style={styles.buttonText}>{t("title")}</Text>
       </Pressable>
     );
   }
@@ -70,15 +88,17 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
   return (
     <View style={styles.panel}>
       <Text accessibilityRole="header" style={styles.heading}>
-        {copy.title}
+        {t("title")}
       </Text>
-      <Text style={styles.body}>{copy.guidance}</Text>
+      <Text style={styles.body}>{t("guidance", { emergencyNumber })}</Text>
       <Pressable
         accessibilityRole="button"
         onPress={() => void openDialer()}
         style={[styles.button, styles.emergencyButton]}
       >
-        <Text style={styles.emergencyButtonText}>{copy.dial}</Text>
+        <Text style={styles.emergencyButtonText}>
+          {t("dial", { emergencyNumber })}
+        </Text>
       </Pressable>
       {dialerUnavailable && (
         <Text
@@ -86,13 +106,13 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
           accessibilityLiveRegion="polite"
           style={styles.body}
         >
-          {copy.dialerUnavailable}
+          {t("dialerUnavailable", { emergencyNumber })}
         </Text>
       )}
-      <Text style={styles.body}>{copy.language}</Text>
+      <Text style={styles.body}>{t("language")}</Text>
       <View
         accessibilityRole="radiogroup"
-        accessibilityLabel={copy.language}
+        accessibilityLabel={t("language")}
         style={styles.languages}
       >
         {safetyLocales.map(({ id, label }) => (
@@ -107,6 +127,15 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
           </Pressable>
         ))}
       </View>
+      {localeSaveUnavailable && (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          style={styles.body}
+        >
+          {t("languageSaveUnavailable")}
+        </Text>
+      )}
       <Pressable
         accessibilityRole="button"
         onPress={() => {
@@ -115,7 +144,7 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
         }}
         style={styles.button}
       >
-        <Text style={styles.buttonText}>{copy.back}</Text>
+        <Text style={styles.buttonText}>{t("back")}</Text>
       </Pressable>
     </View>
   );
