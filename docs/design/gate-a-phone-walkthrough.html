@@ -366,6 +366,22 @@
       payment: ["Work and payment", "काम और भुगतान", "કામ અને ચુકવણી", "Kaam aur payment", "Kaam ane payment"],
       record: ["Payment record", "भुगतान का रिकॉर्ड", "ચુકવણીની નોંધ", "Payment record", "Payment record"],
       report: ["Report a problem", "समस्या की शिकायत करें", "સમસ્યાની ફરિયાદ કરો", "Problem report karein", "Problem report karo"],
+      urgentSafety: ["Urgent safety help", "सुरक्षा के लिए तुरंत मदद", "સલામતી માટે તાત્કાલિક મદદ", "Safety ke liye turant madad", "Safety mate tatkalik madad"],
+      returnToWalkthrough: ["Back to previous screen", "पिछली स्क्रीन पर लौटें", "પાછલી સ્ક્રીન પર પાછા જાઓ", "Pichhli screen par lautein", "Pachhli screen par pachha jao"],
+      emergency: [
+        "Stop the work if it is unsafe. If anyone is in immediate danger, get to safety if you can and call 112 in India.",
+        "अगर काम करना सुरक्षित नहीं है, तो काम रोक दें। अगर किसी को तुरंत खतरा है, तो अगर हो सके सुरक्षित जगह पर जाएँ और भारत में 112 पर कॉल करें।",
+        "કામ કરવું સલામત ન હોય તો કામ રોકો. જો કોઈને તાત્કાલિક જોખમ હોય, તો શક્ય હોય તો સુરક્ષિત જગ્યાએ જાઓ અને ભારતમાં 112 પર કૉલ કરો.",
+        "Agar kaam karna safe nahi hai, to kaam rok dein. Agar kisi ko turant khatra hai, to mumkin ho to safe jagah par jaayein aur India mein 112 par call karein.",
+        "Kaam karvu safe na hoy to kaam roko. Jo koine tatkalik jokham hoy, to shakya hoy to safe jagyae jao ane India ma 112 par call karo.",
+      ],
+      emergencySupport: [
+        "For immediate danger, call emergency services before contacting Ordelan. When you're safe and back online, you can report the incident to Ordelan.",
+        "तुरंत खतरा हो तो ऑर्डेलन से संपर्क करने से पहले आपातकालीन सेवा को कॉल करें। सुरक्षित होने और इंटरनेट दोबारा जुड़ने के बाद घटना की जानकारी ऑर्डेलन को दें।",
+        "તાત્કાલિક જોખમ હોય તો ઓર્ડેલાનનો સંપર્ક કરતાં પહેલાં ઇમરજન્સી સેવાને કૉલ કરો. સુરક્ષિત થયા પછી અને ઇન્ટરનેટ પાછું ચાલુ થાય ત્યારે ઓર્ડેલાનને ઘટનાની જાણ કરો.",
+        "Turant khatra ho to Ordelan se pehle emergency services ko call karein. Safe hone aur internet wapas aane ke baad Ordelan ko ghatna ki jaankari dein.",
+        "Tatkalik jokham hoy to Ordelan pehla emergency services ne call karo. Safe thai jao ane internet pachhu aave, tyare Ordelan ne ghatna ni jaan karo.",
+      ],
       reason: ["What happened?", "क्या हुआ?", "શું થયું?", "Kya hua?", "Shu thayu?"],
       reconnect: ["Reconnect in this example", "इस उदाहरण में फिर से जुड़ें", "આ ઉદાહરણમાં ફરી જોડાઓ", "Is example mein reconnect karein", "Aa example ma reconnect karo"],
       readyToRetry: ["Connection restored. Try sending your report again.", "इंटरनेट फिर से जुड़ गया है। शिकायत दोबारा भेजें।", "ઇન્ટરનેટ ફરી જોડાયું છે. ફરિયાદ ફરી મોકલો.", "Internet wapas jud gaya hai. Report phir se bhejein.", "Internet fari jodai gayu chhe. Report fari moklo."],
@@ -375,6 +391,7 @@
     const picker = document.querySelector("#locale");
     const restart = document.querySelector("#restart");
     let current = "hub";
+    let returnFromSafety = "hub";
     let reportReason;
     let separateServices = false;
 
@@ -403,6 +420,7 @@
           ["extraTitle", "proposal"],
           ["payment", "completion"],
           ["report", "report"],
+          ["urgentSafety", "urgentSafety"],
         ],
       },
       homeOnly: { title: "home", actions: [["browse", "catalogue"]] },
@@ -418,7 +436,7 @@
         tone: "notice",
         actions: [["checkBooking", "requestConfirmed"], ["afterDeadline", "requestClosed"]],
       },
-      requestConfirmed: { title: "booking", messages: ["confirmed"], tone: "success" },
+      requestConfirmed: { title: "booking", messages: ["confirmed"], tone: "success", actions: [["urgentSafety", "urgentSafety"]] },
       requestClosed: {
         title: "booking",
         messages: ["closed"],
@@ -442,7 +460,7 @@
         messages: ["offer"],
         actions: [["accept", "jobAccepted"], ["afterExpiry", "jobExpired"]],
       },
-      jobAccepted: { title: "jobOffer", messages: ["accepted"], tone: "success" },
+      jobAccepted: { title: "jobOffer", messages: ["accepted"], tone: "success", actions: [["urgentSafety", "urgentSafety"]] },
       jobExpired: { title: "jobOffer", messages: ["expired"], tone: "notice" },
       proposal: {
         title: "extraTitle",
@@ -469,12 +487,12 @@
         actions: [["viewPayment", "paymentRecord"]],
       },
       paymentRecord: { title: "record", messages: ["verified"], tone: "success" },
-      report: { title: "report" },
+      report: { title: "report", actions: [["urgentSafety", "urgentSafety"]] },
       reportOffline: {
         title: "report",
         messages: ["offline"],
         tone: "notice",
-        actions: [["reconnect", "reportRetry"]],
+        actions: [["reconnect", "reportRetry"], ["urgentSafety", "urgentSafety"]],
       },
       reportRetry: {
         title: "report",
@@ -482,6 +500,7 @@
         actions: [["sendReport", "reportReceived"]],
       },
       reportReceived: { title: "report", messages: ["received"], tone: "success" },
+      urgentSafety: { title: "urgentSafety", messages: ["emergency", "emergencySupport"], tone: "notice" },
     };
 
     function reportForm() {
@@ -542,6 +561,7 @@
 
     function render(moveFocus) {
       const { title, messages = [], actions = [], tone = "" } = steps[current];
+      const screenActions = current === "urgentSafety" ? [["returnToWalkthrough", returnFromSafety]] : actions;
       document.documentElement.lang = picker.value;
       document.title = translation("hub");
       document.querySelector("#locale-label").textContent = translation("language");
@@ -563,12 +583,12 @@
         screen.append(paragraph);
       }
 
-      if (actions.length) {
+      if (screenActions.length) {
         const group = document.createElement("div");
         group.className = "actions";
-        for (const [key, destination] of actions) {
+        for (const [key, destination] of screenActions) {
           const button = actionButton(key, destination);
-          if (group.childElementCount === 0 && current !== "hub") button.className = "primary";
+          if (group.childElementCount === 0 && current !== "hub" && destination !== "urgentSafety") button.className = "primary";
           group.append(button);
         }
         screen.append(group);
@@ -585,6 +605,7 @@
     }
 
     function navigate(destination) {
+      if (destination === "urgentSafety") returnFromSafety = current;
       current = destination;
       if (destination === "servicesHome") separateServices = true;
       if (destination === "homeOnly") separateServices = false;
