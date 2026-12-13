@@ -3,6 +3,7 @@ import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import {
   emergencyNumber,
   getSafetyTranslation,
+  isSafetyLocale,
   safetyLocales,
 } from "./safety-text";
 import type { SafetyLocale } from "./safety-text";
@@ -30,8 +31,7 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
       .then(() => storage.getItem(localeStorageKey))
       .then((saved) => {
         if (!mounted || selectedByUser.current) return;
-        const supported = safetyLocales.find(({ id }) => id === saved);
-        setLocale(supported?.id ?? "en");
+        setLocale(isSafetyLocale(saved) ? saved : "en");
       })
       .catch(() => {
         console.warn(

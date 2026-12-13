@@ -13,6 +13,10 @@ export const safetyLocales: readonly { id: SafetyLocale; label: string }[] = [
   { id: "gu-Latn", label: "Gujlish" },
 ];
 
+export function isSafetyLocale(value: string | null): value is SafetyLocale {
+  return safetyLocales.some(({ id }) => id === value);
+}
+
 type SafetyCopy = {
   title: string;
   guidance: string;
@@ -93,6 +97,7 @@ void safetyI18n.use(ICU).init({
   initAsync: false,
 });
 
-export function getSafetyTranslation(locale: SafetyLocale) {
-  return safetyI18n.getFixedT(locale, "safety", "help");
+export function getSafetyTranslation(locale: string) {
+  const supportedLocale = isSafetyLocale(locale) ? locale : "en";
+  return safetyI18n.getFixedT(supportedLocale, "safety", "help");
 }
