@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import console from "node:console";
+import { once } from "node:events";
+import process from "node:process";
+import { PgBoss } from "pg-boss";
+import {
+  applyEffect,
+  bossOptions,
+  queue,
+  workerConnection,
+} from "./fixture.mjs";
+
+const [port, schema, mode] = process.argv.slice(2);
+assert.match(schema, /^t14_[0-9a-f]{32}$/);
+assert.ok(mode === "interrupt" || mode === "recover");
+const config = workerConnection(Number(port));
+const boss = new PgBoss(bossOptions(config, schema));
+
+function fail(error) {
+  console.error(error);
+  process.exit(1);
+}
+
+boss.on("error", fail);
+await boss.start();
+if (mode === "recover") {
+  const command = once(process, "message");
+  process.send("ready");
+  const [message] = await command;
+  assert.equal(message, "supervise");
+  await boss.supervise(queue);
+}
+await boss.work(queue, async ([job]) => {
+  const applied = await applyEffect(config, schema, job.data.eventId);
+  process.send({ jobId: job.id, applied });
+  if (mode === "interrupt") {
+    // Hold the handler open after COMMIT so the parent can kill it before acknowledgement.
+    await new Promise(() => {});
+  }
+  return { applied };
+});
+
+process.once("SIGTERM", async () => {
+  try {
+    await boss.stop({ graceful: true, timeout: 5000 });
+    process.disconnect();
+  } catch (error) {
+    fail(error);
+  }
+});
+if (mode === "interrupt") process.send("ready");

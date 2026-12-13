@@ -1,0 +1,4 @@
+services:
+  db:
+    healthcheck:
+      start_period: 3m
