@@ -1,10 +1,55 @@
-export const metadata = { title: "Ordelan" };
+import { pilotPublicContent } from "./pilot-public-content";
 
 export default function PublicPage() {
   return (
-    <main>
-      <h1>{metadata.title}</h1>
-      <p>Home services pilot in development.</p>
-    </main>
+    <>
+      <header className="siteHeader">
+        <a className="brand" href="#main-content" aria-label="Ordelan home">
+          {pilotPublicContent.brand}
+        </a>
+        <span className="workingBrand">Working brand</span>
+      </header>
+      <main id="main-content">
+        <section className="hero" aria-labelledby="pilot-heading">
+          <p className="eyebrow">{pilotPublicContent.statusLabel}</p>
+          <h1 id="pilot-heading">{pilotPublicContent.heading}</h1>
+          <p className="lede">{pilotPublicContent.summary}</p>
+        </section>
+
+        <section className="statusPanel" aria-labelledby="status-heading">
+          <div>
+            <p className="sectionLabel">Current status</p>
+            <h2 id="status-heading">Clear information before access</h2>
+          </div>
+          <dl className="statusList">
+            <div>
+              <dt>Booking</dt>
+              <dd>Not available on this website</dd>
+            </div>
+            <div>
+              <dt>Service areas</dt>
+              <dd>Still being validated</dd>
+            </div>
+            <div>
+              <dt>Pilot access</dt>
+              <dd>Invitation only after approvals</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section className="explanation" aria-labelledby="next-heading">
+          <p className="sectionLabel">Before invitations</p>
+          <h2 id="next-heading">What will be published here</h2>
+          <p>{pilotPublicContent.nextUpdate}</p>
+          <p className="privacyNote">{pilotPublicContent.privacyNote}</p>
+        </section>
+      </main>
+      <footer>
+        <p>
+          {pilotPublicContent.brand} is a working brand pending the required
+          clearance.
+        </p>
+      </footer>
+    </>
   );
 }
