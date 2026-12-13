@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import process from "node:process";
+import { createInterface } from "node:readline";
+import { test } from "node:test";
+import { fileURLToPath, URL } from "node:url";
+
+const workerEntry = fileURLToPath(new URL("../dist/main.js", import.meta.url));
+
+function startWorker(t, port) {
+  const child = spawn(process.execPath, [workerEntry], {
+    env: { ...process.env, ORDELAN_WORKER_HEALTH_PORT: String(port) },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const closed = once(child, "close");
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (data) => {
+    stderr += data;
+  });
+
+  const events = [];
+  const lines = createInterface({ input: child.stdout });
+  const started = new Promise((resolve) => {
+    lines.on("line", (line) => {
+      if (!line.startsWith('{"event":')) return;
+      const event = JSON.parse(line);
+      events.push(event);
+      if (event.event === "worker.started") resolve(event);
+    });
+  });
+
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null)
+      child.kill("SIGKILL");
+    await closed;
+  });
+
+  return { child, closed, events, started, stderr: () => stderr };
+}
+
+test(
+  "the worker responds on loopback and closes the listener on SIGTERM",
+  { timeout: 15000 },
+  async (t) => {
+    const worker = startWorker(t, 0);
+    const startup = await Promise.race([
+      worker.started,
+      worker.closed.then(() => undefined),
+    ]);
+    assert.ok(startup, worker.stderr());
+    assert.ok(Number.isInteger(startup.healthPort) && startup.healthPort > 0);
+    const base = `http://127.0.0.1:${startup.healthPort}`;
+    const live = await globalThis.fetch(`${base}/health/live`);
+    assert.equal(live.status, 200);
+    assert.equal(live.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await live.json(), { status: "ok" });
+    const rejected = await globalThis.fetch(`${base}/health/live`, {
+      method: "POST",
+    });
+    assert.equal(rejected.status, 405);
+    assert.equal(rejected.headers.get("allow"), "GET");
+    assert.equal((await globalThis.fetch(`${base}/health/ready`)).status, 404);
+
+    assert.equal(worker.child.kill("SIGTERM"), true);
+    assert.deepEqual(await worker.closed, [null, "SIGTERM"]);
+    assert.ok(
+      worker.events.some(
+        (event) =>
+          event.event === "worker.stopped" && event.signal === "SIGTERM",
+      ),
+    );
+    await assert.rejects(globalThis.fetch(`${base}/health/live`));
+  },
+);
+
+test(
+  "invalid or occupied ports fail before reporting worker startup",
+  { timeout: 15000 },
+  async (t) => {
+    const occupied = createServer();
+    occupied.listen(0, "127.0.0.1");
+    await once(occupied, "listening");
+    t.after(
+      () =>
+        new Promise((resolve, reject) => {
+          occupied.close((error) => (error ? reject(error) : resolve()));
+        }),
+    );
+
+    for (const [port, expectedError] of [
+      ["bad-port", /ORDELAN_WORKER_HEALTH_PORT/],
+      [occupied.address().port, /EADDRINUSE/],
+    ]) {
+      const worker = startWorker(t, port);
+      assert.deepEqual(await worker.closed, [1, null]);
+      assert.match(worker.stderr(), expectedError);
+      assert.equal(
+        worker.events.some((event) => event.event === "worker.started"),
+        false,
+      );
+    }
+  },
+);

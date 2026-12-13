@@ -51,6 +51,8 @@ jobs:
       - run: pnpm format:check
       - run: pnpm test
       - run: pnpm build
+      - name: Exercise worker process health
+        run: pnpm --filter @ordelan/worker exec node --test test/health.test.mjs
       - run: pnpm contracts:check
       - run: pnpm boundaries:check
       - name: Exercise local PostgreSQL
