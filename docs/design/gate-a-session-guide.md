@@ -25,8 +25,8 @@ The exact display values and status copy come from the [five-locale draft](../lo
 - At partner sign-in, pause on the delayed-code state before offering help. Try **Send a new code**, continue with the code and read the eligible offer. Replay to compare acceptance with the expired state. Check that the expired state offers no acceptance action.
 - Read the proposal, check extra time and follow the support action from the conflict. Observe what the participant expects before and after the check.
 - Read the completed-work screen, check payment status and open the payment record. Ask the participant to point to the wording that establishes payment.
-- Choose a report reason, send it, observe the offline state, reconnect in the example and retry. Check for the receipt. Replay with the other report reason.
-- Open **Urgent safety help** before reconnecting in the offline report. Ask the participant to read the guidance without placing a call. Return and check that their selected reason is still present and that the report is still unsent. Check the same entry from the confirmed customer booking and accepted partner job.
+- Choose a report reason, send it and pause at the offline state. Open **Urgent safety help** and ask the participant to read the guidance without placing a call. Return and check that the selected reason is still present and that the report is still unsent. Then reconnect in the example, retry and check for the receipt. Replay with the other report reason.
+- Check the same safety entry from the confirmed customer booking and accepted partner job.
 
 The catalogue is limited to the two synthetic entries. **See other times** ends at the walkthrough's availability limit. **Ask support about another visit** leads to follow-up guidance. The extra-duration branch represents a conflict, where approval is unavailable.
 
