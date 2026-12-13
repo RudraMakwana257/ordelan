@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
 import process from "node:process";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
@@ -64,8 +64,19 @@ test(
     assert.equal(rejected.headers.get("allow"), "GET");
     assert.equal((await globalThis.fetch(`${base}/health/ready`)).status, 404);
 
+    const connection = createConnection({
+      host: "127.0.0.1",
+      port: startup.healthPort,
+    });
+    const disconnected = once(connection, "close");
+    t.after(() => connection.destroy());
+    await once(connection, "connect");
+    // Keep an HTTP request open while the worker is shutting down.
+    connection.write("GET /health/live HTTP/1.1\r\nHost: localhost\r\n");
+
     assert.equal(worker.child.kill("SIGTERM"), true);
     assert.deepEqual(await worker.closed, [null, "SIGTERM"]);
+    await disconnected;
     assert.ok(
       worker.events.some(
         (event) =>

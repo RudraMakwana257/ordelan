@@ -60,6 +60,8 @@ class WorkerLifecycle implements OnModuleInit, OnApplicationShutdown {
         if (error) reject(error);
         else resolve();
       });
+      // Health requests carry no work to drain. An open connection must not delay shutdown.
+      this.healthServer.closeAllConnections();
     });
     console.info(JSON.stringify({ event: "worker.stopped", signal }));
   }
