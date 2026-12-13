@@ -27,7 +27,7 @@ type SafetyCopy = {
   back: string;
 };
 
-const messages = {
+export const safetyMessages = {
   en: {
     title: "Urgent safety help",
     guidance: `Stop the work if it is unsafe. If anyone is in immediate danger, get to safety if you can and call {emergencyNumber} in India.`,
@@ -84,7 +84,7 @@ const safetyI18n = createInstance();
 // All safety resources are bundled so the first render requires no network or storage.
 void safetyI18n.use(ICU).init({
   resources: Object.fromEntries(
-    Object.entries(messages).map(([locale, help]) => [
+    Object.entries(safetyMessages).map(([locale, help]) => [
       locale,
       { safety: { help } },
     ]),
