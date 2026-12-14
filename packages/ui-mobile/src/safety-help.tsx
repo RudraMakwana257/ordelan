@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { createSafetyDialer } from "./safety-dialer";
+import type { SafetyDialerState } from "./safety-dialer";
 import {
   emergencyNumber,
   getSafetyTranslation,
@@ -21,9 +23,17 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
   const selectedByUser = useRef(false);
   const pendingWrite = useRef(Promise.resolve());
   const writeRequest = useRef(0);
-  const [dialerUnavailable, setDialerUnavailable] = useState(false);
+  const [dialerState, setDialerState] = useState<SafetyDialerState>("idle");
+  const [dialer] = useState(() =>
+    createSafetyDialer(
+      () => Linking.openURL(`tel:${emergencyNumber}`),
+      setDialerState,
+    ),
+  );
   const [localeSaveUnavailable, setLocaleSaveUnavailable] = useState(false);
   const t = getSafetyTranslation(locale);
+
+  useEffect(() => dialer.reset, [dialer]);
 
   useEffect(() => {
     let mounted = true;
@@ -64,15 +74,6 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
       });
   }
 
-  async function openDialer() {
-    setDialerUnavailable(false);
-    try {
-      await Linking.openURL(`tel:${emergencyNumber}`);
-    } catch {
-      setDialerUnavailable(true);
-    }
-  }
-
   if (!isOpen) {
     return (
       <Pressable
@@ -85,6 +86,7 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
     );
   }
 
+  const openingDialer = dialerState === "opening";
   return (
     <View style={styles.panel}>
       <Text accessibilityRole="header" style={styles.heading}>
@@ -93,14 +95,20 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
       <Text style={styles.body}>{t("guidance", { emergencyNumber })}</Text>
       <Pressable
         accessibilityRole="button"
-        onPress={() => void openDialer()}
-        style={[styles.button, styles.emergencyButton]}
+        accessibilityState={{ busy: openingDialer, disabled: openingDialer }}
+        disabled={openingDialer}
+        onPress={() => void dialer.open()}
+        style={[
+          styles.button,
+          styles.emergencyButton,
+          openingDialer && styles.pendingEmergencyButton,
+        ]}
       >
         <Text style={styles.emergencyButtonText}>
           {t("dial", { emergencyNumber })}
         </Text>
       </Pressable>
-      {dialerUnavailable && (
+      {dialerState === "unavailable" && (
         <Text
           accessibilityRole="alert"
           accessibilityLiveRegion="polite"
@@ -139,7 +147,8 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
       <Pressable
         accessibilityRole="button"
         onPress={() => {
-          setDialerUnavailable(false);
+          dialer.reset();
+          setDialerState("idle");
           setIsOpen(false);
         }}
         style={styles.button}
@@ -174,6 +183,7 @@ const styles = StyleSheet.create({
   },
   buttonText: { color: "#184d3d", fontSize: 16, fontWeight: "600" },
   emergencyButton: { backgroundColor: "#184d3d", borderColor: "#184d3d" },
+  pendingEmergencyButton: { opacity: 0.7 },
   emergencyButtonText: { color: "#fffefa", fontSize: 16, fontWeight: "700" },
   languages: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   selectedLanguage: {
