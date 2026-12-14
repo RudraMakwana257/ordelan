@@ -16,9 +16,10 @@ test("the unapproved pilot surface defaults every acquisition path off", () => {
   assert.deepEqual(pilotPublicContent.appStoreLinks, []);
 });
 
-test("robots deny indexing until the public surface is approved", () => {
+test("robots allow crawlers to read the noindex page metadata", () => {
+  assert.equal(pilotPublicContent.indexingEnabled, false);
   assert.deepEqual(pilotRobotsRules(), {
     userAgent: "*",
-    disallow: "/",
+    allow: "/",
   });
 });

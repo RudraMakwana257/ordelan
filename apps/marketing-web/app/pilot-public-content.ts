@@ -21,8 +21,7 @@ export const pilotPublicContent = {
 export function pilotRobotsRules() {
   return {
     userAgent: "*",
-    ...(pilotPublicContent.indexingEnabled
-      ? { allow: "/" as const }
-      : { disallow: "/" as const }),
+    // Crawlers must fetch the page to observe its noindex response metadata.
+    allow: "/" as const,
   };
 }
