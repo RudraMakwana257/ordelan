@@ -12,6 +12,8 @@ import {
 import type { HostInstance } from "react-native";
 import { createSafetyDialer } from "./safety-dialer";
 import type { SafetyDialerState } from "./safety-dialer";
+import { createSafetyLocaleStorage } from "./safety-locale-storage";
+import type { LocaleStorage } from "./safety-locale-storage";
 import {
   emergencyNumber,
   getSafetyTranslation,
@@ -20,22 +22,12 @@ import {
 } from "./safety-text";
 import type { SafetyLocale } from "./safety-text";
 
-const localeStorageKey = "ordelan.safety.locale";
-
-type LocaleStorage = {
-  getItem(key: string): Promise<string | null>;
-  setItem(key: string, value: string): Promise<void>;
-};
-
 export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
   const [isOpen, setIsOpen] = useState(false);
   const pendingFocus = useRef<"heading" | "trigger" | null>(null);
   const headingRef = useRef<HostInstance>(null);
   const triggerRef = useRef<HostInstance>(null);
   const [locale, setLocale] = useState<SafetyLocale>("en");
-  const selectedByUser = useRef(false);
-  const pendingWrite = useRef(Promise.resolve());
-  const writeRequest = useRef(0);
   const [dialerState, setDialerState] = useState<SafetyDialerState>("idle");
   const [dialer] = useState(() =>
     createSafetyDialer(
@@ -44,6 +36,18 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
     ),
   );
   const [localeSaveUnavailable, setLocaleSaveUnavailable] = useState(false);
+  const [localePreference] = useState(() =>
+    createSafetyLocaleStorage({
+      restoreLocale: (value) => setLocale(isSafetyLocale(value) ? value : "en"),
+      selectLocale: setLocale,
+      reportSaveUnavailable: setLocaleSaveUnavailable,
+      warn: (operation) => {
+        console.warn(
+          `Unable to ${operation} the safety guidance language preference.`,
+        );
+      },
+    }),
+  );
   const t = getSafetyTranslation(locale);
 
   useEffect(() => dialer.reset, [dialer]);
@@ -68,44 +72,10 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
     return () => subscription.remove();
   }, [closePanel, isOpen]);
 
-  useEffect(() => {
-    let mounted = true;
-    void Promise.resolve()
-      .then(() => storage.getItem(localeStorageKey))
-      .then((saved) => {
-        if (!mounted || selectedByUser.current) return;
-        setLocale(isSafetyLocale(saved) ? saved : "en");
-      })
-      .catch(() => {
-        console.warn(
-          "Unable to restore the safety guidance language preference.",
-        );
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [storage]);
-
-  function selectLocale(next: SafetyLocale) {
-    selectedByUser.current = true;
-    setLocale(next);
-    setLocaleSaveUnavailable(false);
-    const request = ++writeRequest.current;
-    // Keep rapid selections ordered even if a previous write is slow or fails.
-    pendingWrite.current = pendingWrite.current
-      .catch(() => undefined)
-      .then(async () => {
-        try {
-          await storage.setItem(localeStorageKey, next);
-          if (request === writeRequest.current) setLocaleSaveUnavailable(false);
-        } catch {
-          console.warn(
-            "Unable to save the safety guidance language preference.",
-          );
-          if (request === writeRequest.current) setLocaleSaveUnavailable(true);
-        }
-      });
-  }
+  useEffect(
+    () => localePreference.restore(storage).cancel,
+    [localePreference, storage],
+  );
 
   function focusWhenLaidOut(
     target: "heading" | "trigger",
@@ -182,7 +152,7 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
             key={id}
             accessibilityRole="radio"
             accessibilityState={{ checked: id === locale }}
-            onPress={() => selectLocale(id)}
+            onPress={() => void localePreference.select(storage, id)}
             style={[styles.button, id === locale && styles.selectedLanguage]}
           >
             <Text style={styles.buttonText}>{label}</Text>
