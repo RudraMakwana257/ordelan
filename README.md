@@ -202,7 +202,7 @@ root. Use a separate terminal for a second app.
 | Customer mobile | Expo Metro on port 8081                                                   |
 | Partner mobile  | Expo Metro on port 8082                                                   |
 
-Use an Android emulator with an Expo Go runtime compatible with SDK 58. Connect each Metro port with `adb reverse tcp:8081 tcp:8081` and `adb reverse tcp:8082 tcp:8082`. Open each development project from Expo CLI in its own terminal. `pnpm build` exports Android bundles for both projects. The exports require a compatible native runtime to execute.
+Use an Android emulator with an Expo Go runtime compatible with SDK 58. Connect each Metro port with `adb reverse tcp:8081 tcp:8081` and `adb reverse tcp:8082 tcp:8082`. Open each development project from Expo CLI in its own terminal. `pnpm build` exports Android and iOS JavaScript bundles for both projects. These exports do not build installable apps or verify native behavior.
 
 ## Checks
 
@@ -213,7 +213,7 @@ Use an Android emulator with an Expo Go runtime compatible with SDK 58. Connect 
 | `pnpm format:check`     | Formatting on foundation files                                                             |
 | `pnpm test`             | API liveness and controlled readiness failure                                              |
 | `pnpm test:integration` | PostgreSQL version and extensions plus API readiness, using the local database setup above |
-| `pnpm build`            | Backend compilation, Next builds, and Android bundle exports                               |
+| `pnpm build`            | Backend compilation, Next builds, and Android/iOS bundle exports                           |
 | `pnpm contracts:check`  | OpenAPI route artifact and generated SDK drift check                                       |
 | `pnpm boundaries:check` | UI/server/database and generated SDK dependency boundaries                                 |
 
