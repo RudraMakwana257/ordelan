@@ -502,13 +502,27 @@ async function checkOutbox(admin, migrator, runtime, probe, runtimeUrl) {
     assert.deepEqual((await state()).rows, [{ label: "committed" }]);
     assert.deepEqual((await events()).rows, committed);
 
-    // The application guard must leave the caller's transaction usable.
+    // Correcting an invalid sequence can recover the same transaction.
+    const correctedEventId = randomUUID();
     await runtime.query("BEGIN");
-    await assert.rejects(append(runtime, randomUUID(), aggregate, 0n), {
+    await runtime.query(
+      "UPDATE ordelan.t02_grant_fixture SET label = $1 WHERE id = $2",
+      ["corrected sequence", aggregate],
+    );
+    await assert.rejects(append(runtime, correctedEventId, aggregate, 0n), {
       name: "RangeError",
       message: "Outbox sequence must fit a positive PostgreSQL bigint",
     });
+    await append(runtime, correctedEventId, aggregate, 2n);
+    assert.deepEqual((await state()).rows, [{ label: "committed" }]);
+    assert.deepEqual((await events()).rows, committed);
     assert.equal((await runtime.query("COMMIT")).command, "COMMIT");
+    assert.deepEqual((await state()).rows, [{ label: "corrected sequence" }]);
+    const afterCorrection = [
+      ...committed,
+      { event_id: correctedEventId, sequence: "2" },
+    ];
+    assert.deepEqual((await events()).rows, afterCorrection);
 
     // The database still defends other writers that bypass the helper.
     await assert.rejects(
@@ -518,7 +532,7 @@ async function checkOutbox(admin, migrator, runtime, probe, runtimeUrl) {
       ),
       { code: "23514", constraint: "outbox_events_sequence_check" },
     );
-    assert.deepEqual((await events()).rows, committed);
+    assert.deepEqual((await events()).rows, afterCorrection);
     for (const badPayload of [
       [],
       { type: "fixture.changed", data: {} },

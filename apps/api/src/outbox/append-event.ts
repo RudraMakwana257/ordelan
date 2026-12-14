@@ -22,7 +22,11 @@ export type OutboxEvent = {
   };
 };
 
-/** The caller owns the transaction and supplies the aggregate's sequence. */
+/**
+ * The caller owns the transaction and supplies the aggregate's sequence.
+ * Validation errors occur before SQL. If the business write requires an event,
+ * correct and append it successfully before committing, or roll back.
+ */
 export async function appendOutboxEvent(
   transaction: ClientBase,
   event: OutboxEvent,
