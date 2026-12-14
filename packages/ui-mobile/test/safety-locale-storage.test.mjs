@@ -16,22 +16,30 @@ function harness() {
   return { controller, restored, selected, unavailable, warnings };
 }
 
-test("late and cancelled restores cannot replace the current language", async () => {
+test("a late restore cannot replace the selected language", async () => {
   const { controller, restored, selected } = harness();
-  const cancelledRead = Promise.withResolvers();
   const lateRead = Promise.withResolvers();
-  const cancelled = controller.restore({
-    getItem: () => cancelledRead.promise,
-  });
-  cancelled.cancel();
   const pending = controller.restore({ getItem: () => lateRead.promise });
   await controller.select({ async setItem() {} }, "gu");
-  cancelledRead.resolve("hi");
   lateRead.resolve("en");
-  await Promise.all([cancelled.done, pending.done]);
+  await pending.done;
 
   assert.deepEqual(selected, ["gu"]);
   assert.deepEqual(restored, []);
+});
+
+test("cancelling a pending restore ignores its result without a selection", async () => {
+  const { controller, restored } = harness();
+  const read = Promise.withResolvers();
+  const pending = controller.restore({ getItem: () => read.promise });
+  await Promise.resolve();
+  pending.cancel();
+  read.resolve("hi");
+  await pending.done;
+  assert.deepEqual(restored, []);
+
+  await controller.restore({ getItem: async () => "hi" }).done;
+  assert.deepEqual(restored, ["hi"]);
 });
 
 test("save failures don't disrupt selection or overwrite the latest warning", async () => {
