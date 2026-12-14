@@ -256,3 +256,20 @@ The updated script passed `bash -n`. A Bash test replaced Docker with a shell fu
 A second test injected `rg` exit status 2. Preflight reported the inventory check failure, removed its temporary directory and exited with status 2 before any Compose call. The isolated denial checker also exited with status 2 when its search failed, even with a synthetic SQLSTATE `42501` in the output.
 
 A teardown test simulated source startup exiting with status 7 and source teardown exiting with status 8. The trap still attempted destination teardown and removed the temporary directory, then reported cleanup failure and exited with status 1. These tests used shell substitutes for Docker and PostgreSQL commands.
+## Outbox and receipt restore, December 14, 2026
+
+A second rehearsal on main at `bf55d73442265771902d61a6b20ea0eb7b247108` covered the four checked-in migrations, including outbox events and consumer receipts. It ran against separate loopback-only PostgreSQL 17.12 clusters with fresh credentials and no worker, relay, or external integrations. Only the two Ordelan application schemas were archived. This was a plain PostgreSQL rehearsal, not the PostGIS Compose route, a managed backup, or T20 reconciliation evidence.
+
+1. Run the repository migrator twice on the source as its restricted migration role. Commit synthetic event and receipt UUIDs ending in `11`. As the source schema owner, use `pg_dump --format=custom --schema=ordelan --schema=ordelan_meta --file="$DUMP_FILE"`. Only after the archive completes, commit a second event and receipt ending in `12`.
+2. Restore as the target migrator using `pg_restore --dbname=ordelan_local --exit-on-error --no-owner --no-acl "$DUMP_FILE"`. The target had fresh restricted roles and neither application schema before restore. Compare the two source rows with the single target row in each table and compare the full ordered journal on both sides.
+3. Give target runtime schema usage and rerun the repository migrator. Confirm a new runtime outbox INSERT is still denied. Apply the reviewed identity-table SELECT and outbox INSERT grants as the target owner, then test both allowed operations and each denied operation independently.
+
+| Check                          | Observed                                                                                                                                                 |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Source and target rows         | Source: `11` and `12`. Target: only `11`, in both outbox and receipts.                                                                                   |
+| Journal and ownership          | All four ordered journal IDs, hashes, and timestamps matched. Target migrator owned the outbox and receipt tables.                                       |
+| Before reapplying grants       | Rerunning the migrator left runtime outbox INSERT denied with `42501`.                                                                                   |
+| After reapplying grants        | Runtime read the identity table and inserted synthetic event `13` inside a transaction; rollback left no event. Probe `SELECT 1` passed.                 |
+| Denied after reapplying grants | Runtime outbox SELECT, UPDATE, DELETE and receipt SELECT/INSERT; probe outbox and receipt SELECT; both roles' journal SELECT. All nine returned `42501`. |
+
+The pre-snapshot UTC watermark was `22:31:27.495850` and the post-snapshot watermark was `22:31:27.642184`. The local archive took 85 ms to write and 56 ms to restore using PostgreSQL 17.12 clients. Those timings cover the tiny synthetic archive only, not recovery objectives or time to resume services. Both clusters and the temporary archive were removed on exit.
