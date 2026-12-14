@@ -9,6 +9,8 @@
     "dev": "expo start --localhost --port 8082"
   },
   "dependencies": {
+    "@ordelan/ui-mobile": "workspace:*",
+    "@react-native-async-storage/async-storage": "2.2.0",
     "react": "19.3.0",
     "expo": "58.1.1",
     "react-native": "0.88.1"

@@ -10,6 +10,7 @@ const sourceRoots = [
   "apps/marketing-web",
   "apps/admin-web",
   "packages/api-client/src",
+  "packages/ui-mobile/src",
 ];
 const skippedDirectories = new Set([
   "node_modules",

@@ -9,6 +9,7 @@ const uiRoots = [
   "apps/partner-mobile",
   "apps/marketing-web",
   "apps/admin-web",
+  "packages/ui-mobile",
 ];
 const databasePath = "packages/database";
 const apiPrivatePath = "apps/api";
@@ -151,6 +152,7 @@ export default [
   {
     files: [
       "apps/{customer-mobile,partner-mobile,marketing-web,admin-web}/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+      "packages/ui-mobile/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
     ],
     ...boundaryConfig,
     rules: {
