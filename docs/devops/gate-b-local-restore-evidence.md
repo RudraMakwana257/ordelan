@@ -256,6 +256,7 @@ The updated script passed `bash -n`. A Bash test replaced Docker with a shell fu
 A second test injected `rg` exit status 2. Preflight reported the inventory check failure, removed its temporary directory and exited with status 2 before any Compose call. The isolated denial checker also exited with status 2 when its search failed, even with a synthetic SQLSTATE `42501` in the output.
 
 A teardown test simulated source startup exiting with status 7 and source teardown exiting with status 8. The trap still attempted destination teardown and removed the temporary directory, then reported cleanup failure and exited with status 1. These tests used shell substitutes for Docker and PostgreSQL commands.
+
 ## Outbox and receipt restore, December 14, 2026
 
 A second rehearsal on main at `bf55d73442265771902d61a6b20ea0eb7b247108` covered the four checked-in migrations, including outbox events and consumer receipts. It ran against separate loopback-only PostgreSQL 17.12 clusters with fresh credentials and no worker, relay, or external integrations. Only the two Ordelan application schemas were archived. This was a plain PostgreSQL rehearsal, not the PostGIS Compose route, a managed backup, or T20 reconciliation evidence.
