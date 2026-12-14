@@ -35,10 +35,16 @@ release checks in full.
    real emergency call. Exercise the button only in an approved test environment
    that can safely suppress or intercept outgoing calls. Verify one dialer
    request for rapid taps, visible fallback if handoff fails, ability to retry,
-   and no stale alert on a reopened panel. In the controlled Android setup,
-   also close the panel with system Back while a handoff is pending; reopen it
-   and verify a late failure from the prior attempt does not appear. If a
-   controlled environment is unavailable, mark the dialer cases blocked.
+   and no stale alert on a reopened panel. If a controlled environment is
+   unavailable, mark the dialer cases blocked.
+
+   For the Android late-failure case, use an approved test setup that prevents
+   outgoing calls and can hold and reject the original handoff. Start a handoff,
+   press system Back while it is pending, and reopen Safety Help. Then trigger
+   the rejection and record that the setup confirmed delivery of the original
+   rejection after reopening. Pass only if that rejection was confirmed and no
+   stale alert appears in the reopened panel. Mark this case blocked if the
+   setup cannot safely induce or confirm the late rejection.
 
 ## Record evidence
 
