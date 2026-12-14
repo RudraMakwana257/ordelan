@@ -43,8 +43,17 @@ jobs:
         run: |
           # Use SDK licenses already present on the hosted image.
           test -s "$ANDROID_HOME/licenses/android-sdk-license"
-          sdkmanager --install 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006' </dev/null
           test -x "$JAVA_HOME_21_X64/bin/javac"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -path '*/bin/sdkmanager' -type f -print | sort -V | tail -n 1)
+          fi
+          if [[ ! -x "$sdkmanager" ]]; then
+            echo 'Android SDK command-line tools are missing on the runner' >&2
+            exit 1
+          fi
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" --install 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006' </dev/null
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
       - name: Assemble and inspect a local test APK
         shell: bash
