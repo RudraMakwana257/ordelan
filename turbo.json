@@ -10,6 +10,7 @@
       "cache": false,
       "persistent": true,
       "passThroughEnv": [
+        "ORDELAN_API_PORT",
         "PGHOST",
         "PGPORT",
         "PGDATABASE",
