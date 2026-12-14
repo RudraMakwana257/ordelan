@@ -1,8 +1,10 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { readMigrationFiles } from "drizzle-orm/migrator";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { parseLocalMigrationUrl } from "./local-url.mjs";
+import { assertAppliedMigrationsMatch } from "./migration-history.mjs";
 
 const connectionString = process.env.DATABASE_MIGRATION_URL;
 if (!connectionString) {
@@ -18,6 +20,14 @@ const client = new pg.Client({
 });
 const migrationLockKey = "ordelan:packages/database:migrations";
 const migrationLockTimeoutSeconds = 5;
+const migrationsFolder = fileURLToPath(
+  new URL("../migrations", import.meta.url),
+);
+const migrationConfig = {
+  migrationsFolder,
+  migrationsSchema: "ordelan_meta",
+  migrationsTable: "migration_journal",
+};
 let connected = false;
 let lockHeld = false;
 try {
@@ -53,11 +63,11 @@ try {
   } finally {
     await client.query("RESET lock_timeout");
   }
-  await migrate(drizzle(client), {
-    migrationsFolder: fileURLToPath(new URL("../migrations", import.meta.url)),
-    migrationsSchema: "ordelan_meta",
-    migrationsTable: "migration_journal",
-  });
+  await assertAppliedMigrationsMatch(
+    client,
+    readMigrationFiles({ migrationsFolder }),
+  );
+  await migrate(drizzle(client), migrationConfig);
 } finally {
   try {
     if (lockHeld) {
