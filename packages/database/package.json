@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "migrate": "node src/migrate.mjs"
+    "migrate": "node src/migrate.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:integration": "node --test test/*.integration.mjs"
   },
   "dependencies": {
     "drizzle-orm": "0.45.4",

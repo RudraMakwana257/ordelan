@@ -1,5 +1,67 @@
 import { isIP } from "node:net";
 
+export class MigrationHistoryMismatchError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "MigrationHistoryMismatchError";
+  }
+}
+
+export async function assertLocalMigrationIdentity(client) {
+  const identity = await client.query(
+    "SELECT session_user AS role, current_database() AS database",
+  );
+  if (
+    identity.rows[0]?.role !== "ordelan_migrator" ||
+    identity.rows[0]?.database !== "ordelan_local"
+  ) {
+    throw new Error(
+      "Migration connection must use ordelan_migrator on ordelan_local",
+    );
+  }
+}
+
+export async function assertAppliedMigrationsMatch(client, migrations) {
+  const table = await client.query(
+    `SELECT n.nspname AS schema_name, c.relname AS relation_name
+     FROM pg_catalog.pg_class AS c
+     JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+     WHERE c.oid = to_regclass('ordelan_meta.migration_journal')`,
+  );
+  if (table.rows.length === 0) return;
+  if (
+    table.rows[0]?.schema_name !== "ordelan_meta" ||
+    table.rows[0]?.relation_name !== "migration_journal"
+  ) {
+    throw new MigrationHistoryMismatchError(
+      "Could not identify the migration journal",
+    );
+  }
+
+  const applied = await client.query(
+    `SELECT hash, created_at::text AS created_at
+     FROM ordelan_meta.migration_journal
+     ORDER BY id`,
+  );
+  if (applied.rows.length > migrations.length) {
+    throw new MigrationHistoryMismatchError(
+      "The database contains more applied migrations than the checked-in journal",
+    );
+  }
+
+  for (const [position, row] of applied.rows.entries()) {
+    const expected = migrations[position];
+    if (
+      row.hash !== expected.hash ||
+      row.created_at !== String(expected.folderMillis)
+    ) {
+      throw new MigrationHistoryMismatchError(
+        `Applied migration ${position + 1} does not match the checked-in immutable history`,
+      );
+    }
+  }
+}
+
 export function parseLocalMigrationUrl(value) {
   let parsed;
   try {
