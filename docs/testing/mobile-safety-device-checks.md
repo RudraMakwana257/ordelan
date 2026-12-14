@@ -22,6 +22,10 @@ release checks in full.
    controls in order. Activate Back and confirm focus returns to the safety
    trigger. Repeat. Initial load and a language change should not move focus
    to an unrelated element or replay the heading announcement.
+   On Android, repeat once using the system Back button or gesture while the
+   panel is open. It should close the panel and restore focus to the trigger.
+   With the panel already closed, system Back should keep its normal app
+   navigation behavior.
 3. **Language and large text:** Preview English, Hindi, Gujarati, Hinglish and
    Gujlish. Check the guidance, contact, action and Back at large text sizes.
    Select a non-default language, close the app fully and reopen offline.
@@ -31,8 +35,16 @@ release checks in full.
    real emergency call. Exercise the button only in an approved test environment
    that can safely suppress or intercept outgoing calls. Verify one dialer
    request for rapid taps, visible fallback if handoff fails, ability to retry,
-   and no stale alert on a reopened panel. If that environment is unavailable,
-   mark the button cases blocked, not passed.
+   and no stale alert on a reopened panel. If a controlled environment is
+   unavailable, mark the dialer cases blocked.
+
+   For the Android late-failure case, use an approved test setup that prevents
+   outgoing calls and can hold and reject the original handoff. Start a handoff,
+   press system Back while it is pending, and reopen Safety Help. Then trigger
+   the rejection and record that the setup confirmed delivery of the original
+   rejection after reopening. Pass only if that rejection was confirmed and no
+   stale alert appears in the reopened panel. Mark this case blocked if the
+   setup cannot safely induce or confirm the late rejection.
 
 ## Record evidence
 
