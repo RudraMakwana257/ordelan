@@ -23,8 +23,8 @@ class WorkerLifecycle implements OnModuleInit, OnApplicationShutdown {
       response.writeHead(404).end();
       return;
     }
-    if (request.method !== "GET") {
-      response.writeHead(405, { Allow: "GET" }).end();
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      response.writeHead(405, { Allow: "GET, HEAD" }).end();
       return;
     }
     response
@@ -32,7 +32,11 @@ class WorkerLifecycle implements OnModuleInit, OnApplicationShutdown {
         "Content-Type": "application/json",
         "Cache-Control": "no-store",
       })
-      .end(JSON.stringify({ status: "ok" }));
+      .end(
+        request.method === "HEAD"
+          ? undefined
+          : JSON.stringify({ status: "ok" }),
+      );
   });
 
   async onModuleInit() {
