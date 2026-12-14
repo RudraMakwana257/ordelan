@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
+  BackHandler,
   Linking,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -45,6 +47,26 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
   const t = getSafetyTranslation(locale);
 
   useEffect(() => dialer.reset, [dialer]);
+
+  const closePanel = useCallback(() => {
+    dialer.reset();
+    setDialerState("idle");
+    pendingFocus.current = "trigger";
+    setIsOpen(false);
+  }, [dialer]);
+
+  useEffect(() => {
+    if (Platform.OS !== "android" || !isOpen) return;
+
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        closePanel();
+        return true;
+      },
+    );
+    return () => subscription.remove();
+  }, [closePanel, isOpen]);
 
   useEffect(() => {
     let mounted = true;
@@ -178,12 +200,7 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
       )}
       <Pressable
         accessibilityRole="button"
-        onPress={() => {
-          dialer.reset();
-          setDialerState("idle");
-          pendingFocus.current = "trigger";
-          setIsOpen(false);
-        }}
+        onPress={closePanel}
         style={styles.button}
       >
         <Text style={styles.buttonText}>{t("back")}</Text>
