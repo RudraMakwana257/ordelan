@@ -52,7 +52,7 @@ Your task (from `get_my_task`, or the configured equivalent) lists the `project.
 - Once your PR is open and in review, the lead may give you your next independent task. Take it on a new branch from `main`.
 - When review comments arrive on an earlier PR, switch back to that branch, fix, push and return. Don't call `set_my_status` for the earlier task if it updates the current task. The orchestration tool tracks the earlier PR independently if supported.
 - Never start a task that needs code from one of your open PRs. If nothing independent is ready, say so.
-- Never merge your own PR, push to `main`, or force-push a branch under review. The product owner controls merges and production promotion.
+- Never push directly to `main` or force-push a branch under review. A maintainer authorized by the product owner may merge their own PR after the same CodeRabbit review, testing, CI and branch-protection gates as any other PR. The product owner controls production promotion.
 
 ## Database rules
 
