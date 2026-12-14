@@ -39,6 +39,7 @@ export function createApiAdapter() {
 
 @Injectable()
 export class DatabaseProbe implements OnApplicationShutdown {
+  private pendingCheck: Promise<void> | undefined;
   private readonly pool = new Pool({
     max: 1,
     connectionTimeoutMillis: 1000,
@@ -52,7 +53,15 @@ export class DatabaseProbe implements OnApplicationShutdown {
     });
   }
 
-  async check() {
+  check(): Promise<void> {
+    // Share the result only while PostgreSQL is answering this check.
+    this.pendingCheck ??= this.checkIdentity().finally(() => {
+      this.pendingCheck = undefined;
+    });
+    return this.pendingCheck;
+  }
+
+  private async checkIdentity() {
     const result = await this.pool.query<{ ready: boolean }>(
       `SELECT current_database() = $1
           AND session_user = $2
