@@ -13,6 +13,7 @@ import { promisify } from "node:util";
 import pg from "pg";
 import { getConstructionPlans, PgBoss } from "pg-boss";
 import { consumeOutboxEvent } from "../dist/outbox/consume-once.js";
+import { assertTransactionalOutboxHandoff } from "./outbox-handoff.mjs";
 import {
   assertWorker,
   bossOptions,
@@ -203,6 +204,27 @@ test(
         GRANT INSERT ON ordelan.consumed_events TO ordelan_worker;
         GRANT INSERT ON ${schema}.effect TO ordelan_worker;
       `);
+        const runtime = await connect(
+          connection(
+            port,
+            "ordelan_runtime",
+            env.ORDELAN_LOCAL_DB_RUNTIME_PASSWORD,
+          ),
+        );
+        const replayPublisher = await connect(workerConfig);
+        await assertWorker(replayPublisher);
+        await assertTransactionalOutboxHandoff({
+          setup,
+          producer,
+          publisher: worker,
+          replayPublisher,
+          runtime,
+          schema,
+        });
+        t.diagnostic(
+          "Synthetic outbox handoff: atomic rollback and commit, bounded role permissions and replay without duplicate jobs",
+        );
+
         const eventId = randomUUID();
         const jobId = await producer.send(queue, { eventId });
         assert.ok(jobId);
