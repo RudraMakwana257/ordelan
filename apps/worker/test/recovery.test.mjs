@@ -14,6 +14,7 @@ import pg from "pg";
 import { getConstructionPlans, PgBoss } from "pg-boss";
 import { consumeOutboxEvent } from "../dist/outbox/consume-once.js";
 import { assertTransactionalOutboxHandoff } from "./outbox-handoff.mjs";
+import { assertMigratedOutboxPolling } from "./poll-migrated-outbox.mjs";
 import {
   assertWorker,
   bossOptions,
@@ -171,6 +172,15 @@ test(
       await setup.query(
         await readFile(
           new URL(
+            "../../../packages/database/migrations/0002_outbox_events.sql",
+            import.meta.url,
+          ),
+          "utf8",
+        ),
+      );
+      await setup.query(
+        await readFile(
+          new URL(
             "../../../packages/database/migrations/0003_consumed_events.sql",
             import.meta.url,
           ),
@@ -223,6 +233,27 @@ test(
         });
         t.diagnostic(
           "Synthetic outbox handoff: atomic rollback and commit, bounded role permissions and replay without duplicate jobs",
+        );
+
+        const admin = await connect(
+          connection(
+            port,
+            "ordelan_bootstrap",
+            env.ORDELAN_LOCAL_DB_ADMIN_PASSWORD,
+          ),
+        );
+        await assertMigratedOutboxPolling({
+          admin,
+          setup,
+          boss: producer,
+          runtime,
+          connectRelay: (role, secret) =>
+            connect(connection(port, role, secret)),
+          relayPassword: password(),
+          schema,
+        });
+        t.diagnostic(
+          "Migrated outbox polling: restricted columns, enqueue rollback, late commit and concurrent replay",
         );
 
         const eventId = randomUUID();
