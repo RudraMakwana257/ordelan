@@ -68,15 +68,24 @@ test(
       host: "127.0.0.1",
       port: startup.healthPort,
     });
-    const disconnected = once(connection, "close");
+    const socketErrors = [];
+    connection.on("error", (error) => socketErrors.push(error));
+    // events.once() would reject on a reset, even if the socket closes as expected.
+    const disconnected = new Promise((resolve) =>
+      connection.once("close", resolve),
+    );
     t.after(() => connection.destroy());
     await once(connection, "connect");
     // Keep an HTTP request open while the worker is shutting down.
     connection.write("GET /health/live HTTP/1.1\r\nHost: localhost\r\n");
 
+    assert.equal(connection.destroyed, false);
+    assert.equal(socketErrors.length, 0);
     assert.equal(worker.child.kill("SIGTERM"), true);
     assert.deepEqual(await worker.closed, [null, "SIGTERM"]);
     await disconnected;
+    // Closing a socket with an incomplete request can yield FIN or ECONNRESET.
+    for (const error of socketErrors) assert.equal(error.code, "ECONNRESET");
     assert.ok(
       worker.events.some(
         (event) =>
