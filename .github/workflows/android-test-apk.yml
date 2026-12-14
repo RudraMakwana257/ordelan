@@ -27,10 +27,20 @@ jobs:
       EXPO_OFFLINE: "1"
       APP: ${{ matrix.app }}
       APP_ID: ${{ matrix.package }}
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
+      - name: Verify the source revision
+        shell: bash
+        run: |
+          actual_sha=$(git rev-parse HEAD)
+          if [[ "$actual_sha" != "$SOURCE_SHA" ]]; then
+            printf 'Expected source %s, checked out %s\n' "$SOURCE_SHA" "$actual_sha" >&2
+            exit 1
+          fi
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
         with:
           standalone: true
