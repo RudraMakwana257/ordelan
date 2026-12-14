@@ -3,8 +3,10 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { parseLocalMigrationUrl } from "./local-url.mjs";
-import { assertAppliedMigrationsMatch } from "./migration-history.mjs";
+import {
+  assertAppliedMigrationsMatch,
+  parseLocalMigrationUrl,
+} from "./local-url.mjs";
 
 const connectionString = process.env.DATABASE_MIGRATION_URL;
 if (!connectionString) {

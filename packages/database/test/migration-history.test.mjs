@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   assertAppliedMigrationsMatch,
   MigrationHistoryMismatchError,
-} from "../src/migration-history.mjs";
+} from "../src/local-url.mjs";
 
 const migrations = [
   { folderMillis: 1_700_000_000_000, hash: "first-hash" },

@@ -6,7 +6,7 @@ import pg from "pg";
 import {
   assertAppliedMigrationsMatch,
   MigrationHistoryMismatchError,
-} from "../src/migration-history.mjs";
+} from "../src/local-url.mjs";
 
 const migrationsFolder = fileURLToPath(
   new URL("../migrations", import.meta.url),
