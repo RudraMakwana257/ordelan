@@ -7,12 +7,32 @@ export class MigrationHistoryMismatchError extends Error {
   }
 }
 
+export async function assertLocalMigrationIdentity(client) {
+  const identity = await client.query(
+    "SELECT session_user AS role, current_database() AS database",
+  );
+  if (
+    identity.rows[0]?.role !== "ordelan_migrator" ||
+    identity.rows[0]?.database !== "ordelan_local"
+  ) {
+    throw new Error(
+      "Migration connection must use ordelan_migrator on ordelan_local",
+    );
+  }
+}
+
 export async function assertAppliedMigrationsMatch(client, migrations) {
   const table = await client.query(
-    "SELECT to_regclass('ordelan_meta.migration_journal')::text AS journal",
+    `SELECT n.nspname AS schema_name, c.relname AS relation_name
+     FROM pg_catalog.pg_class AS c
+     JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+     WHERE c.oid = to_regclass('ordelan_meta.migration_journal')`,
   );
-  if (table.rows[0]?.journal === null) return;
-  if (table.rows[0]?.journal !== "ordelan_meta.migration_journal") {
+  if (table.rows.length === 0) return;
+  if (
+    table.rows[0]?.schema_name !== "ordelan_meta" ||
+    table.rows[0]?.relation_name !== "migration_journal"
+  ) {
     throw new MigrationHistoryMismatchError(
       "Could not identify the migration journal",
     );

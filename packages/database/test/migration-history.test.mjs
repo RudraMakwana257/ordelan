@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   assertAppliedMigrationsMatch,
+  assertLocalMigrationIdentity,
   MigrationHistoryMismatchError,
 } from "../src/local-url.mjs";
 
@@ -10,13 +11,19 @@ const migrations = [
   { folderMillis: 1_700_000_000_001, hash: "second-hash" },
 ];
 
-function clientWith({ table = "ordelan_meta.migration_journal", rows = [] }) {
+function clientWith({
+  table = {
+    schema_name: "ordelan_meta",
+    relation_name: "migration_journal",
+  },
+  rows = [],
+}) {
   const queries = [];
   return {
     queries,
     async query(sql) {
       queries.push(sql);
-      if (queries.length === 1) return { rows: [{ journal: table }] };
+      if (queries.length === 1) return { rows: table === null ? [] : [table] };
       return { rows };
     },
   };
@@ -86,10 +93,33 @@ test("a database journal longer than the checked-in history is rejected", async 
 });
 
 test("an unexpected journal identity fails closed", async () => {
-  const client = clientWith({ table: "public.migration_journal" });
+  const client = clientWith({
+    table: { schema_name: "public", relation_name: "migration_journal" },
+  });
   await assert.rejects(
     assertAppliedMigrationsMatch(client, migrations),
     /Could not identify the migration journal/,
   );
   assert.equal(client.queries.length, 1);
+});
+
+test("the expected local migration identity is accepted", async () => {
+  const client = {
+    query: async () => ({
+      rows: [{ role: "ordelan_migrator", database: "ordelan_local" }],
+    }),
+  };
+  await assertLocalMigrationIdentity(client);
+});
+
+test("an unexpected migration identity fails closed", async () => {
+  const client = {
+    query: async () => ({
+      rows: [{ role: "ordelan_bootstrap", database: "ordelan_local" }],
+    }),
+  };
+  await assert.rejects(
+    assertLocalMigrationIdentity(client),
+    /must use ordelan_migrator on ordelan_local/,
+  );
 });

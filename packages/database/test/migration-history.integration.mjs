@@ -5,7 +5,9 @@ import { readMigrationFiles } from "drizzle-orm/migrator";
 import pg from "pg";
 import {
   assertAppliedMigrationsMatch,
+  assertLocalMigrationIdentity,
   MigrationHistoryMismatchError,
+  parseLocalMigrationUrl,
 } from "../src/local-url.mjs";
 
 const migrationsFolder = fileURLToPath(
@@ -15,12 +17,14 @@ const migrationsFolder = fileURLToPath(
 test("the real journal rejects altered applied migration content", async () => {
   const connectionString = process.env.DATABASE_MIGRATION_URL;
   assert.ok(connectionString, "Set DATABASE_MIGRATION_URL");
+  const databaseUrl = parseLocalMigrationUrl(connectionString);
   const client = new pg.Client({
-    connectionString,
+    connectionString: databaseUrl.href,
     connectionTimeoutMillis: 1000,
   });
   await client.connect();
   try {
+    await assertLocalMigrationIdentity(client);
     const migrations = readMigrationFiles({ migrationsFolder });
     await assertAppliedMigrationsMatch(client, migrations);
 
