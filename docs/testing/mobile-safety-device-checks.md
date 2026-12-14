@@ -11,6 +11,22 @@ emulator check, or ICU test is separate evidence, not a substitute. This card
 covers the current Safety Help slice of T11, T12 and T21, not the installed-app
 release checks in full.
 
+## Existing CI evidence
+
+These checks cover the customer and partner apps on the source revisions below.
+They establish a simulator baseline, not physical-device acceptance.
+
+| Platform                  | Verified behavior                                                                                                                                                                                                                    | Source revision and run                                                                                                                                                                       |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Android (API 36 emulator) | With airplane mode on, Wi-Fi disabled and no Metro connection, both apps opened Safety Help, switched to Hindi, closed the panel with system Back, and retained Hindi after a force-stop and relaunch. The dialer was not activated. | [`f28057d`](https://github.com/RudraMakwana257/ordelan/commit/f28057d4e40c428f57a4432d80d0aa50a5e8210a), [Android smoke](https://github.com/RudraMakwana257/ordelan/actions/runs/49385910163) |
+| iOS (iPhone simulator)    | Both unsigned Release builds contained embedded JavaScript, installed, and launched without Metro. This did not check network isolation, the Safety Help UI, or VoiceOver.                                                           | [`aa6eb11`](https://github.com/RudraMakwana257/ordelan/commit/aa6eb1173c5e5acea81e04553823122523f3729a), [iOS smoke](https://github.com/RudraMakwana257/ordelan/actions/runs/49379858960)     |
+
+For a new revision, manually dispatch the [Android test APK smoke](../../.github/workflows/android-test-apk.yml)
+or [iOS simulator launch smoke](../../.github/workflows/ios-simulator.yml) workflow
+on the intended branch. Confirm the source SHA in both job logs. These workflows
+do not upload installable builds. Follow the checks below on approved physical
+devices with separately prepared test builds.
+
 ## Run on each app and platform
 
 1. **Cold offline access:** Install the test build, launch once, and confirm the
