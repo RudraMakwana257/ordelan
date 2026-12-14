@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 
 // Local integration helper only. Use an idle, dedicated client and an isolated
 // pg-boss queue. The fixture schema and its receipts never ship in migrations.
-async function pollMigratedOutbox({ client, boss, queue, schema }) {
+async function pollMigratedOutbox({
+  client,
+  boss,
+  queue,
+  schema,
+  beforeEnqueue,
+}) {
   if (!/^t14_[0-9a-f]{32}$/.test(schema)) {
     throw new Error("Expected an isolated outbox fixture schema");
   }
@@ -28,6 +35,7 @@ async function pollMigratedOutbox({ client, boss, queue, schema }) {
 
     const eventId = rows[0]?.event_id;
     if (eventId) {
+      await beforeEnqueue?.(eventId);
       const jobId = await boss.send(
         queue,
         { eventId },
@@ -53,6 +61,18 @@ async function pollMigratedOutbox({ client, boss, queue, schema }) {
     }
     throw error;
   }
+}
+
+async function waitForReceiptConflict(admin, first, second) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const { rows } = await admin.query(
+      "SELECT $2::integer = ANY(pg_blocking_pids($1)) AS blocked",
+      [second.processID, first.processID],
+    );
+    if (rows[0].blocked) return;
+    await delay(20);
+  }
+  assert.fail("The second outbox receipt claim never blocked on the first");
 }
 
 export async function assertMigratedOutboxPolling({
@@ -139,8 +159,26 @@ export async function assertMigratedOutboxPolling({
 
   const older = randomUUID();
   await append(older, "2026-01-01T00:00:00Z");
-  const raced = await Promise.all([poll(), poll(replay)]);
-  assert.equal(raced.filter((id) => id === older).length, 1);
-  assert.equal(raced.filter((id) => id === null).length, 1);
+  let competingPoll;
+  try {
+    const claimed = await pollMigratedOutbox({
+      client: relay,
+      boss,
+      queue,
+      schema,
+      async beforeEnqueue(eventId) {
+        assert.equal(eventId, older);
+        // Keep the winning receipt uncommitted until PostgreSQL sees the overlap.
+        competingPoll = poll(replay);
+        void competingPoll.catch(() => {});
+        await waitForReceiptConflict(admin, relay, replay);
+      },
+    });
+    assert.equal(claimed, older);
+    assert.equal(await competingPoll, null);
+  } finally {
+    // Drain the contender after the first poll commits or rolls back.
+    await Promise.allSettled([competingPoll]);
+  }
   assert.deepEqual(await counts(), { receipts: 2, jobs: 2 });
 }
