@@ -16,6 +16,7 @@ import { consumeOutboxEvent } from "../dist/outbox/consume-once.js";
 import { assertTransactionalOutboxHandoff } from "./outbox-handoff.mjs";
 import { assertMigratedOutboxPolling } from "./poll-migrated-outbox.mjs";
 import {
+  assertAbortedEffectIsNotAcknowledged,
   assertWorker,
   bossOptions,
   connection,
@@ -336,6 +337,16 @@ test(
         await assertEffect(0);
         t.diagnostic(
           "The failed effect rolled back its canonical receipt and projection",
+        );
+
+        await assertAbortedEffectIsNotAcknowledged({
+          client: worker,
+          schema,
+          eventId,
+        });
+        await assertEffect(0);
+        t.diagnostic(
+          "A caught SQL error still aborts the transaction; the receipt remains retryable",
         );
 
         const first = startWorker(port, schema, "interrupt", workerPassword);
