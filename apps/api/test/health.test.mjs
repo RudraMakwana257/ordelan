@@ -19,8 +19,10 @@ test("HTTP completion logs use server IDs, route templates and safe fields", asy
     const live = await server.inject({ method: "GET", url: "/health/live" });
     const ready = await server.inject({ method: "GET", url: "/health/ready" });
     assert.equal(live.statusCode, 200);
+    assert.equal(live.headers["cache-control"], "no-store");
     assert.deepEqual(live.json(), { status: "ok" });
     assert.equal(ready.statusCode, 200);
+    assert.equal(ready.headers["cache-control"], "no-store");
     assert.deepEqual(ready.json(), { status: "ok" });
     assert.equal(logError.mock.callCount(), 0);
 
@@ -37,6 +39,7 @@ test("HTTP completion logs use server IDs, route templates and safe fields", asy
       },
     });
     assert.equal(failed.statusCode, 503);
+    assert.equal(failed.headers["cache-control"], "no-store");
     const { requestId } = failed.json().error;
     assert.match(
       requestId,
@@ -59,6 +62,7 @@ test("HTTP completion logs use server IDs, route templates and safe fields", asy
       url: "/synthetic/private-record-id?private=synthetic-query",
     });
     assert.equal(matched.statusCode, 200);
+    assert.equal(matched.headers["cache-control"], undefined);
 
     const missing = await server.inject({
       method: "POST",

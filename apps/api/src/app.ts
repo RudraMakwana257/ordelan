@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   Controller,
   Get,
+  Header,
   HttpException,
   Module,
   Req,
@@ -74,6 +75,7 @@ class HealthController {
   constructor(private readonly database: DatabaseProbe) {}
 
   @Get("live")
+  @Header("Cache-Control", "no-store")
   @ApiOperation({ summary: "Process liveness" })
   @ApiOkResponse({
     description: "The API process is running.",
@@ -88,6 +90,7 @@ class HealthController {
   }
 
   @Get("ready")
+  @Header("Cache-Control", "no-store")
   @ApiOperation({ summary: "Database readiness" })
   @ApiOkResponse({
     description: "The local database probe is ready.",
