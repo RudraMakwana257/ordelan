@@ -289,6 +289,10 @@ test("local migration and runtime roles have isolated privileges", async (t) => 
       () => checkOutbox(admin, migrator, runtime, probe, runtimeUrl),
     );
     await t.test(
+      "requests from different zones compete for the last shared admission",
+      () => checkSharedAdmission(admin, migrator, runtime, runtimeUrl),
+    );
+    await t.test(
       "consumer receipt and local projection commit together under duplicate delivery",
       () =>
         checkConsumerDeduplication(
@@ -557,6 +561,75 @@ async function checkOutbox(admin, migrator, runtime, probe, runtimeUrl) {
         "DELETE FROM ordelan.outbox_events WHERE aggregate_id IN ($1, $2)",
         [aggregate, otherAggregate],
       );
+    }
+  }
+}
+
+async function checkSharedAdmission(admin, setup, first, runtimeUrl) {
+  const schema = `fixture_admission_${randomUUID().replaceAll("-", "")}`;
+  const second = new Client({
+    connectionString: runtimeUrl,
+    connectionTimeoutMillis: 2000,
+    statement_timeout: 8000,
+  });
+  const firstBooking = randomUUID();
+  const secondBooking = randomUUID();
+
+  // Synthetic database primitive. The one remaining place is fixture data.
+  async function admit(client, booking, zone) {
+    const guard = await client.query(
+      `SELECT capacity FROM ${schema}.guard WHERE id = 1 FOR UPDATE`,
+    );
+    assert.equal(guard.rowCount, 1);
+    const { rowCount } = await client.query(
+      `INSERT INTO ${schema}.pending (booking_id, zone)
+       SELECT $1, $2 WHERE (SELECT count(*) FROM ${schema}.pending) < $3`,
+      [booking, zone, guard.rows[0].capacity],
+    );
+    return rowCount;
+  }
+
+  await setup.query(`CREATE SCHEMA ${schema}`);
+  let competingAdmission;
+  try {
+    await setup.query(`
+      CREATE TABLE ${schema}.guard (id integer PRIMARY KEY, capacity integer NOT NULL);
+      CREATE TABLE ${schema}.pending (booking_id uuid PRIMARY KEY, zone text NOT NULL);
+      INSERT INTO ${schema}.guard VALUES (1, 1);
+      GRANT USAGE ON SCHEMA ${schema} TO ordelan_runtime;
+      GRANT SELECT, UPDATE (id) ON ${schema}.guard TO ordelan_runtime;
+      GRANT SELECT, INSERT ON ${schema}.pending TO ordelan_runtime;
+    `);
+    await second.connect();
+    await first.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    assert.equal(await admit(first, firstBooking, "synthetic-zone-a"), 1);
+
+    await second.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    competingAdmission = admit(second, secondBooking, "synthetic-zone-b");
+    void competingAdmission.catch(() => {});
+    await waitForTransactionBlock(admin, second.processID, first.processID);
+    assert.equal((await first.query("COMMIT")).command, "COMMIT");
+    assert.equal(await competingAdmission, 0);
+    assert.equal((await second.query("COMMIT")).command, "COMMIT");
+
+    const { rows } = await setup.query(
+      `SELECT booking_id, zone FROM ${schema}.pending`,
+    );
+    assert.deepEqual(rows, [
+      { booking_id: firstBooking, zone: "synthetic-zone-a" },
+    ]);
+  } finally {
+    try {
+      await first.query("ROLLBACK");
+    } finally {
+      try {
+        await Promise.allSettled([competingAdmission]);
+        await second.end();
+      } finally {
+        await setup.query(
+          `DROP TABLE IF EXISTS ${schema}.pending, ${schema}.guard; DROP SCHEMA ${schema}`,
+        );
+      }
     }
   }
 }
