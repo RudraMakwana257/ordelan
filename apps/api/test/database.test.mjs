@@ -31,6 +31,7 @@ import { PostgresAuthState } from "../dist/auth/postgres-auth-state.js";
 import { appendOutboxEvent } from "../dist/outbox/append-event.js";
 import { assertReadinessReconnect } from "./readiness-reconnect.mjs";
 import { assertReservationExclusion } from "./reservation-exclusion.mjs";
+import { assertServiceZoneGeometry } from "./service-zone-geometry.mjs";
 
 const healthContract = JSON.parse(
   await readFile(
@@ -128,6 +129,7 @@ test("local PostgreSQL supports both extensions and the API is ready", async () 
     );
     for (const extension of extensions.rows)
       assert.match(extension.extversion, /^\d/);
+    await assertServiceZoneGeometry(db);
     process.stdout.write(
       `PostgreSQL ${Number(version.rows[0].server_version_num) / 10000}; extensions ${extensions.rows.map(({ extname, extversion }) => `${extname}=${extversion}`).join(", ")}\n`,
     );
