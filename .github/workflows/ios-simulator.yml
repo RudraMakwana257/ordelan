@@ -1,0 +1,82 @@
+name: iOS simulator launch smoke
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ios-simulator.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  launch:
+    runs-on: macos-26
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: customer-mobile
+            scheme: Ordelan
+            bundle: in.ordelan.local.customer
+          - app: partner-mobile
+            scheme: OrdelanPartner
+            bundle: in.ordelan.local.partner
+    env:
+      CI: "true"
+      EXPO_NO_TELEMETRY: "1"
+      EXPO_OFFLINE: "1"
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      APP: ${{ matrix.app }}
+      SCHEME: ${{ matrix.scheme }}
+      BUNDLE_ID: ${{ matrix.bundle }}
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          standalone: true
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+      - name: Verify source and prepare the iOS project
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          xcodebuild -version
+          pod --version
+          pnpm install --frozen-lockfile
+          cd "apps/$APP"
+          pnpm exec expo prebuild --platform ios --no-install
+          cd ios
+          pod install
+      - name: Build and launch the bundled app in an iPhone simulator
+        shell: bash
+        run: |
+          runtime=com.apple.CoreSimulator.SimRuntime.iOS-26-5
+          xcrun simctl list runtimes --json | jq -e --arg id "$runtime" '.runtimes | any(.identifier == $id and .isAvailable)' >/dev/null
+          device=$(xcrun simctl create Ordelan-CI com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")
+          trap 'xcrun simctl shutdown "$device" 2>/dev/null || true; xcrun simctl delete "$device"' EXIT
+          cd "apps/$APP/ios"
+          output="$RUNNER_TEMP/ordelan-derived"
+          xcodebuild -workspace "$SCHEME.xcworkspace" -scheme "$SCHEME" \
+            -configuration Release -sdk iphonesimulator -destination "id=$device" \
+            -derivedDataPath "$output" -jobs 2 CODE_SIGNING_ALLOWED=NO build -quiet
+          app="$output/Build/Products/Release-iphonesimulator/$SCHEME.app"
+          test -s "$app/main.jsbundle"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = "$BUNDLE_ID"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$app"
+          launch=$(xcrun simctl launch "$device" "$BUNDLE_ID")
+          echo "$launch"
+          pid=${launch##*: }
+          [[ "$pid" =~ ^[0-9]+$ ]]
+          sleep 5
+          xcrun simctl spawn "$device" launchctl list |
+            awk -v pid="$pid" -v id="$BUNDLE_ID" '$1 == pid && index($3, id) { found = 1 } END { exit !found }'
+          printf 'Simulator launch passed without Metro for %s at %s\n' "$BUNDLE_ID" "$SOURCE_SHA"
