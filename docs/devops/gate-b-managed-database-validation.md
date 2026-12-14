@@ -205,4 +205,14 @@ Require `42` for the first two commands and `42501` for the last two. Repeat the
 
 4. Record recovered-through and missing-interval UTC watermarks, database availability time and time to reconciled operation. For eventual T20, reconcile synthetic booking, cash, approved quote, payment and outbox effects to their independent evidence before resuming workers. Include absence of duplicate external effects and reapply revocations/deletions. Compare measured source-specific loss and time with founder-approved limits. Escalate any gap and leave live acceptance open.
 
+### Reapply and verify the permissions for the restored revision
+
+A logical archive restored with `--no-acl` does not replay table grants. A matching migration journal is not proof that those grants came back, and rerunning the migration command does not replay grants from journaled migrations. Use the journal and the exact source revision to review each applicable schema and table grant before resuming any services. The [December 7 local rehearsal](gate-b-local-restore-evidence.md) covered only the baseline and identity migrations; its grant block alone does not restore access added by later migrations.
+
+For a disposable **local** restore containing migrations `0002_outbox_events` and `0003_consumed_events`, restore the reviewed API grant from `0002` as the target table owner: `GRANT INSERT ON TABLE ordelan.outbox_events TO ordelan_runtime;`. Do not grant the API runtime SELECT, UPDATE, or DELETE on the outbox, or any access to consumer receipts. As part of the target check:
+
+- Through the target runtime connection, insert one schema-valid synthetic outbox event in a transaction and roll it back. Through the target owner connection, verify the event was not persisted.
+- In separate transactions, require SQLSTATE `42501` for runtime SELECT, UPDATE and DELETE on the outbox and for runtime SELECT and INSERT on consumer receipts. Require `42501` for a probe read on either table. Keep the existing identity and migration-journal checks.
+- For managed restores, validate the actual restricted runtime, worker and probe identities and their approved grant matrix independently; do not substitute the local role setup or add broad grants to make a smoke check pass. Keep relay and external dispatch disabled until the isolated target passes and reconciliation is complete.
+
 For each managed result record date, tested commit, client/server and extension versions, endpoint mode, role purpose, commands with environment variable names, expected and observed SQLSTATE or HTTP status, timing, and evidence location. Keep capability claims tied to the route, plan, and environment actually tested.
