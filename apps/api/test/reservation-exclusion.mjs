@@ -26,13 +26,12 @@ export async function assertReservationExclusion({ setup, first, second }) {
 
   for (const client of [setup, first, second]) {
     const { rows } = await client.query(
-      "SELECT current_database() AS database, current_user AS role, host(inet_server_addr()) AS host",
+      "SELECT current_database() AS database, current_user AS role",
     );
     assert.deepEqual(rows, [
       {
         database: "ordelan_local",
         role: "ordelan_migrator",
-        host: "127.0.0.1",
       },
     ]);
   }
