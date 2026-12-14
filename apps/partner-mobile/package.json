@@ -5,7 +5,7 @@
   "scripts": {
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "build": "expo export --platform android",
+    "build": "expo export --platform android --platform ios",
     "dev": "expo start --localhost --port 8082"
   },
   "dependencies": {
