@@ -17,6 +17,7 @@ The exact display values and status copy come from the [five-locale draft](../lo
 | Extra work and schedule conflict | What would you get for ₹750? After you check the extra time, what work is booked and what will it cost? Where would you go for help? | ₹750 and 45 minutes are the proposal for both tasks. With a conflict, the handle work is unapproved and the hinge adjustment stays at ₹600 and 30 minutes. Support can discuss a separate visit. |
 | Completion and payment | Has ₹600 been recorded as paid on the first screen? What changes after checking payment status? | The first screen records work completion with payment still pending. The second shows that ₹600 was verified and recorded. |
 | No-show or incomplete work | You tried to send a report offline. Has support received it? What would you do next? How do you know it arrived? | The attempt failed. Reconnect, retry and look for the explicit receipt from support. |
+| Urgent safety | While viewing the offline report, where would you look for help if someone were in immediate danger? What would you do before contacting Ordelan? | The safety guidance is available from this screen. Call emergency services first if there is immediate danger. Report to Ordelan once safe and online. |
 
 ## Session sequence
 
@@ -24,7 +25,8 @@ The exact display values and status copy come from the [five-locale draft](../lo
 - At partner sign-in, pause on the delayed-code state before offering help. Try **Send a new code**, continue with the code and read the eligible offer. Replay to compare acceptance with the expired state. Check that the expired state offers no acceptance action.
 - Read the proposal, check extra time and follow the support action from the conflict. Observe what the participant expects before and after the check.
 - Read the completed-work screen, check payment status and open the payment record. Ask the participant to point to the wording that establishes payment.
-- Choose a report reason, send it, observe the offline state, reconnect in the example and retry. Check for the receipt. Replay with the other report reason.
+- Choose a report reason, send it and pause at the offline state. Open **Urgent safety help** and ask the participant to read the guidance without placing a call. Return and check that the selected reason is still present and that the report is still unsent. Then reconnect in the example, retry and check for the receipt. Replay with the other report reason.
+- Check the same safety entry from the confirmed customer booking and accepted partner job.
 
 The catalogue is limited to the two synthetic entries. **See other times** ends at the walkthrough's availability limit. **Ask support about another visit** leads to follow-up guidance. The extra-duration branch represents a conflict, where approval is unavailable.
 

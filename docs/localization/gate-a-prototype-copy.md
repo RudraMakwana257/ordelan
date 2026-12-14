@@ -1,6 +1,6 @@
 # Gate A prototype copy
 
-Draft for human language review. The copy supports five existing study flows in workstreams 1 and 11. Facilitators can show the states in sequence, ask the question in the participant's preferred language, and keep the intended answer for debrief. Use only the relevant status and action for each screen.
+Draft for human language review. The copy supports five study flows and the urgent safety exercise in workstreams 1 and 11. Facilitators can show the states in sequence, ask the question in the participant's preferred language, and keep the intended answer for debrief. Use only the relevant status and action for each screen.
 
 Trace [UX-04 and I18N-01](../requirements-traceability.md) to [Gate A](../plan.md) and the [acceptance matrix](../testing/acceptance-matrix.md). This is the prototype copy and placeholder slice of T12 and T21. Both acceptance items remain open. Native-speaker review, participant sessions and installed-app tests are pending.
 
@@ -112,3 +112,14 @@ These are study examples. The two deadlines happen to show the same time and bel
 **Ask** “You tried to send a report offline. Has support received it? What would you do next?”
 
 **Intended answer** The offline attempt did not send the report. Reconnect, retry and look for confirmation that support received it.
+
+## Urgent safety exercise · Customer and partner
+
+| Screen or action | English (en) | Hindi (hi) | Gujarati (gu) | Hinglish (hi-Latn) | Gujlish (gu-Latn) |
+| --- | --- | --- | --- | --- | --- |
+| Entry and heading | Urgent safety help | सुरक्षा के लिए तुरंत मदद | સલામતી માટે તાત્કાલિક મદદ | Safety ke liye turant madad | Safety mate tatkalik madad |
+| Immediate danger | Stop the work if it is unsafe. If anyone is in immediate danger, get to safety if you can and call 112 in India. | अगर काम करना सुरक्षित नहीं है, तो काम रोक दें। अगर किसी को तुरंत खतरा है, तो अगर हो सके सुरक्षित जगह पर जाएँ और भारत में 112 पर कॉल करें। | કામ કરવું સલામત ન હોય તો કામ રોકો. જો કોઈને તાત્કાલિક જોખમ હોય, તો શક્ય હોય તો સુરક્ષિત જગ્યાએ જાઓ અને ભારતમાં 112 પર કૉલ કરો. | Agar kaam karna safe nahi hai, to kaam rok dein. Agar kisi ko turant khatra hai, to mumkin ho to safe jagah par jaayein aur India mein 112 par call karein. | Kaam karvu safe na hoy to kaam roko. Jo koine tatkalik jokham hoy, to shakya hoy to safe jagyae jao ane India ma 112 par call karo. |
+| Incident follow-up | For immediate danger, call emergency services before contacting Ordelan. When you're safe and back online, you can report the incident to Ordelan. | तुरंत खतरा हो तो ऑर्डेलन से संपर्क करने से पहले आपातकालीन सेवा को कॉल करें। सुरक्षित होने और इंटरनेट दोबारा जुड़ने के बाद घटना की जानकारी ऑर्डेलन को दें। | તાત્કાલિક જોખમ હોય તો ઓર્ડેલાનનો સંપર્ક કરતાં પહેલાં ઇમરજન્સી સેવાને કૉલ કરો. સુરક્ષિત થયા પછી અને ઇન્ટરનેટ પાછું ચાલુ થાય ત્યારે ઓર્ડેલાનને ઘટનાની જાણ કરો. | Turant khatra ho to Ordelan se pehle emergency services ko call karein. Safe hone aur internet wapas aane ke baad Ordelan ko ghatna ki jaankari dein. | Tatkalik jokham hoy to Ordelan pehla emergency services ne call karo. Safe thai jao ane internet pachhu aave, tyare Ordelan ne ghatna ni jaan karo. |
+| Return action | Back to previous screen | पिछली स्क्रीन पर लौटें | પાછલી સ્ક્રીન પર પાછા જાઓ | Pichhli screen par lautein | Pachhli screen par pachha jao |
+
+Run the exercise alongside the support walkthrough. Participants read the guidance without placing a call. Human review of the localized safety copy is pending. [India Emergency Response Support System](https://www.mha.gov.in/emergency-response-support-system-erss)
