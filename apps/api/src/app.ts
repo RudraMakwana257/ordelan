@@ -8,14 +8,33 @@ import {
   Req,
   Injectable,
 } from "@nestjs/common";
+import { FastifyAdapter } from "@nestjs/platform-fastify";
 import { ApiOkResponse, ApiOperation, ApiResponse } from "@nestjs/swagger";
 import type { OnApplicationShutdown } from "@nestjs/common";
 import { Pool } from "pg";
 
-export const requestIdOptions = {
-  requestIdHeader: false as const,
-  genReqId: () => randomUUID(),
-};
+export function createApiAdapter() {
+  const adapter = new FastifyAdapter({
+    requestIdHeader: false,
+    genReqId: () => randomUUID(),
+  });
+
+  adapter.getInstance().addHook("onResponse", (request, reply, done) => {
+    console.info(
+      JSON.stringify({
+        event: "http_request_completed",
+        requestId: request.id,
+        method: request.method,
+        route: request.routeOptions.url ?? null,
+        statusCode: reply.statusCode,
+        durationMs: reply.elapsedTime,
+      }),
+    );
+    done();
+  });
+
+  return adapter;
+}
 
 @Injectable()
 export class DatabaseProbe implements OnApplicationShutdown {
