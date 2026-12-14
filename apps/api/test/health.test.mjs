@@ -139,3 +139,36 @@ test("idle pool errors log only the stable event", async (t) => {
     await probe.onApplicationShutdown();
   }
 });
+
+test("overlapping readiness checks share a query and retry after failure", async (t) => {
+  const probe = new DatabaseProbe();
+  const outage = Promise.withResolvers();
+  const recovered = Promise.withResolvers();
+  const responses = [
+    outage.promise,
+    recovered.promise,
+    Promise.resolve({ rows: [{ ready: true }] }),
+  ];
+  const query = t.mock.method(probe.pool, "query", () => responses.shift());
+
+  try {
+    const failed = Promise.allSettled([probe.check(), probe.check()]);
+    assert.equal(query.mock.callCount(), 1);
+    const failure = new Error("Synthetic database outage");
+    outage.reject(failure);
+    assert.deepEqual(await failed, [
+      { status: "rejected", reason: failure },
+      { status: "rejected", reason: failure },
+    ]);
+
+    const retry = Promise.all([probe.check(), probe.check()]);
+    assert.equal(query.mock.callCount(), 2);
+    recovered.resolve({ rows: [{ ready: true }] });
+    await retry;
+
+    await probe.check();
+    assert.equal(query.mock.callCount(), 3);
+  } finally {
+    await probe.onApplicationShutdown();
+  }
+});
