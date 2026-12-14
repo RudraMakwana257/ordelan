@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  AccessibilityInfo,
+  Linking,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import type { HostInstance } from "react-native";
 import { createSafetyDialer } from "./safety-dialer";
 import type { SafetyDialerState } from "./safety-dialer";
 import {
@@ -19,6 +27,9 @@ type LocaleStorage = {
 
 export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
   const [isOpen, setIsOpen] = useState(false);
+  const pendingFocus = useRef<"heading" | "trigger" | null>(null);
+  const headingRef = useRef<HostInstance>(null);
+  const triggerRef = useRef<HostInstance>(null);
   const [locale, setLocale] = useState<SafetyLocale>("en");
   const selectedByUser = useRef(false);
   const pendingWrite = useRef(Promise.resolve());
@@ -74,11 +85,26 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
       });
   }
 
+  function focusWhenLaidOut(
+    target: "heading" | "trigger",
+    view: HostInstance | null,
+  ) {
+    if (pendingFocus.current !== target || !view) return;
+    // Consume the request so subsequent layouts leave the user's focus alone.
+    pendingFocus.current = null;
+    AccessibilityInfo.sendAccessibilityEvent(view, "focus");
+  }
+
   if (!isOpen) {
     return (
       <Pressable
+        ref={triggerRef}
         accessibilityRole="button"
-        onPress={() => setIsOpen(true)}
+        onLayout={() => focusWhenLaidOut("trigger", triggerRef.current)}
+        onPress={() => {
+          pendingFocus.current = "heading";
+          setIsOpen(true);
+        }}
         style={styles.button}
       >
         <Text style={styles.buttonText}>{t("title")}</Text>
@@ -89,7 +115,13 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
   const openingDialer = dialerState === "opening";
   return (
     <View style={styles.panel}>
-      <Text accessibilityRole="header" style={styles.heading}>
+      <Text
+        ref={headingRef}
+        accessible
+        accessibilityRole="header"
+        onLayout={() => focusWhenLaidOut("heading", headingRef.current)}
+        style={styles.heading}
+      >
         {t("title")}
       </Text>
       <Text style={styles.body}>{t("guidance", { emergencyNumber })}</Text>
@@ -149,6 +181,7 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
         onPress={() => {
           dialer.reset();
           setDialerState("idle");
+          pendingFocus.current = "trigger";
           setIsOpen(false);
         }}
         style={styles.button}
