@@ -25,14 +25,17 @@ export async function appendOutboxEvent(
   transaction: ClientBase,
   event: OutboxEvent,
 ): Promise<void> {
+  const payload = JSON.stringify(event.payload, (_key, value: unknown) => {
+    // JSON.stringify would otherwise silently replace these numbers with null.
+    if (typeof value === "number" && !Number.isFinite(value)) {
+      throw new TypeError("Outbox payload numbers must be finite");
+    }
+    return value;
+  });
+
   await transaction.query(
     `INSERT INTO ordelan.outbox_events (event_id, aggregate_id, sequence, payload)
      VALUES ($1, $2, $3, $4)`,
-    [
-      event.eventId,
-      event.aggregateId,
-      event.sequence.toString(),
-      JSON.stringify(event.payload),
-    ],
+    [event.eventId, event.aggregateId, event.sequence.toString(), payload],
   );
 }
