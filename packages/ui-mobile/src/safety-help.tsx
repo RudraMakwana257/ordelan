@@ -91,6 +91,7 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
     return (
       <Pressable
         ref={triggerRef}
+        accessibilityLanguage={locale}
         accessibilityRole="button"
         onLayout={() => focusWhenLaidOut("trigger", triggerRef.current)}
         onPress={() => {
@@ -110,14 +111,18 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
       <Text
         ref={headingRef}
         accessible
+        accessibilityLanguage={locale}
         accessibilityRole="header"
         onLayout={() => focusWhenLaidOut("heading", headingRef.current)}
         style={styles.heading}
       >
         {t("title")}
       </Text>
-      <Text style={styles.body}>{t("guidance", { emergencyNumber })}</Text>
+      <Text accessibilityLanguage={locale} style={styles.body}>
+        {t("guidance", { emergencyNumber })}
+      </Text>
       <Pressable
+        accessibilityLanguage={locale}
         accessibilityRole="button"
         accessibilityState={{ busy: openingDialer, disabled: openingDialer }}
         disabled={openingDialer}
@@ -134,6 +139,7 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
       </Pressable>
       {dialerState === "unavailable" && (
         <Text
+          accessibilityLanguage={locale}
           accessibilityRole="alert"
           accessibilityLiveRegion="polite"
           style={styles.body}
@@ -141,8 +147,11 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
           {t("dialerUnavailable", { emergencyNumber })}
         </Text>
       )}
-      <Text style={styles.body}>{t("language")}</Text>
+      <Text accessibilityLanguage={locale} style={styles.body}>
+        {t("language")}
+      </Text>
       <View
+        accessibilityLanguage={locale}
         accessibilityRole="radiogroup"
         accessibilityLabel={t("language")}
         style={styles.languages}
@@ -150,6 +159,7 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
         {safetyLocales.map(({ id, label }) => (
           <Pressable
             key={id}
+            accessibilityLanguage={id}
             accessibilityRole="radio"
             accessibilityState={{ checked: id === locale }}
             onPress={() => void localePreference.select(storage, id)}
@@ -161,6 +171,7 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
       </View>
       {localeSaveUnavailable && (
         <Text
+          accessibilityLanguage={locale}
           accessibilityRole="alert"
           accessibilityLiveRegion="polite"
           style={styles.body}
@@ -169,6 +180,7 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
         </Text>
       )}
       <Pressable
+        accessibilityLanguage={locale}
         accessibilityRole="button"
         onPress={closePanel}
         style={styles.button}
