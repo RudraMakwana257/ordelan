@@ -30,6 +30,7 @@ import {
 import { PostgresAuthState } from "../dist/auth/postgres-auth-state.js";
 import { appendOutboxEvent } from "../dist/outbox/append-event.js";
 import { assertReadinessReconnect } from "./readiness-reconnect.mjs";
+import { assertReservationExclusion } from "./reservation-exclusion.mjs";
 
 const healthContract = JSON.parse(
   await readFile(
@@ -175,6 +176,35 @@ test("readiness recovers in the same API after losing its database connection", 
     });
   } finally {
     process.env = previousEnv;
+  }
+});
+
+test("local GiST exclusion prevents overlapping reservations for one partner", async () => {
+  assert.equal(process.env.PGHOST, "127.0.0.1");
+  const port = Number(process.env.PGPORT);
+  assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
+  const password = process.env.ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD;
+  assert.ok(password, "Set the local Compose migrator password");
+
+  const clients = [];
+  try {
+    for (let index = 0; index < 3; index += 1) {
+      const client = new Client({
+        host: "127.0.0.1",
+        port,
+        database: "ordelan_local",
+        user: "ordelan_migrator",
+        password,
+        connectionTimeoutMillis: 2000,
+        statement_timeout: 8000,
+      });
+      clients.push(client);
+      await client.connect();
+    }
+    const [setup, first, second] = clients;
+    await assertReservationExclusion({ setup, first, second });
+  } finally {
+    await Promise.all(clients.map((client) => client.end()));
   }
 });
 
