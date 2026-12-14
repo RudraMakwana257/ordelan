@@ -202,6 +202,10 @@ root. Use a separate terminal for a second app.
 | Customer mobile | Expo Metro on port 8081                                                   |
 | Partner mobile  | Expo Metro on port 8082                                                   |
 
+Set `ORDELAN_API_PORT` to override port 3002 for a local API process. Use `0`
+for an ephemeral port in isolated smoke tests and read the bound URL from the
+`api.started` log entry. The API listener binds only to `127.0.0.1`.
+
 Use an Android emulator with an Expo Go runtime compatible with SDK 58. Connect each Metro port with `adb reverse tcp:8081 tcp:8081` and `adb reverse tcp:8082 tcp:8082`. Open each development project from Expo CLI in its own terminal. `pnpm build` exports Android and iOS JavaScript bundles for both projects. These exports do not build installable apps or verify native behavior. Use the [installed-device Safety Help checks](docs/testing/mobile-safety-device-checks.md) for native and offline evidence.
 
 ## Checks

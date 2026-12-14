@@ -28,10 +28,15 @@ pnpm test:integration
 pnpm contracts:check
 pnpm --filter @ordelan/api build
 pnpm --filter @ordelan/worker build
-pnpm --filter @ordelan/api start
-# From another terminal with the API running:
-curl -fsS http://127.0.0.1:3002/health/live
-curl -fsS http://127.0.0.1:3002/health/ready
+ORDELAN_API_PORT=0 pnpm --filter @ordelan/api start
+```
+
+Wait for the `api.started` entry from that process. In another terminal, set
+`API_URL` to the `url` from that entry before running these checks.
+
+```sh
+curl -fsS "${API_URL:?Copy the URL from the api.started log}/health/live"
+curl -fsS "${API_URL:?Copy the URL from the api.started log}/health/ready"
 # In its own terminal, start the worker and stop it with Ctrl-C:
 pnpm --filter @ordelan/worker start
 ```
