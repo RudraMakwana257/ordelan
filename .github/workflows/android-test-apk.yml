@@ -1,0 +1,86 @@
+name: Android test APK smoke
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/android-test-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: customer-mobile
+            package: in.ordelan.local.customer
+          - app: partner-mobile
+            package: in.ordelan.local.partner
+    env:
+      CI: "true"
+      EXPO_NO_TELEMETRY: "1"
+      EXPO_OFFLINE: "1"
+      APP: ${{ matrix.app }}
+      APP_ID: ${{ matrix.package }}
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Verify the source revision
+        shell: bash
+        run: |
+          actual_sha=$(git rev-parse HEAD)
+          if [[ "$actual_sha" != "$SOURCE_SHA" ]]; then
+            printf 'Expected source %s, checked out %s\n' "$SOURCE_SHA" "$actual_sha" >&2
+            exit 1
+          fi
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          standalone: true
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - name: Prepare the Android toolchain
+        shell: bash
+        run: |
+          # Use SDK licenses already present on the hosted image.
+          test -s "$ANDROID_HOME/licenses/android-sdk-license"
+          test -x "$JAVA_HOME_21_X64/bin/javac"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -path '*/bin/sdkmanager' -type f -print | sort -V | tail -n 1)
+          fi
+          if [[ ! -x "$sdkmanager" ]]; then
+            echo 'Android SDK command-line tools are missing on the runner' >&2
+            exit 1
+          fi
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" --install 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006' </dev/null
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      - name: Assemble and inspect a local test APK
+        shell: bash
+        run: |
+          cd "apps/$APP"
+          pnpm exec expo prebuild --platform android --no-install
+          cd android
+          ./gradlew --no-daemon --console=plain :app:assembleRelease -PreactNativeArchitectures=arm64-v8a
+          apk=app/build/outputs/apk/release/app-release.apk
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          "$tools/apksigner" verify "$apk"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/ordelan-apk-badging"
+          grep -Fq "package: name='$APP_ID' " "$RUNNER_TEMP/ordelan-apk-badging"
+          test "$(unzip -p "$apk" assets/index.android.bundle | wc -c)" -gt 0
+          zipinfo -1 "$apk" > "$RUNNER_TEMP/ordelan-apk-entries"
+          grep -q '^lib/arm64-v8a/.*\.so$' "$RUNNER_TEMP/ordelan-apk-entries"
+          printf 'Source SHA: '
+          git rev-parse HEAD
+          sha256sum "$apk"
+          # No artifact upload or store release. This is not an install or device test.
