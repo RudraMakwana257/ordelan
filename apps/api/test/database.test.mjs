@@ -289,7 +289,7 @@ test("local migration and runtime roles have isolated privileges", async (t) => 
       () => checkOutbox(admin, migrator, runtime, probe, runtimeUrl),
     );
     await t.test(
-      "requests from different zones compete for the last shared admission",
+      "shared admission admits one request and releases it once under contention",
       () => checkSharedAdmission(admin, migrator, runtime, runtimeUrl),
     );
     await t.test(
@@ -575,41 +575,61 @@ async function checkSharedAdmission(admin, setup, first, runtimeUrl) {
   const firstBooking = randomUUID();
   const secondBooking = randomUUID();
 
-  // Synthetic database primitive. The one remaining place is fixture data.
-  async function admit(client, booking, zone) {
+  async function lockGuard(client) {
     const guard = await client.query(
       `SELECT capacity FROM ${schema}.guard WHERE id = 1 FOR UPDATE`,
     );
     assert.equal(guard.rowCount, 1);
+    return guard.rows[0].capacity;
+  }
+
+  // Synthetic database primitive. The one remaining place is fixture data.
+  async function admit(client, booking, zone) {
+    const capacity = await lockGuard(client);
     const { rowCount } = await client.query(
       `INSERT INTO ${schema}.pending (booking_id, zone)
-       SELECT $1, $2 WHERE (SELECT count(*) FROM ${schema}.pending) < $3`,
-      [booking, zone, guard.rows[0].capacity],
+       SELECT $1, $2 WHERE (
+         SELECT count(*) FROM ${schema}.pending WHERE released_by IS NULL
+       ) < $3`,
+      [booking, zone, capacity],
+    );
+    return rowCount;
+  }
+
+  async function release(client, booking, reason) {
+    await lockGuard(client);
+    const { rowCount } = await client.query(
+      `UPDATE ${schema}.pending SET released_by = $2
+       WHERE booking_id = $1 AND released_by IS NULL`,
+      [booking, reason],
     );
     return rowCount;
   }
 
   await setup.query(`CREATE SCHEMA ${schema}`);
-  let competingAdmission;
+  let competingWrite;
   try {
     await setup.query(`
       CREATE TABLE ${schema}.guard (id integer PRIMARY KEY, capacity integer NOT NULL);
-      CREATE TABLE ${schema}.pending (booking_id uuid PRIMARY KEY, zone text NOT NULL);
+      CREATE TABLE ${schema}.pending (
+        booking_id uuid PRIMARY KEY, zone text NOT NULL, released_by text
+      );
       INSERT INTO ${schema}.guard VALUES (1, 1);
       GRANT USAGE ON SCHEMA ${schema} TO ordelan_runtime;
       GRANT SELECT, UPDATE (id) ON ${schema}.guard TO ordelan_runtime;
       GRANT SELECT, INSERT ON ${schema}.pending TO ordelan_runtime;
+      GRANT UPDATE (released_by) ON ${schema}.pending TO ordelan_runtime;
     `);
     await second.connect();
     await first.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     assert.equal(await admit(first, firstBooking, "synthetic-zone-a"), 1);
 
     await second.query("BEGIN ISOLATION LEVEL READ COMMITTED");
-    competingAdmission = admit(second, secondBooking, "synthetic-zone-b");
-    void competingAdmission.catch(() => {});
+    competingWrite = admit(second, secondBooking, "synthetic-zone-b");
+    void competingWrite.catch(() => {});
     await waitForTransactionBlock(admin, second.processID, first.processID);
     assert.equal((await first.query("COMMIT")).command, "COMMIT");
-    assert.equal(await competingAdmission, 0);
+    assert.equal(await competingWrite, 0);
     assert.equal((await second.query("COMMIT")).command, "COMMIT");
 
     const { rows } = await setup.query(
@@ -618,12 +638,40 @@ async function checkSharedAdmission(admin, setup, first, runtimeUrl) {
     assert.deepEqual(rows, [
       { booking_id: firstBooking, zone: "synthetic-zone-a" },
     ]);
+
+    await first.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    assert.equal(await release(first, firstBooking, "cancelled"), 1);
+    await second.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    competingWrite = release(second, firstBooking, "expired");
+    void competingWrite.catch(() => {});
+    await waitForTransactionBlock(admin, second.processID, first.processID);
+    assert.equal((await first.query("COMMIT")).command, "COMMIT");
+    assert.equal(await competingWrite, 0);
+    assert.equal(await admit(second, secondBooking, "synthetic-zone-b"), 1);
+    assert.equal((await second.query("COMMIT")).command, "COMMIT");
+
+    const persisted = await setup.query(
+      `SELECT booking_id, zone, released_by FROM ${schema}.pending
+       ORDER BY released_by NULLS LAST`,
+    );
+    assert.deepEqual(persisted.rows, [
+      {
+        booking_id: firstBooking,
+        zone: "synthetic-zone-a",
+        released_by: "cancelled",
+      },
+      {
+        booking_id: secondBooking,
+        zone: "synthetic-zone-b",
+        released_by: null,
+      },
+    ]);
   } finally {
     try {
       await first.query("ROLLBACK");
     } finally {
       try {
-        await Promise.allSettled([competingAdmission]);
+        await Promise.allSettled([competingWrite]);
         await second.end();
       } finally {
         await setup.query(
