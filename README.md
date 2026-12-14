@@ -196,7 +196,7 @@ root. Use a separate terminal for a second app.
 | Surface         | Local entry point                                                         |
 | --------------- | ------------------------------------------------------------------------- |
 | API             | `http://127.0.0.1:3002/health/live`, `http://127.0.0.1:3002/health/ready` |
-| Worker          | Standard output records startup and SIGTERM shutdown                      |
+| Worker          | `http://127.0.0.1:3003/health/live`                                       |
 | Public web      | `http://127.0.0.1:3000/`                                                  |
 | Admin web       | `http://127.0.0.1:3001/`                                                  |
 | Customer mobile | Expo Metro on port 8081                                                   |
@@ -217,6 +217,10 @@ Use an Android emulator with an Expo Go runtime compatible with SDK 58. Connect 
 | `pnpm contracts:check`  | OpenAPI route artifact and generated SDK drift check                                       |
 | `pnpm boundaries:check` | UI/server/database and generated SDK dependency boundaries                                 |
 
-The worker shell maintains a process and handles shutdown. It will connect to the job store when the queue and its lifecycle are implemented.
+The worker's loopback health endpoint reports process liveness. The worker logs
+its listening port at startup and closes the listener on shutdown. Set
+`ORDELAN_WORKER_HEALTH_PORT` to choose another local port, or set it to `0` for
+an ephemeral port. The worker still needs a job-store connection before it can
+report queue readiness.
 
 See [ADR-003](docs/decisions/ADR-003-foundation-stack-and-preview.md) for the local stack and [ADR-004](docs/decisions/ADR-004-local-migrations-and-contracts.md) for migrations, role grants, contract generation and pending Gate B evidence.
