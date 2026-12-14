@@ -1,5 +1,7 @@
 import type { ClientBase } from "pg";
 
+const MAX_OUTBOX_SEQUENCE = 9_223_372_036_854_775_807n;
+
 type JsonValue =
   | null
   | boolean
@@ -20,11 +22,25 @@ export type OutboxEvent = {
   };
 };
 
-/** The caller owns the transaction and supplies the aggregate's sequence. */
+/**
+ * The caller owns the transaction and supplies the aggregate's sequence.
+ * Validation errors occur before SQL. If the business write requires an event,
+ * correct and append it successfully before committing, or roll back.
+ */
 export async function appendOutboxEvent(
   transaction: ClientBase,
   event: OutboxEvent,
 ): Promise<void> {
+  if (
+    typeof event.sequence !== "bigint" ||
+    event.sequence < 1n ||
+    event.sequence > MAX_OUTBOX_SEQUENCE
+  ) {
+    throw new RangeError(
+      "Outbox sequence must fit a positive PostgreSQL bigint",
+    );
+  }
+
   const payload = JSON.stringify(event.payload, (_key, value: unknown) => {
     // JSON.stringify would otherwise silently replace these numbers with null.
     if (typeof value === "number" && !Number.isFinite(value)) {
