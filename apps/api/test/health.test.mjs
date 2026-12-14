@@ -2,19 +2,20 @@ import assert from "node:assert/strict";
 import console from "node:console";
 import test from "node:test";
 import { NestFactory } from "@nestjs/core";
-import { FastifyAdapter } from "@nestjs/platform-fastify";
-import { AppModule, DatabaseProbe, requestIdOptions } from "../dist/app.js";
+import { AppModule, DatabaseProbe, createApiAdapter } from "../dist/app.js";
 
-test("readiness failures correlate with the server request ID and log only safe fields", async (t) => {
+test("HTTP completion logs use server IDs, route templates and safe fields", async (t) => {
   const logError = t.mock.method(console, "error", () => {});
-  const adapter = new FastifyAdapter(requestIdOptions);
+  const logInfo = t.mock.method(console, "info", () => {});
+  const adapter = createApiAdapter();
   const app = await NestFactory.create(AppModule, adapter, { logger: false });
 
   try {
     const probe = app.get(DatabaseProbe);
     probe.check = async () => {};
-    await app.init();
     const server = adapter.getInstance();
+    server.get("/synthetic/:recordId", () => ({ status: "ok" }));
+    await app.init();
     const live = await server.inject({ method: "GET", url: "/health/live" });
     const ready = await server.inject({ method: "GET", url: "/health/ready" });
     assert.equal(live.statusCode, 200);
@@ -52,6 +53,69 @@ test("readiness failures correlate with the server request ID and log only safe 
       logError.mock.calls.map(({ arguments: args }) => args),
       [[JSON.stringify({ event: "database_readiness_failed", requestId })]],
     );
+
+    const matched = await server.inject({
+      method: "GET",
+      url: "/synthetic/private-record-id?private=synthetic-query",
+    });
+    assert.equal(matched.statusCode, 200);
+
+    const missing = await server.inject({
+      method: "POST",
+      url: "/synthetic-private-path?private=synthetic-query",
+      headers: { cookie: "session=synthetic-cookie" },
+      payload: { private: "synthetic-body" },
+    });
+    assert.equal(missing.statusCode, 404);
+
+    const records = logInfo.mock.calls.map(({ arguments: args }) => {
+      assert.equal(args.length, 1);
+      return JSON.parse(args[0]);
+    });
+    assert.equal(new Set(records.map((record) => record.requestId)).size, 5);
+    assert.deepEqual(
+      records.map(({ requestId, durationMs, ...fields }) => {
+        assert.match(
+          requestId,
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+        );
+        assert.ok(Number.isFinite(durationMs) && durationMs >= 0);
+        return fields;
+      }),
+      [
+        {
+          event: "http_request_completed",
+          method: "GET",
+          route: "/health/live",
+          statusCode: 200,
+        },
+        {
+          event: "http_request_completed",
+          method: "GET",
+          route: "/health/ready",
+          statusCode: 200,
+        },
+        {
+          event: "http_request_completed",
+          method: "GET",
+          route: "/health/ready",
+          statusCode: 503,
+        },
+        {
+          event: "http_request_completed",
+          method: "GET",
+          route: "/synthetic/:recordId",
+          statusCode: 200,
+        },
+        {
+          event: "http_request_completed",
+          method: "POST",
+          route: null,
+          statusCode: 404,
+        },
+      ],
+    );
+    assert.equal(records[2].requestId, requestId);
   } finally {
     await app.close();
   }
