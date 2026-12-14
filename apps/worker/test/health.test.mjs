@@ -57,11 +57,19 @@ test(
     assert.equal(live.status, 200);
     assert.equal(live.headers.get("cache-control"), "no-store");
     assert.deepEqual(await live.json(), { status: "ok" });
+    const head = await globalThis.fetch(`${base}/health/live`, {
+      method: "HEAD",
+    });
+    assert.equal(head.status, live.status);
+    for (const header of ["cache-control", "content-type"]) {
+      assert.equal(head.headers.get(header), live.headers.get(header));
+    }
+    assert.equal(await head.text(), "");
     const rejected = await globalThis.fetch(`${base}/health/live`, {
       method: "POST",
     });
     assert.equal(rejected.status, 405);
-    assert.equal(rejected.headers.get("allow"), "GET");
+    assert.equal(rejected.headers.get("allow"), "GET, HEAD");
     assert.equal((await globalThis.fetch(`${base}/health/ready`)).status, 404);
 
     const connection = createConnection({
