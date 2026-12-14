@@ -74,3 +74,23 @@ export async function applyEffect(config, schema, eventId) {
     await client.end();
   }
 }
+
+export async function assertAbortedEffectIsNotAcknowledged({
+  client,
+  schema,
+  eventId,
+}) {
+  assert.match(schema, /^t14_[0-9a-f]{32}$/);
+  const writeEffect = `INSERT INTO ${schema}.effect (event_id) VALUES ($1)`;
+  await assert.rejects(
+    consumeOutboxEvent(client, { consumer, eventId }, async (transaction) => {
+      await transaction.query(writeEffect, [eventId]);
+      // Returning normally from the callback cannot make an aborted SQL
+      // transaction commit. PostgreSQL sends ROLLBACK as the COMMIT command tag.
+      await assert.rejects(transaction.query(writeEffect, [null]), {
+        code: "23502",
+      });
+    }),
+    { message: "Outbox consumer transaction did not commit" },
+  );
+}
