@@ -30,6 +30,7 @@ import {
 import { PostgresAuthState } from "../dist/auth/postgres-auth-state.js";
 import { appendOutboxEvent } from "../dist/outbox/append-event.js";
 import { assertReadinessReconnect } from "./readiness-reconnect.mjs";
+import { startApiProcess } from "./start-api-process.mjs";
 import { assertReservationExclusion } from "./reservation-exclusion.mjs";
 import { assertServiceZoneGeometry } from "./service-zone-geometry.mjs";
 
@@ -151,35 +152,35 @@ test("local PostgreSQL supports both extensions and the API is ready", async () 
   assert.equal(ready.json().status, readySchema.properties.status.enum[0]);
 });
 
-test("readiness recovers in the same API after losing its database connection", async () => {
-  const previousEnv = process.env;
-  try {
+test(
+  "readiness recovers in the same API process after losing its database connection",
+  { timeout: 20_000 },
+  async (t) => {
     await assertReadinessReconnect({
-      host: previousEnv.PGHOST,
-      port: Number(previousEnv.PGPORT),
+      host: process.env.PGHOST,
+      port: Number(process.env.PGPORT),
       async startApi(port) {
-        process.env = { ...previousEnv, PGPORT: String(port) };
-        const adapter = new FastifyAdapter();
-        const app = await NestFactory.create(AppModule, adapter, {
-          logger: false,
+        const { url, close } = await startApiProcess(t, {
+          PGPORT: String(port),
         });
-        try {
-          await app.init();
-        } catch (error) {
-          await app.close();
-          throw error;
-        }
         return {
-          request: (url) =>
-            adapter.getInstance().inject({ method: "GET", url }),
-          close: () => app.close(),
+          async request(path) {
+            const response = await globalThis.fetch(url + path, {
+              signal: t.signal,
+            });
+            const body = await response.json();
+            return {
+              statusCode: response.status,
+              headers: Object.fromEntries(response.headers),
+              json: () => body,
+            };
+          },
+          close,
         };
       },
     });
-  } finally {
-    process.env = previousEnv;
-  }
-});
+  },
+);
 
 test("local GiST exclusion prevents overlapping reservations for one partner", async () => {
   assert.equal(process.env.PGHOST, "127.0.0.1");
