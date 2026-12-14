@@ -46,3 +46,28 @@ test("outbox serialization rejects nested non-finite numbers before SQL", async 
   }
   assert.equal(query.mock.callCount(), 0);
 });
+
+test("outbox accepts the positive bigint bounds without rounding", async (t) => {
+  const query = t.mock.fn(async () => {});
+  for (const sequence of [1n, 9_223_372_036_854_775_807n]) {
+    await appendOutboxEvent({ query }, { ...fixture, sequence });
+  }
+  assert.deepEqual(
+    query.mock.calls.map(({ arguments: [, parameters] }) => parameters[2]),
+    ["1", "9223372036854775807"],
+  );
+});
+
+test("outbox rejects invalid sequences without touching the transaction", async (t) => {
+  const query = t.mock.fn(async () => {});
+  for (const sequence of [0n, -1n, 9_223_372_036_854_775_808n, 1, "1"]) {
+    await assert.rejects(
+      appendOutboxEvent({ query }, { ...fixture, sequence }),
+      {
+        name: "RangeError",
+        message: "Outbox sequence must fit a positive PostgreSQL bigint",
+      },
+    );
+  }
+  assert.equal(query.mock.callCount(), 0);
+});
