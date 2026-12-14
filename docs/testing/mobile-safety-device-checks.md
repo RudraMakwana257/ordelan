@@ -16,16 +16,38 @@ release checks in full.
 These checks cover the customer and partner apps on the source revisions below.
 They establish a simulator baseline, not physical-device acceptance.
 
-| Platform                  | Verified behavior                                                                                                                                                                                                                    | Source revision and run                                                                                                                                                                       |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Android (API 36 emulator) | With airplane mode on, Wi-Fi disabled and no Metro connection, both apps opened Safety Help, switched to Hindi, closed the panel with system Back, and retained Hindi after a force-stop and relaunch. The dialer was not activated. | [`f28057d`](https://github.com/RudraMakwana257/ordelan/commit/f28057d4e40c428f57a4432d80d0aa50a5e8210a), [Android smoke](https://github.com/RudraMakwana257/ordelan/actions/runs/49385910163) |
-| iOS (iPhone simulator)    | Both unsigned Release builds contained embedded JavaScript, installed, and launched without Metro. This did not check network isolation, the Safety Help UI, or VoiceOver.                                                           | [`aa6eb11`](https://github.com/RudraMakwana257/ordelan/commit/aa6eb1173c5e5acea81e04553823122523f3729a), [iOS smoke](https://github.com/RudraMakwana257/ordelan/actions/runs/49379858960)     |
+| Platform                       | Verified behavior                                                                                                                                                                                                                    | Source revision and run                                                                                                                                                                       |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Android (API 36 emulator)      | With airplane mode on, Wi-Fi disabled and no Metro connection, both apps opened Safety Help, switched to Hindi, closed the panel with system Back, and retained Hindi after a force-stop and relaunch. The dialer was not activated. | [`f28057d`](https://github.com/RudraMakwana257/ordelan/commit/f28057d4e40c428f57a4432d80d0aa50a5e8210a), [Android smoke](https://github.com/RudraMakwana257/ordelan/actions/runs/49385910163) |
+| Android (API 36, maximum font) | With font scale at 2.0, both offline apps reopened Hindi Safety Help, reached the language label, and returned using the in-panel Back control. This did not verify clipping, screen-reader speech, or physical devices.             | [`2bd26cc`](https://github.com/RudraMakwana257/ordelan/commit/2bd26ccbb2d0e24f457cddce70170f5caee2ba59), [Android smoke](https://github.com/RudraMakwana257/ordelan/actions/runs/49415080958) |
+| iOS (iPhone simulator)         | Both unsigned Release builds contained embedded JavaScript, installed, and launched without Metro. This did not check network isolation, the Safety Help UI, or VoiceOver.                                                           | [`aa6eb11`](https://github.com/RudraMakwana257/ordelan/commit/aa6eb1173c5e5acea81e04553823122523f3729a), [iOS smoke](https://github.com/RudraMakwana257/ordelan/actions/runs/49379858960)     |
 
 For a new revision, manually dispatch the [Android test APK smoke](../../.github/workflows/android-test-apk.yml)
 or [iOS simulator launch smoke](../../.github/workflows/ios-simulator.yml) workflow
 on the intended branch. Confirm the source SHA in both job logs. These workflows
 do not upload installable builds. Follow the checks below on approved physical
 devices with separately prepared test builds.
+
+## Build the Android test APKs locally
+
+On an Android build machine, use a fresh checkout of the intended source revision,
+the project's pinned Node and pnpm, JDK 21, and an Android SDK with platform
+`android-37.0`, Build Tools `37.0.0`, and NDK `27.1.12297006`. Set
+`JAVA_HOME` and `ANDROID_HOME` and accept the SDK licenses on that machine.
+From the repository root:
+
+```bash
+pnpm install --frozen-lockfile
+bash infrastructure/mobile/build-android-test-apk.sh customer-mobile
+bash infrastructure/mobile/build-android-test-apk.sh partner-mobile
+```
+
+The same helper runs in Android CI. Each command prints the local APK path,
+source revision, and checksum after verifying the signature, local app ID,
+embedded bundle, and packaged architectures. It does not install or upload
+anything. Use the local test builds only on approved test devices, not for
+production distribution. If a retry is needed, use a fresh worktree at the
+same source revision rather than rerunning over generated native files.
 
 ## Run on each app and platform
 
