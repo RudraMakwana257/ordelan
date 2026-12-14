@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import process from "node:process";
 import pg from "pg";
+import { consumeOutboxEvent } from "../dist/outbox/consume-once.js";
 
 export const queue = "synthetic_recovery";
 export const consumer = "synthetic_projection";
@@ -58,26 +59,17 @@ export async function applyEffect(config, schema, eventId) {
   await client.connect();
   try {
     await assertWorker(client);
-    await client.query("BEGIN");
-    try {
-      const { rowCount } = await client.query(
-        `INSERT INTO ${schema}.receipt (consumer, event_id) VALUES ($1, $2)
-         ON CONFLICT (consumer, event_id) DO NOTHING`,
-        [consumer, eventId],
-      );
-      // The projection deliberately has no unique key. Only the receipt guards this insert.
-      if (rowCount === 1) {
-        await client.query(
+    return await consumeOutboxEvent(
+      client,
+      { consumer, eventId },
+      async (transaction) => {
+        // The projection deliberately has no unique key. Only the receipt guards this insert.
+        await transaction.query(
           `INSERT INTO ${schema}.effect (event_id) VALUES ($1)`,
           [eventId],
         );
-      }
-      await client.query("COMMIT");
-      return rowCount === 1;
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    }
+      },
+    );
   } finally {
     await client.end();
   }

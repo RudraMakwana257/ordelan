@@ -5,6 +5,7 @@
   "scripts": {
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
+    "test": "node --test test/consume-once.test.mjs",
     "test:integration": "node --test test/recovery.test.mjs",
     "build": "tsc",
     "start": "node dist/main.js",
