@@ -289,7 +289,7 @@ test("local migration and runtime roles have isolated privileges", async (t) => 
       () => checkOutbox(admin, migrator, runtime, probe, runtimeUrl),
     );
     await t.test(
-      "shared admission admits one request and releases it once under contention",
+      "shared admission serializes claims, releases, and intake pauses",
       () => checkSharedAdmission(admin, migrator, runtime, runtimeUrl),
     );
     await t.test(
@@ -577,15 +577,16 @@ async function checkSharedAdmission(admin, setup, first, runtimeUrl) {
 
   async function lockGuard(client) {
     const guard = await client.query(
-      `SELECT capacity FROM ${schema}.guard WHERE id = 1 FOR UPDATE`,
+      `SELECT capacity, intake_open FROM ${schema}.guard WHERE id = 1 FOR UPDATE`,
     );
     assert.equal(guard.rowCount, 1);
-    return guard.rows[0].capacity;
+    return guard.rows[0];
   }
 
   // Synthetic database primitive. The one remaining place is fixture data.
   async function admit(client, booking, zone) {
-    const capacity = await lockGuard(client);
+    const { capacity, intake_open: intakeOpen } = await lockGuard(client);
+    if (!intakeOpen) return 0;
     const { rowCount } = await client.query(
       `INSERT INTO ${schema}.pending (booking_id, zone)
        SELECT $1, $2 WHERE (
@@ -610,11 +611,13 @@ async function checkSharedAdmission(admin, setup, first, runtimeUrl) {
   let competingWrite;
   try {
     await setup.query(`
-      CREATE TABLE ${schema}.guard (id integer PRIMARY KEY, capacity integer NOT NULL);
+      CREATE TABLE ${schema}.guard (
+        id integer PRIMARY KEY, capacity integer NOT NULL, intake_open boolean NOT NULL
+      );
       CREATE TABLE ${schema}.pending (
         booking_id uuid PRIMARY KEY, zone text NOT NULL, released_by text
       );
-      INSERT INTO ${schema}.guard VALUES (1, 1);
+      INSERT INTO ${schema}.guard VALUES (1, 1, true);
       GRANT USAGE ON SCHEMA ${schema} TO ordelan_runtime;
       GRANT SELECT, UPDATE (id) ON ${schema}.guard TO ordelan_runtime;
       GRANT SELECT, INSERT ON ${schema}.pending TO ordelan_runtime;
@@ -666,6 +669,40 @@ async function checkSharedAdmission(admin, setup, first, runtimeUrl) {
         released_by: null,
       },
     ]);
+
+    // Give the fixture space so capacity alone cannot explain a denial.
+    await setup.query(`UPDATE ${schema}.guard SET capacity = 2 WHERE id = 1`);
+    const thirdBooking = randomUUID();
+    await setup.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    let pauseCommitted = false;
+    try {
+      await setup.query(
+        `UPDATE ${schema}.guard SET intake_open = false WHERE id = 1`,
+      );
+      await second.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+      competingWrite = admit(second, thirdBooking, "synthetic-zone-a");
+      void competingWrite.catch(() => {});
+      await waitForTransactionBlock(admin, second.processID, setup.processID);
+      assert.equal((await setup.query("COMMIT")).command, "COMMIT");
+      pauseCommitted = true;
+      assert.equal(await competingWrite, 0);
+      assert.equal((await second.query("COMMIT")).command, "COMMIT");
+    } finally {
+      if (!pauseCommitted) await setup.query("ROLLBACK");
+    }
+
+    const afterPause = await setup.query(
+      `SELECT booking_id, zone, released_by FROM ${schema}.pending
+       ORDER BY released_by NULLS LAST`,
+    );
+    assert.deepEqual(afterPause.rows, persisted.rows);
+
+    await setup.query(
+      `UPDATE ${schema}.guard SET intake_open = true WHERE id = 1`,
+    );
+    await second.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    assert.equal(await admit(second, thirdBooking, "synthetic-zone-a"), 1);
+    assert.equal((await second.query("COMMIT")).command, "COMMIT");
   } finally {
     try {
       await first.query("ROLLBACK");
