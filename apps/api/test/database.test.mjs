@@ -29,6 +29,7 @@ import {
 } from "../dist/auth/auth.module.js";
 import { PostgresAuthState } from "../dist/auth/postgres-auth-state.js";
 import { appendOutboxEvent } from "../dist/outbox/append-event.js";
+import { assertReadinessReconnect } from "./readiness-reconnect.mjs";
 
 const healthContract = JSON.parse(
   await readFile(
@@ -145,6 +146,36 @@ test("local PostgreSQL supports both extensions and the API is ready", async () 
     [...readySchema.required].sort(),
   );
   assert.equal(ready.json().status, readySchema.properties.status.enum[0]);
+});
+
+test("readiness recovers in the same API after losing its database connection", async () => {
+  const previousEnv = process.env;
+  try {
+    await assertReadinessReconnect({
+      host: previousEnv.PGHOST,
+      port: Number(previousEnv.PGPORT),
+      async startApi(port) {
+        process.env = { ...previousEnv, PGPORT: String(port) };
+        const adapter = new FastifyAdapter();
+        const app = await NestFactory.create(AppModule, adapter, {
+          logger: false,
+        });
+        try {
+          await app.init();
+        } catch (error) {
+          await app.close();
+          throw error;
+        }
+        return {
+          request: (url) =>
+            adapter.getInstance().inject({ method: "GET", url }),
+          close: () => app.close(),
+        };
+      },
+    });
+  } finally {
+    process.env = previousEnv;
+  }
 });
 
 test("local migration and runtime roles have isolated privileges", async (t) => {
