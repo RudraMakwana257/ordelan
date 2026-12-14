@@ -39,6 +39,21 @@ async function startSite(t) {
   throw new Error(`Next.js did not publish its loopback URL\n${diagnostics}`);
 }
 
+function assertFragmentLinks(html) {
+  for (const [, href] of html.matchAll(/<a(?=\s)[^>]*?\shref="([^"]*)"/gi)) {
+    assert.match(href, /^#/, "Pilot links should stay on the holding page");
+  }
+}
+
+test("the homepage link check covers href-first anchors", () => {
+  assertFragmentLinks('<a href="#main-content">Skip to content</a>');
+  assertFragmentLinks('<a class="brand" href="#main-content">Ordelan</a>');
+  assert.throws(
+    () => assertFragmentLinks('<a href="https://example.test">Book</a>'),
+    /Pilot links should stay on the holding page/,
+  );
+});
+
 test(
   "the built pilot page publishes noindex and keeps acquisition closed",
   { timeout: 15_000 },
@@ -61,9 +76,7 @@ test(
     );
     assert.match(html, /Booking is not available on this website\./);
     assert.doesNotMatch(html, /<(?:form|input|textarea|select)\b/i);
-    for (const [, href] of html.matchAll(/<a\s[^>]*?\shref="([^"]*)"/gi)) {
-      assert.match(href, /^#/, "Pilot links should stay on the holding page");
-    }
+    assertFragmentLinks(html);
 
     const crawlers = await globalThis.fetch(`${base}/robots.txt`, {
       signal: t.signal,
