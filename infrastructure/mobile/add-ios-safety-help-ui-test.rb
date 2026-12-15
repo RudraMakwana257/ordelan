@@ -21,6 +21,7 @@ test_target.source_build_phase.add_file_reference(ref)
 test_target.build_configurations.each do |configuration|
   configuration.build_settings.merge!(
     "PRODUCT_BUNDLE_IDENTIFIER" => "#{bundle_id}.safety-help-ui-tests",
+    "PRODUCT_NAME" => test_name,
     "GENERATE_INFOPLIST_FILE" => "YES",
     "SWIFT_VERSION" => "5.0",
     "TEST_TARGET_NAME" => app_name,
