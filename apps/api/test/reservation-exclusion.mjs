@@ -11,13 +11,14 @@ async function waitForBlockedClaim(observer, winner, contender) {
     if (rows[0].blocked) return;
     await delay(20);
   }
-  assert.fail("The competing reservation never waited on the first writer");
+  assert.fail("The competing schedule write never waited on the first writer");
 }
 
 // Database primitive only: no booking workflow, product policy, or migration.
 export async function assertReservationExclusion({ setup, first, second }) {
   const schema = `fixture_schedule_${randomUUID().replaceAll("-", "")}`;
   const reservations = `${schema}.reservations`;
+  const approvedExtras = `${schema}.approved_extras`;
   const partner = randomUUID();
   const adjacentPartner = randomUUID();
   const firstJob = randomUUID();
@@ -45,6 +46,11 @@ export async function assertReservationExclusion({ setup, first, second }) {
       [id, assignee, from, until],
     );
   const overlap = { code: "23P01", constraint: "fixture_no_partner_overlap" };
+  const extend = (client, id) =>
+    client.query(
+      `UPDATE ${reservations} SET occupied = tstzrange($1, $2, '[)') WHERE id = $3`,
+      [start, end, id],
+    );
 
   await setup.query(`CREATE SCHEMA ${schema}`);
   try {
@@ -55,7 +61,11 @@ export async function assertReservationExclusion({ setup, first, second }) {
         occupied tstzrange NOT NULL,
         CHECK (NOT isempty(occupied) AND NOT lower_inf(occupied) AND NOT upper_inf(occupied)),
         CONSTRAINT fixture_no_partner_overlap EXCLUDE USING gist (partner WITH =, occupied WITH &&)
-      )
+      );
+      CREATE TABLE ${approvedExtras} (
+        reservation_id uuid PRIMARY KEY REFERENCES ${reservations} (id),
+        price_delta_paise integer NOT NULL
+      );
     `);
     await first.query("BEGIN");
     let competingClaim;
@@ -83,13 +93,7 @@ export async function assertReservationExclusion({ setup, first, second }) {
     await create(second, nextJob, partner, boundary, end);
     await create(second, randomUUID(), adjacentPartner, start, boundary);
 
-    await assert.rejects(
-      second.query(
-        `UPDATE ${reservations} SET occupied = tstzrange($1, $2, '[)') WHERE id = $3`,
-        [start, end, firstJob],
-      ),
-      overlap,
-    );
+    await assert.rejects(extend(second, firstJob), overlap);
 
     const { rows } = await setup.query(
       `SELECT id, upper(occupied) AS ends_at
@@ -100,9 +104,77 @@ export async function assertReservationExclusion({ setup, first, second }) {
       { id: firstJob, ends_at: new Date(boundary) },
       { id: nextJob, ends_at: new Date(end) },
     ]);
+
+    // Run both lock orders against fresh synthetic schedules. Stage the price
+    // write before the range change so a losing extension must roll it back.
+    const priceDeltaPaise = 5000;
+    for (const extensionWins of [false, true]) {
+      const assignee = randomUUID();
+      const originalJob = randomUUID();
+      const followingJob = randomUUID();
+      await create(setup, originalJob, assignee, start, boundary);
+      const approveExtra = async (client) => {
+        await client.query(`INSERT INTO ${approvedExtras} VALUES ($1, $2)`, [
+          originalJob,
+          priceDeltaPaise,
+        ]);
+        return extend(client, originalJob);
+      };
+      const bookFollowing = (client) =>
+        create(client, followingJob, assignee, boundary, end);
+      const [win, lose] = extensionWins
+        ? [approveExtra, bookFollowing]
+        : [bookFollowing, approveExtra];
+
+      let competingWrite;
+      let winnerCommitted = false;
+      try {
+        await first.query("BEGIN");
+        assert.equal((await win(first)).rowCount, 1);
+        await second.query("BEGIN");
+        competingWrite = assert.rejects(lose(second), overlap);
+        void competingWrite.catch(() => {});
+        await waitForBlockedClaim(setup, first, second);
+        assert.equal((await first.query("COMMIT")).command, "COMMIT");
+        winnerCommitted = true;
+        await competingWrite;
+      } finally {
+        try {
+          if (!winnerCommitted) await first.query("ROLLBACK");
+          if (competingWrite) await Promise.allSettled([competingWrite]);
+        } finally {
+          await second.query("ROLLBACK");
+        }
+      }
+
+      const { rows: schedule } = await setup.query(
+        `SELECT r.id, lower(r.occupied) AS starts_at, upper(r.occupied) AS ends_at, e.price_delta_paise
+         FROM ${reservations} AS r
+         LEFT JOIN ${approvedExtras} AS e ON e.reservation_id = r.id
+         WHERE r.partner = $1 ORDER BY lower(r.occupied)`,
+        [assignee],
+      );
+      const expected = [
+        {
+          id: originalJob,
+          starts_at: new Date(start),
+          ends_at: new Date(extensionWins ? end : boundary),
+          price_delta_paise: extensionWins ? priceDeltaPaise : null,
+        },
+      ];
+      if (!extensionWins) {
+        expected.push({
+          id: followingJob,
+          starts_at: new Date(boundary),
+          ends_at: new Date(end),
+          price_delta_paise: null,
+        });
+      }
+      assert.deepEqual(schedule, expected);
+    }
   } finally {
     await setup.query(
-      `DROP TABLE IF EXISTS ${reservations}; DROP SCHEMA ${schema}`,
+      `DROP TABLE IF EXISTS ${approvedExtras}; DROP TABLE IF EXISTS ${reservations}; DROP SCHEMA ${schema}`,
     );
   }
 }
