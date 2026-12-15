@@ -4,7 +4,7 @@
  */
 type QuotePointer = { readonly id: string; readonly version: number };
 type RequestedPointer = { readonly id: string; readonly status: "REQUESTED" };
-type Attempt<Quote> = { readonly quote: Quote; readonly key: string };
+type Attempt = { readonly quote: QuotePointer; readonly key: string };
 
 export type BookingFlow<
   Quote extends QuotePointer,
@@ -21,7 +21,7 @@ export type BookingFlow<
   | {
       readonly phase: "sending" | "send-uncertain";
       readonly operation: number;
-      readonly attempt: Attempt<Quote>;
+      readonly attempt: Attempt;
     }
   | { readonly phase: "send-rejected"; readonly operation: number }
   | {
@@ -40,6 +40,7 @@ export type BookingEvent<
   Booking extends RequestedPointer,
 > =
   | { readonly type: "load-quote" }
+  | { readonly type: "restore-attempt"; readonly attempt: Attempt }
   | {
       readonly type: "quote-loaded";
       readonly operation: number;
@@ -74,6 +75,10 @@ export function reduceBookingFlow<
   if ("operation" in event && event.operation !== state.operation) return state;
   const next = state.operation + 1;
   switch (event.type) {
+    case "restore-attempt":
+      return state.phase === "idle"
+        ? { phase: "send-uncertain", operation: next, attempt: event.attempt }
+        : state;
     case "load-quote":
       return state.phase === "idle" ||
         state.phase === "quote-unavailable" ||
@@ -93,7 +98,10 @@ export function reduceBookingFlow<
         ? {
             phase: "sending",
             operation: next,
-            attempt: { quote: state.quote, key: event.key },
+            attempt: {
+              quote: { id: state.quote.id, version: state.quote.version },
+              key: event.key,
+            },
           }
         : state;
     case "send-uncertain":

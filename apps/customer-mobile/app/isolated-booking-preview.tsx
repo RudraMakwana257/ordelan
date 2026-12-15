@@ -1,4 +1,7 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Pressable, Text } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { getCatalogueTranslation } from "@ordelan/ui-mobile/catalogue-copy";
 import type { CatalogueLocale } from "@ordelan/ui-mobile/catalogue-copy";
 import { StagingBookingRejected } from "./staging-booking-client";
 import type {
@@ -10,9 +13,13 @@ import type {
 import { initialBookingFlow, reduceBookingFlow } from "./staging-booking-flow";
 import type { BookingEvent, BookingFlow } from "./staging-booking-flow";
 import { StagingBookingPanel } from "./staging-booking-panel";
+import {
+  createBookingRecovery,
+  sendRecoverableBooking,
+} from "./staging-booking-recovery";
 
 export interface IsolatedBookingConnection {
-  /** Stable for one customer scope; a different scope remounts the flow. */
+  /** Stable non-secret identifier for the trusted issuer/API/customer tuple. */
   scope: string;
   client: StagingBookingClient;
   fixture: StagingQuoteInput;
@@ -34,6 +41,43 @@ export function IsolatedBookingPreview({
 }) {
   const [flow, setFlow] = useState<Flow>(initialBookingFlow);
   const current = useRef<Flow>(initialBookingFlow);
+  const recovery = useRef(
+    createBookingRecovery(AsyncStorage, connection.scope),
+  );
+  const [restore, setRestore] = useState<"loading" | "ready" | "blocked">(
+    "loading",
+  );
+  const [reload, setReload] = useState(0);
+  const [receiptId, setReceiptId] = useState<string | undefined>(
+    connection.reopenBookingId,
+  );
+  const t = getCatalogueTranslation(locale);
+
+  useEffect(() => {
+    let active = true;
+    void recovery.current
+      .load()
+      .then((saved) => {
+        if (!active) return;
+        if (saved?.kind === "pending") {
+          const next = reduceBookingFlow(current.current, {
+            type: "restore-attempt",
+            attempt: saved.attempt,
+          });
+          current.current = next;
+          setFlow(next);
+        } else if (saved?.kind === "receipt") {
+          setReceiptId(saved.bookingId);
+        }
+        setRestore("ready");
+      })
+      .catch(() => {
+        if (active) setRestore("blocked");
+      });
+    return () => {
+      active = false;
+    };
+  }, [reload]);
 
   function transition(event: Event) {
     const next = reduceBookingFlow(current.current, event);
@@ -45,6 +89,7 @@ export function IsolatedBookingPreview({
   async function perform(
     action: "load-quote" | "send" | "retry-send" | "reopen",
   ) {
+    if (restore !== "ready") return;
     const previous = current.current;
     if (action === "load-quote") {
       const pending = transition({ type: "load-quote" });
@@ -67,11 +112,16 @@ export function IsolatedBookingPreview({
           : { type: "retry-send" },
       );
       if (pending === previous || pending.phase !== "sending") return;
-      const { quote, key } = pending.attempt;
       try {
-        const booking = await connection.client.send(
-          { quoteId: quote.id, quoteVersion: quote.version },
-          key,
+        const booking = await sendRecoverableBooking(
+          recovery.current,
+          pending.attempt,
+          ({ quote, key }) =>
+            connection.client.send(
+              { quoteId: quote.id, quoteVersion: quote.version },
+              key,
+            ),
+          (error) => error instanceof StagingBookingRejected,
         );
         transition({
           type: "requested",
@@ -94,7 +144,7 @@ export function IsolatedBookingPreview({
           : previous.phase === "read-unavailable"
             ? previous.bookingId
             : previous.phase === "idle"
-              ? connection.reopenBookingId
+              ? receiptId
               : undefined;
       if (!selectedId) return;
       const bookingId = selectedId.toLowerCase();
@@ -115,12 +165,30 @@ export function IsolatedBookingPreview({
     }
   }
 
+  if (!visible) return null;
+  if (restore === "loading")
+    return (
+      <Text accessibilityLiveRegion="polite">{t("reopeningRequest")}</Text>
+    );
+  if (restore === "blocked")
+    return (
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => {
+          setRestore("loading");
+          setReload(reload + 1);
+        }}
+      >
+        <Text>{t("readUnavailable")}</Text>
+      </Pressable>
+    );
+
   return (
     visible && (
       <StagingBookingPanel
         locale={locale}
         flow={flow}
-        hasReceipt={!!connection.reopenBookingId}
+        hasReceipt={!!receiptId}
         onAction={(action) => {
           void perform(action);
         }}
