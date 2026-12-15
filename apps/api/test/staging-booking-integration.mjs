@@ -1,0 +1,311 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import process from "node:process";
+import { URL } from "node:url";
+import { Module } from "@nestjs/common";
+import { NestFactory } from "@nestjs/core";
+import { FastifyAdapter } from "@nestjs/platform-fastify";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { Pool } from "pg";
+import { PostgresStagingBooking } from "../dist/booking/postgres-staging-booking.js";
+import { StagingBookingModule } from "../dist/booking/staging-booking.module.js";
+
+const issuerBase = "https://fixture.invalid";
+const issuer = issuerBase + "/auth/v1";
+const fixture = JSON.parse(
+  await readFile(
+    new URL(
+      "../../../packages/contracts/staging-booking-fixture.json",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+);
+const { serviceId, slotId } = fixture;
+
+export async function assertStagingBooking(t, setup, runtimeUrl) {
+  const users = Array.from({ length: 4 }, (_, i) => ({
+    userId: randomUUID(),
+    subject: randomUUID(),
+    sessionId: randomUUID(),
+    roles: [i === 3 ? "partner" : "customer"],
+  }));
+  const guardId = randomUUID();
+  const secondSlot = randomUUID();
+  const expiredQuote = randomUUID();
+  const pool = new Pool({
+    connectionString: runtimeUrl,
+    connectionTimeoutMillis: 2000,
+    statement_timeout: 8000,
+  });
+  t.after(() => pool.end());
+  t.after(async () => {
+    const ids = users.map(({ userId }) => userId);
+    await setup.query(
+      `DELETE FROM ordelan.outbox_events WHERE aggregate_id IN (
+      SELECT id FROM ordelan.staging_requested_bookings WHERE customer_id = ANY($1))`,
+      [ids],
+    );
+    await setup.query(
+      "DELETE FROM ordelan.staging_booking_request_keys WHERE customer_id = ANY($1)",
+      [ids],
+    );
+    await setup.query(
+      `DELETE FROM ordelan.staging_admission_records WHERE booking_id IN (
+      SELECT id FROM ordelan.staging_requested_bookings WHERE customer_id = ANY($1))`,
+      [ids],
+    );
+    await setup.query(
+      "DELETE FROM ordelan.staging_requested_bookings WHERE customer_id = ANY($1)",
+      [ids],
+    );
+    await setup.query(
+      "DELETE FROM ordelan.staging_quotes WHERE customer_id = ANY($1)",
+      [ids],
+    );
+    await setup.query(
+      "DELETE FROM ordelan.staging_visit_slots WHERE guard_id = $1",
+      [guardId],
+    );
+    await setup.query(
+      "DELETE FROM ordelan.staging_admission_guards WHERE id = $1",
+      [guardId],
+    );
+    await setup.query("DELETE FROM ordelan.users WHERE id = ANY($1)", [ids]);
+  });
+  await setup.query(
+    "INSERT INTO ordelan.users (id, status) SELECT id, 'active' FROM unnest($1::uuid[]) id",
+    [users.map(({ userId }) => userId)],
+  );
+  await setup.query(
+    "INSERT INTO ordelan.staging_admission_guards (id, capacity) VALUES ($1, 1)",
+    [guardId],
+  );
+  await setup.query(
+    `INSERT INTO ordelan.staging_visit_slots (
+       id, service_id, guard_id, start_at, end_at, confirmation_deadline, price_paise, quote_ttl_seconds
+     ) SELECT id, $2, $3, timed.start_at,
+       timed.start_at + make_interval(mins => $6), timed.deadline, $7, 300
+     FROM unnest($1::uuid[]) id CROSS JOIN (
+       SELECT (((now() AT TIME ZONE $4)::date + 1) + $5::time) AT TIME ZONE $4 AS start_at,
+              (((now() AT TIME ZONE $4)::date + 1) + $8::time) AT TIME ZONE $4 AS deadline
+     ) timed`,
+    [
+      [slotId, secondSlot],
+      serviceId,
+      guardId,
+      fixture.timeZone,
+      fixture.localStartTime,
+      fixture.durationMinutes,
+      fixture.pricePaise,
+      fixture.confirmationLocalTime,
+    ],
+  );
+  await setup.query(
+    `INSERT INTO ordelan.staging_quotes
+       (id, customer_id, slot_id, service_id, start_at, end_at, price_paise, expires_at)
+     SELECT $1, $2, id, service_id, start_at, end_at, price_paise, now() - interval '1 second'
+     FROM ordelan.staging_visit_slots WHERE id = $3`,
+    [expiredQuote, users[0].userId, slotId],
+  );
+  const keys = await generateKeyPair("ES256");
+  const jwk = {
+    ...(await exportJWK(keys.publicKey)),
+    kid: "staging-fixture",
+    alg: "ES256",
+  };
+  const tokens = await Promise.all(
+    users.map((u) =>
+      new SignJWT({
+        iss: issuer,
+        aud: "authenticated",
+        sub: u.subject,
+        session_id: u.sessionId,
+        aal: "aal1",
+        role: "authenticated",
+        is_anonymous: false,
+      })
+        .setIssuedAt()
+        .setExpirationTime("5m")
+        .setProtectedHeader({ alg: "ES256", kid: jwk.kid })
+        .sign(keys.privateKey),
+    ),
+  );
+  class IsolatedBookingFixture {}
+  Module({
+    imports: [
+      StagingBookingModule.register(
+        {
+          supabaseUrl: issuerBase,
+          fetchJwks: async () => globalThis.Response.json({ keys: [jwk] }),
+          trustedState: {
+            async lookup(tuple) {
+              if (tuple.issuer !== issuer) return null;
+              return (
+                users.find(
+                  (u) =>
+                    u.subject === tuple.subject &&
+                    u.sessionId === tuple.sessionId,
+                ) ?? null
+              );
+            },
+          },
+        },
+        new PostgresStagingBooking(pool),
+      ),
+    ],
+  })(IsolatedBookingFixture);
+  const adapter = new FastifyAdapter({
+    genReqId: () => randomUUID(),
+    requestIdHeader: false,
+  });
+  const app = await NestFactory.create(IsolatedBookingFixture, adapter, {
+    logger: false,
+  });
+  t.after(() => app.close());
+  await app.init();
+
+  const send = (actor, method, url, payload, key) =>
+    adapter.getInstance().inject({
+      method,
+      url,
+      payload,
+      headers: {
+        ...(actor === null ? {} : { authorization: "Bearer " + tokens[actor] }),
+        ...(key === undefined ? {} : { "idempotency-key": key }),
+      },
+    });
+  function reject(response, status, code) {
+    assert.equal(response.statusCode, status, response.body);
+    const envelope = response.json();
+    assert.equal(envelope.error.code, code);
+    assert.match(envelope.error.requestId, /^[a-f0-9-]{36}$/);
+  }
+  const quotes = "/v1/quotes";
+  const bookings = "/v1/bookings";
+  reject(
+    await adapter.getInstance().inject({
+      method: "POST",
+      url: quotes,
+      payload: "{broken",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer " + tokens[0],
+      },
+    }),
+    400,
+    "INVALID_REQUEST",
+  );
+  reject(
+    await send(null, "POST", quotes, { serviceId, slotId }),
+    401,
+    "UNAUTHENTICATED",
+  );
+  reject(
+    await send(3, "POST", quotes, { serviceId, slotId }),
+    403,
+    "FORBIDDEN",
+  );
+  reject(
+    await send(0, "POST", quotes, { serviceId, slotId, pricePaise: "1" }),
+    400,
+    "INVALID_REQUEST",
+  );
+  reject(
+    await send(0, "POST", quotes, { serviceId, slotId: randomUUID() }),
+    409,
+    "SLOT_UNAVAILABLE",
+  );
+  reject(
+    await send(
+      0,
+      "POST",
+      bookings,
+      { quoteId: expiredQuote, quoteVersion: 1 },
+      "expired",
+    ),
+    409,
+    "QUOTE_STALE",
+  );
+
+  const quoted = await send(0, "POST", quotes, { serviceId, slotId });
+  assert.equal(quoted.statusCode, 201, quoted.body);
+  assert.equal(quoted.json().pricePaise, fixture.pricePaise);
+  const claim = { quoteId: quoted.json().id, quoteVersion: 1 };
+  reject(await send(1, "POST", bookings, claim, "foreign"), 404, "NOT_FOUND");
+  reject(await send(0, "POST", bookings, claim), 400, "INVALID_REQUEST");
+  const retry = await Promise.all([
+    send(0, "POST", bookings, claim, "same"),
+    send(0, "POST", bookings, claim, "same"),
+  ]);
+  assert.deepEqual(
+    retry.map((r) => r.statusCode),
+    [201, 201],
+    retry.map((r) => r.body).join("\n"),
+  );
+  const booking = retry[0].json();
+  assert.deepEqual(retry[1].json(), booking);
+  assert.equal(booking.status, "REQUESTED");
+  assert.equal(booking.pricePaise, fixture.pricePaise);
+  reject(
+    await send(0, "POST", bookings, { ...claim, quoteVersion: 2 }, "same"),
+    409,
+    "IDEMPOTENCY_CONFLICT",
+  );
+  reject(await send(1, "GET", bookings + "/" + booking.id), 404, "NOT_FOUND");
+  assert.deepEqual(
+    (await send(0, "GET", bookings + "/" + booking.id)).json(),
+    booking,
+  );
+  reject(
+    await send(0, "GET", bookings + "/invalid-id"),
+    400,
+    "INVALID_REQUEST",
+  );
+  const otherPool = new Pool({
+    connectionString: process.env.DATABASE_MIGRATION_URL,
+  });
+  try {
+    await assert.rejects(
+      new PostgresStagingBooking(otherPool).read(users[0].userId, booking.id),
+      { code: "SERVICE_UNAVAILABLE" },
+    );
+  } finally {
+    await otherPool.end();
+  }
+  const another = await send(2, "POST", quotes, {
+    serviceId,
+    slotId: secondSlot,
+  });
+  assert.equal(another.statusCode, 201, another.body);
+  reject(
+    await send(
+      2,
+      "POST",
+      bookings,
+      { quoteId: another.json().id, quoteVersion: 1 },
+      "other-slot",
+    ),
+    409,
+    "ADMISSION_FULL",
+  );
+  const persisted = await setup.query(
+    `SELECT
+    (SELECT count(*)::int FROM ordelan.staging_admission_records WHERE guard_id = $1) AS claims,
+    (SELECT count(*)::int FROM ordelan.outbox_events WHERE aggregate_id = $2
+      AND payload->>'type' = 'BookingRequested') AS events`,
+    [guardId, booking.id],
+  );
+  assert.deepEqual(persisted.rows, [{ claims: 1, events: 1 }]);
+  await assert.rejects(
+    pool.query("UPDATE ordelan.staging_admission_guards SET capacity = 500"),
+    { code: "42501" },
+  );
+  await assert.rejects(
+    pool.query("DELETE FROM ordelan.staging_requested_bookings WHERE id = $1", [
+      booking.id,
+    ]),
+    { code: "42501" },
+  );
+}

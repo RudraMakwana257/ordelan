@@ -33,6 +33,7 @@ import { assertReadinessReconnect } from "./readiness-reconnect.mjs";
 import { startApiProcess } from "./start-api-process.mjs";
 import { assertReservationExclusion } from "./reservation-exclusion.mjs";
 import { assertServiceZoneGeometry } from "./service-zone-geometry.mjs";
+import { assertStagingBooking } from "./staging-booking-integration.mjs";
 
 const healthContract = JSON.parse(
   await readFile(
@@ -319,6 +320,11 @@ test("local migration and runtime roles have isolated privileges", async (t) => 
       "identity constraints and object grants apply on a fresh migration",
       (subtest) =>
         checkIdentityTables(subtest, admin, migrator, runtime, probe),
+    );
+
+    await t.test(
+      "staging-only HTTP booking persists a scoped request, admission and outbox event",
+      (subtest) => assertStagingBooking(subtest, migrator, runtimeUrl),
     );
 
     const identity = await runtime.query(

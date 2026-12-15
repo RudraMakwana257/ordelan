@@ -1,0 +1,53 @@
+import "reflect-metadata";
+import { Module } from "@nestjs/common";
+import { NestFactory } from "@nestjs/core";
+import { FastifyAdapter } from "@nestjs/platform-fastify";
+import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
+import { StagingBookingModule } from "./booking/staging-booking.module.js";
+import { StagingBookingPort } from "./booking/staging-booking.port.js";
+
+function notAvailable(): never {
+  throw new Error("OpenAPI generation has no runtime booking services");
+}
+
+class DocumentationBooking extends StagingBookingPort {
+  quote = notAvailable;
+  request = notAvailable;
+  read = notAvailable;
+}
+
+@Module({
+  imports: [
+    StagingBookingModule.register(
+      {
+        supabaseUrl: "https://openapi.invalid",
+        trustedState: { lookup: notAvailable },
+        fetchJwks: notAvailable,
+      },
+      new DocumentationBooking(),
+    ),
+  ],
+})
+class StagingDocumentationModule {}
+
+export async function createStagingOpenApiDocument() {
+  const app = await NestFactory.create(
+    StagingDocumentationModule,
+    new FastifyAdapter(),
+    { logger: false, abortOnError: false },
+  );
+  try {
+    await app.init();
+    return SwaggerModule.createDocument(
+      app,
+      new DocumentBuilder()
+        .setTitle("Ordelan isolated staging booking API")
+        .setVersion("0.1.0")
+        .addBearerAuth()
+        .build(),
+      { operationIdFactory: (_controller, method) => method },
+    );
+  } finally {
+    await app.close();
+  }
+}

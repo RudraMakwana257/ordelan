@@ -1,0 +1,11 @@
+{
+  "scope": "synthetic-isolated-only",
+  "serviceId": "10000000-0000-4000-8000-000000000001",
+  "slotId": "20000000-0000-4000-8000-000000000001",
+  "localStartTime": "10:00",
+  "confirmationLocalTime": "09:00",
+  "timeZone": "Asia/Kolkata",
+  "durationMinutes": 30,
+  "pricePaise": "60000",
+  "currency": "INR"
+}

@@ -6,10 +6,13 @@
   "exports": {
     ".": {
       "types": "./src/schema.d.ts"
+    },
+    "./staging-booking": {
+      "types": "./src/staging-booking.d.ts"
     }
   },
   "scripts": {
-    "generate": "openapi-typescript ../contracts/openapi.json -o src/schema.d.ts",
+    "generate": "openapi-typescript ../contracts/openapi.json -o src/schema.d.ts && openapi-typescript ../contracts/openapi.staging-booking.json -o src/staging-booking.d.ts",
     "contracts:check": "node scripts/check-generated.mjs"
   },
   "devDependencies": {
