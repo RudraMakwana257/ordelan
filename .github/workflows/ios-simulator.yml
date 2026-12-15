@@ -89,10 +89,21 @@ jobs:
             ruby "$GITHUB_WORKSPACE/infrastructure/mobile/add-ios-safety-help-ui-test.rb" \
             "$SCHEME.xcodeproj" "$SCHEME" "$BUNDLE_ID" \
             "$GITHUB_WORKSPACE/infrastructure/mobile/SafetyHelpUITests.swift"
-          xcodebuild -workspace "$SCHEME.xcworkspace" -scheme SafetyHelpUITests \
-            -configuration Release -sdk iphonesimulator -destination "id=$device" \
-            -derivedDataPath "$output" -jobs 2 -parallel-testing-enabled NO \
-            -only-testing:SafetyHelpUITests/SafetyHelpUITests/testBundledSafetyHelpBackAndHindiPersistence \
-            CODE_SIGNING_ALLOWED=NO test | tee "$RUNNER_TEMP/ordelan-ui-tests.log"
-          grep -Eq 'Test Case .*testBundledSafetyHelpBackAndHindiPersistence.*passed' \
-            "$RUNNER_TEMP/ordelan-ui-tests.log"
+          run_safety_test() {
+            local test_name=$1
+            local log="$RUNNER_TEMP/ordelan-$test_name.log"
+            xcodebuild -workspace "$SCHEME.xcworkspace" -scheme SafetyHelpUITests \
+              -configuration Release -sdk iphonesimulator -destination "id=$device" \
+              -derivedDataPath "$output" -jobs 2 -parallel-testing-enabled NO \
+              -only-testing:"SafetyHelpUITests/SafetyHelpUITests/$test_name" \
+              CODE_SIGNING_ALLOWED=NO test | tee "$log"
+            grep -Eq "^Test Case .* ${test_name}]' passed" "$log"
+          }
+          run_safety_test testBundledSafetyHelpBackAndHindiPersistence
+
+          max_size=accessibility-extra-extra-extra-large
+          xcrun simctl ui "$device" content_size "$max_size"
+          actual_size=$(xcrun simctl ui "$device" content_size)
+          printf '%s\n' "$actual_size"
+          [[ "$actual_size" =~ (^|[[:space:]])$max_size[[:space:]]*$ ]]
+          run_safety_test testHindiSafetyHelpAndBackAtMaximumTextSize
