@@ -25,6 +25,7 @@ try {
   await checkInspection();
   await checkPartnerReturn();
   await checkReportSafety();
+  await checkExtraConflict();
 } finally {
   await browser.close();
 }
@@ -460,5 +461,98 @@ async function checkReportSafety() {
   assert.equal(requests, 0);
   console.log(
     `Passed ${cases} report retry and receipt Safety Help keyboard paths; zero HTTP requests`,
+  );
+}
+
+async function checkExtraConflict() {
+  const source = readFileSync(file, "utf8");
+  const data = source
+    .match(/const locales = \[[^]*?\n    const screen =/)[0]
+    .replace(/\n    const screen =$/, "");
+  const { copy, labels, locales, fixture } = runInNewContext(
+    data + "\n({copy, labels, locales, fixture})",
+    Object.create(null),
+    { timeout: 100 },
+  );
+  let requests = 0;
+  let cases = 0;
+  for (const width of [320, 390]) {
+    const context = await browser.newContext({
+      viewport: { width, height: 640 },
+    });
+    await context.route(/^https?:/, async (route) => {
+      requests++;
+      await route.abort();
+    });
+    try {
+      const page = await context.newPage();
+      const heading = page.locator("#screen h1");
+      const message = page.locator("#screen > p");
+      const actions = page.locator("#screen button");
+      for (const [i, locale] of locales.entries()) {
+        const local = (key) =>
+          (copy[key] ?? labels[key])[i].replace(
+            /\{(\w+)\}/g,
+            (_, name) => fixture[name],
+          );
+        const button = (key) =>
+          page.getByRole("button", { name: local(key), exact: true });
+        const enterOnlyAction = async (key) => {
+          assert.deepEqual(await actions.allTextContents(), [local(key)]);
+          await page.keyboard.press("Tab");
+          assert.equal(
+            await button(key).evaluate((el) => el === document.activeElement),
+            true,
+            `${key} focus in ${locale} at ${width}`,
+          );
+          await page.keyboard.press("Enter");
+        };
+
+        await page.goto(pathToFileURL(file).href);
+        await page.evaluate(() => {
+          document.documentElement.style.fontSize = "200%";
+        });
+        await page.locator("#locale").selectOption(locale);
+        await button("extraTitle").focus();
+        await page.keyboard.press("Enter");
+        assert.equal(await heading.innerText(), local("extraTitle"));
+        assert.equal(await message.innerText(), local("extra"));
+        assert.ok((await message.innerText()).includes(fixture.proposedTotal));
+        assert.ok(
+          (await message.innerText()).includes(fixture.proposedMinutes),
+        );
+        await enterOnlyAction("checkTime");
+
+        assert.equal(await message.innerText(), local("conflict"));
+        await enterOnlyAction("askSupport");
+        assert.equal(await heading.innerText(), local("support"));
+        assert.equal(await message.innerText(), local("separateVisit"));
+        await enterOnlyAction("returnToWalkthrough");
+
+        assert.equal(await heading.innerText(), local("extraTitle"));
+        const returned = await message.innerText();
+        assert.equal(returned, local("conflict"));
+        assert.ok(returned.includes(fixture.basePrice));
+        assert.ok(returned.includes(fixture.baseMinutes));
+        assert.ok(!returned.includes(fixture.proposedTotal));
+        assert.deepEqual(await actions.allTextContents(), [
+          local("askSupport"),
+        ]);
+        assert.equal(
+          await button("askSupport").evaluate(
+            (el) => el === document.activeElement,
+          ),
+          true,
+          `support focus restored in ${locale} at ${width}`,
+        );
+        cases++;
+      }
+    } finally {
+      await context.close();
+    }
+  }
+  assert.equal(requests, 0);
+  console.log(
+    `Passed ${cases} extra-work conflict and support return keyboard paths; zero HTTP requests`,
   );
 }

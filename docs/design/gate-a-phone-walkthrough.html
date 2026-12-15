@@ -526,7 +526,11 @@
         tone: "notice",
         actions: [["askSupport", "extraSupport"]],
       },
-      extraSupport: { title: "support", messages: ["separateVisit"] },
+      extraSupport: {
+        title: "support",
+        messages: ["separateVisit"],
+        actions: [["returnToWalkthrough", "extraConflict", "askSupport"]],
+      },
       completion: {
         title: "payment",
         messages: ["completed"],
