@@ -60,6 +60,7 @@ These are study examples. The two deadlines happen to show the same time and bel
 | Accepted | Job accepted. View job details for the address. | आपने काम स्वीकार कर लिया है। पते के लिए काम की जानकारी देखें। | તમે કામ સ્વીકારી લીધું છે. સરનામા માટે કામની વિગતો જુઓ. | Aapne job accept kar li hai. Address ke liye job details dekhein. | Tame job accept kari lidhi chhe. Address mate job ni details juo. |
 | Job details | Job details | काम की जानकारी | કામની વિગતો | Job details | Job ni details |
 | Sample address | Sample address: Demo Building, Test Lane. This is not a real visit address. | नमूना पता: डेमो बिल्डिंग, टेस्ट लेन। यह किसी असली विज़िट का पता नहीं है। | નમૂનાનું સરનામું: ડેમો બિલ્ડિંગ, ટેસ્ટ લેન. આ સાચી મુલાકાતનું સરનામું નથી. | Sample address: Demo Building, Test Lane. Yeh asli visit ka address nahi hai. | Sample address: Demo Building, Test Lane. Aa khari mulaqat nu sarnamu nathi. |
+| Return from job details | Back to accepted job | स्वीकार किए गए काम पर वापस जाएँ | સ્વીકારેલા કામ પર પાછા જાઓ | Accept ki hui job par wapas jaayein | Accept kareli job par pachha jao |
 
 **Example render (synthetic)**
 

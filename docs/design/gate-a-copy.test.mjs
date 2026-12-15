@@ -68,6 +68,7 @@ const expectedScenarios = {
     accepted: "Accepted",
     jobDetails: "Job details",
     sampleAddress: "Sample address",
+    backToAcceptedJob: "Return from job details",
   },
   3: {
     extra: "Proposed extra",

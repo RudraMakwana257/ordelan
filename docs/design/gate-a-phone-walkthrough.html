@@ -282,6 +282,13 @@
         "Sample address: Demo Building, Test Lane. Yeh asli visit ka address nahi hai.",
         "Sample address: Demo Building, Test Lane. Aa khari mulaqat nu sarnamu nathi.",
       ],
+      backToAcceptedJob: [
+        "Back to accepted job",
+        "स्वीकार किए गए काम पर वापस जाएँ",
+        "સ્વીકારેલા કામ પર પાછા જાઓ",
+        "Accept ki hui job par wapas jaayein",
+        "Accept kareli job par pachha jao",
+      ],
       extra: [
         "Also adjust the handle · +{extraPrice} · +{extraMinutes} min. Proposed total · {proposedTotal} · {proposedMinutes} min. Waiting for your approval.",
         "हैंडल भी ठीक करना · +{extraPrice} · +{extraMinutes} मिनट। प्रस्तावित कुल · {proposedTotal} · {proposedMinutes} मिनट। आपकी मंज़ूरी बाकी है।",
@@ -502,7 +509,11 @@
         actions: [["accept", "jobAccepted"], ["afterExpiry", "jobExpired"]],
       },
       jobAccepted: { title: "jobOffer", messages: ["accepted"], tone: "success", actions: [["jobDetails", "jobDetails"], ["urgentSafety", "urgentSafety"]] },
-      jobDetails: { title: "jobDetails", messages: ["sampleAddress"], actions: [["urgentSafety", "urgentSafety"]] },
+      jobDetails: {
+        title: "jobDetails",
+        messages: ["sampleAddress"],
+        actions: [["backToAcceptedJob", "jobAccepted", "jobDetails"], ["urgentSafety", "urgentSafety"]],
+      },
       jobExpired: { title: "jobOffer", messages: ["expired"], tone: "notice" },
       proposal: {
         title: "extraTitle",
