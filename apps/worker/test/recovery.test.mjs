@@ -79,6 +79,76 @@ async function until(read, matches) {
   assert.fail("Timed out waiting for persisted job state");
 }
 
+async function assertReceiptContention({ setup, first, second, schema }) {
+  for (const rollBackFirst of [false, true]) {
+    const eventId = randomUUID();
+    const receipt = { consumer, eventId };
+    const writeEffect = (transaction) =>
+      transaction.query(`INSERT INTO ${schema}.effect (event_id) VALUES ($1)`, [
+        eventId,
+      ]);
+    const effectWritten = Promise.withResolvers();
+    const finishFirst = Promise.withResolvers();
+    const failure = new Error("Synthetic failure while holding the receipt");
+    const firstAttempt = consumeOutboxEvent(
+      first,
+      receipt,
+      async (transaction) => {
+        await writeEffect(transaction);
+        effectWritten.resolve();
+        await finishFirst.promise;
+        if (rollBackFirst) throw failure;
+      },
+    );
+    let secondAttempt;
+    try {
+      await Promise.race([
+        effectWritten.promise,
+        firstAttempt.then(() => assert.fail("First delivery completed early")),
+      ]);
+      secondAttempt = consumeOutboxEvent(
+        second,
+        receipt,
+        async (transaction) => {
+          assert.ok(
+            rollBackFirst,
+            "A committed receipt must skip the duplicate effect",
+          );
+          await writeEffect(transaction);
+        },
+      );
+      void secondAttempt.catch(() => {});
+      await until(async () => {
+        const { rows } = await setup.query(
+          "SELECT $1::int = ANY(pg_blocking_pids($2::int)) AS blocked",
+          [first.processID, second.processID],
+        );
+        return rows[0].blocked;
+      }, Boolean);
+      finishFirst.resolve();
+      if (rollBackFirst) {
+        await assert.rejects(firstAttempt, (error) => error === failure);
+      } else {
+        assert.equal(await firstAttempt, true);
+      }
+      assert.equal(await secondAttempt, rollBackFirst);
+
+      const { rows } = await setup.query(
+        `SELECT
+           (SELECT count(*)::int FROM ordelan.consumed_events
+            WHERE consumer = $1 AND event_id = $2) AS receipts,
+           (SELECT count(*)::int FROM ${schema}.effect
+            WHERE event_id = $2) AS effects`,
+        [consumer, eventId],
+      );
+      assert.deepEqual(rows, [{ receipts: 1, effects: 1 }]);
+    } finally {
+      finishFirst.resolve();
+      await Promise.allSettled([firstAttempt, secondAttempt]);
+    }
+  }
+}
+
 test(
   "a worker restart redelivers a committed job without repeating its local effect",
   { timeout: 620000 },
@@ -398,6 +468,15 @@ test(
         );
         t.diagnostic(
           `PID ${second.child.pid}: completed in ${Math.round(performance.now() - restartedAt)} ms, retry_count=1, receipt=1, effect=1, SIGTERM exit=0`,
+        );
+        await assertReceiptContention({
+          setup,
+          first: worker,
+          second: replayPublisher,
+          schema,
+        });
+        t.diagnostic(
+          "Canonical receipt contention: waiting delivery skipped after commit and applied after rollback, with one receipt and one effect in each case",
         );
       } finally {
         await producer.stop();
