@@ -108,7 +108,7 @@ jobs:
               CODE_SIGNING_ALLOWED=NO test | tee "$log"
             grep -Eq "^Test Case .* ${test_name}]' passed" "$log"
           }
-          run_safety_test testBundledSafetyHelpBackAndHindiPersistence
+          run_safety_test testBundledSafetyHelpAllLanguagesAndRestartPersistence
 
           max_size=accessibility-extra-extra-extra-large
           xcrun simctl ui "$device" content_size "$max_size"

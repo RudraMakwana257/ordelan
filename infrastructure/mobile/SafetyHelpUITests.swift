@@ -8,7 +8,7 @@ final class SafetyHelpUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    func testBundledSafetyHelpBackAndHindiPersistence() {
+    func testBundledSafetyHelpAllLanguagesAndRestartPersistence() {
         let app = XCUIApplication()
         app.launch()
 
@@ -29,6 +29,9 @@ final class SafetyHelpUITests: XCTestCase {
         back.tap()
         XCTAssertTrue(trigger.waitForExistence(timeout: 10))
         XCTAssertFalse(language.exists)
+
+        verifyAdditionalLanguages(in: app)
+        scrollTo(in: app) { trigger.isHittable }
 
         XCTAssertTrue(trigger.isHittable)
         trigger.tap()
@@ -60,12 +63,50 @@ final class SafetyHelpUITests: XCTestCase {
         )).firstMatch
     }
 
+    private func verifyAdditionalLanguages(in app: XCUIApplication) {
+        let localeChecks: [(id: String, choice: String, title: String, heading: String, back: String)] = [
+            ("hi-Latn", "Hinglish", "Safety ke liye turant madad", "Jaankari ki language", "Wapas"),
+            ("gu-Latn", "Gujlish", "Safety mate tatkalik madad", "Mahiti ni language", "Pachha jao"),
+            ("gu", "ગુજરાતી", "સલામતી માટે તાત્કાલિક મદદ", "માહિતીની ભાષા", "પાછા જાઓ"),
+            ("en", "English", "Urgent safety help", "Guidance language", "Back")
+        ]
+        var previousTitle = "Urgent safety help"
+        for locale in localeChecks {
+            let trigger = app.buttons[previousTitle]
+            XCTAssertTrue(trigger.waitForExistence(timeout: 10), "Missing pre-switch trigger for \(locale.id)")
+            scrollTo(in: app) { trigger.isHittable }
+            XCTAssertTrue(trigger.isHittable)
+            trigger.tap()
+
+            selectLanguage(in: app, id: locale.id, label: locale.choice)
+            let heading = languageHeading(in: app, label: locale.heading)
+            XCTAssertTrue(heading.waitForExistence(timeout: 10), "Missing translated heading for \(locale.id)")
+            let back = app.buttons[locale.back]
+            scrollTo(in: app) { back.isHittable }
+            XCTAssertTrue(back.isHittable, "Missing translated Back for \(locale.id)")
+            back.tap()
+            let updatedTrigger = app.buttons[locale.title]
+            XCTAssertTrue(updatedTrigger.waitForExistence(timeout: 10))
+            XCTAssertFalse(heading.exists)
+            if locale.id == "gu" {
+                app.terminate()
+                app.launch()
+                XCTAssertTrue(updatedTrigger.waitForExistence(timeout: 15), "Gujarati must survive relaunch")
+            }
+            previousTitle = locale.title
+        }
+    }
+
     private func selectHindi(in app: XCUIApplication) {
+        selectLanguage(in: app, id: "hi", label: "हिन्दी")
+    }
+
+    private func selectLanguage(in app: XCUIApplication, id: String, label: String) {
         let choice = app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier == %@ AND label == %@", "safety-help-language-hi", "हिन्दी"
+            format: "identifier == %@ AND label == %@", "safety-help-language-\(id)", label
         )).firstMatch
         scrollTo(in: app) { choice.isHittable }
-        XCTAssertTrue(choice.isHittable, "The exact Hindi control must be reachable")
+        XCTAssertTrue(choice.isHittable, "The exact \(id) control must be reachable")
         choice.tap()
     }
 
