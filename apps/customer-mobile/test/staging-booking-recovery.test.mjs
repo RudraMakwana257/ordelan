@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers";
 import {
+  BookingRejectionStorageBlocked,
   createBookingRecovery,
   preferredReopenId,
   sendRecoverableBooking,
@@ -273,7 +274,10 @@ test("a failed rejection write still revokes retry authority in the active app",
       },
       () => true,
     ),
-    /storage temporarily unavailable/,
+    (error) =>
+      error instanceof BookingRejectionStorageBlocked &&
+      error.cause?.message === "admission full" &&
+      error.storageError?.message === "storage temporarily unavailable",
   );
   await assert.rejects(
     sendRecoverableBooking(second, attempt, "retry", noSend, notDefinitive),
@@ -285,6 +289,12 @@ test("a failed rejection write still revokes retry authority in the active app",
     /storage temporarily unavailable/,
   );
   allowRejection = true;
+  await second.exclusive(() => second.finishRejection());
+  const remounted = createBookingRecovery(storage, "scope");
+  assert.deepEqual(await remounted.load(), {
+    kind: "rejected",
+    key: attempt.key,
+  });
   assert.equal(
     await sendRecoverableBooking(
       second,
@@ -333,4 +343,34 @@ test("simultaneous fresh sends serialize before either mount reads an empty slot
   release();
   await Promise.all([sending, competing]);
   assert.equal(readsWhileBlocked, 1);
+});
+
+test("rejection retirement never depends on a second storage read", async () => {
+  const storage = deviceStorage();
+  const get = storage.getItem;
+  let failReads = false;
+  storage.getItem = async (key) => {
+    if (failReads) throw new Error("unexpected post-response read");
+    return get(key);
+  };
+  const recovery = createBookingRecovery(storage, "scope");
+  const rejection = new Error("admission full");
+  await assert.rejects(
+    sendRecoverableBooking(
+      recovery,
+      attempt,
+      "fresh",
+      async () => {
+        failReads = true;
+        throw rejection;
+      },
+      () => true,
+    ),
+    (error) => error === rejection,
+  );
+  failReads = false;
+  assert.deepEqual(await recovery.load(), {
+    kind: "rejected",
+    key: attempt.key,
+  });
 });

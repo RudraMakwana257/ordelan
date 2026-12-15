@@ -76,6 +76,20 @@ const queuesByStorage = new WeakMap<Storage, Map<string, Promise<unknown>>>();
 
 const rejectedByStorage = new WeakMap<Storage, Map<string, string>>();
 
+export class BookingRejectionStorageBlocked extends Error {
+  readonly storageError: unknown;
+
+  constructor(rejection: unknown, storageError: unknown) {
+    super(
+      "The request was rejected but its local record could not be updated",
+      {
+        cause: rejection,
+      },
+    );
+    this.storageError = storageError;
+  }
+}
+
 export class BookingRecoveryOccupied extends Error {
   constructor() {
     super(
@@ -141,6 +155,10 @@ export function createBookingRecovery(storage: Storage, scope: string) {
       if (rejectedKey !== undefined) await persistRejection(rejectedKey);
       await storage.setItem(storageKey, JSON.stringify(parseRecovery(value)));
     },
+    async finishRejection() {
+      const rejectedKey = rejected.get(storageKey);
+      if (rejectedKey !== undefined) await persistRejection(rejectedKey);
+    },
     async reject(key: string) {
       // Block other mounts even if the durable write is temporarily unavailable.
       rejected.set(storageKey, key);
@@ -174,9 +192,14 @@ export async function sendRecoverableBooking<Booking extends { id: string }>(
       receipt = await send(attempt);
     } catch (error) {
       if (isDefinitivelyRejected(error)) {
-        if (!sameAttempt(await recovery.load(), attempt))
-          throw new BookingRecoveryOccupied();
-        await recovery.reject(attempt.key);
+        // The exclusive section already proved ownership before send, and no
+        // other preview can write this scope until it exits. Do not perform a
+        // fallible re-read before revoking a definitively rejected attempt.
+        try {
+          await recovery.reject(attempt.key);
+        } catch (storageError) {
+          throw new BookingRejectionStorageBlocked(error, storageError);
+        }
       }
       throw error;
     }

@@ -15,6 +15,7 @@ import type { BookingEvent, BookingFlow } from "./staging-booking-flow";
 import { StagingBookingPanel } from "./staging-booking-panel";
 import {
   BookingRecoveryOccupied,
+  BookingRejectionStorageBlocked,
   createBookingRecovery,
   preferredReopenId,
   sendRecoverableBooking,
@@ -56,8 +57,12 @@ export function IsolatedBookingPreview({
 
   useEffect(() => {
     let active = true;
-    void recovery.current
-      .load()
+    const scoped = recovery.current;
+    void scoped
+      .exclusive(async () => {
+        await scoped.finishRejection();
+        return scoped.load();
+      })
       .then((saved) => {
         if (!active) return;
         if (saved?.kind === "pending") {
@@ -131,6 +136,12 @@ export function IsolatedBookingPreview({
           booking,
         });
       } catch (error) {
+        if (error instanceof BookingRejectionStorageBlocked) {
+          current.current = initialBookingFlow;
+          setFlow(initialBookingFlow);
+          setRestore("blocked");
+          return;
+        }
         if (error instanceof BookingRecoveryOccupied) {
           current.current = initialBookingFlow;
           setFlow(initialBookingFlow);
