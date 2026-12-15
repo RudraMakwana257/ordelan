@@ -8,7 +8,7 @@ import {
 const serviceId = "10000000-0000-4000-8000-000000000001";
 const slotId = "20000000-0000-4000-8000-000000000001";
 const quoteId = "30000000-0000-4000-8000-000000000001";
-const bookingId = "40000000-0000-4000-8000-000000000001";
+const bookingId = "40000000-0000-4000-8000-0000000000ab";
 const token = "signed.test.session";
 const origin = "https://localhost:55435";
 const visit = {
@@ -55,7 +55,7 @@ test("quote, same-key retry and reopen use the isolated routes and authoritative
   const input = { quoteId, quoteVersion: 1 };
   await assert.rejects(client.send(input, "stable-key"), lost);
   assert.deepEqual(await client.send(input, "stable-key"), booking);
-  assert.deepEqual(await client.read(bookingId), booking);
+  assert.deepEqual(await client.read(bookingId.toUpperCase()), booking);
   assert.deepEqual(
     calls.map(({ url }) => url),
     [

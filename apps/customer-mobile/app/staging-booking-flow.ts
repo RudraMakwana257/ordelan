@@ -109,19 +109,21 @@ export function reduceBookingFlow<
         ? { phase: "send-rejected", operation: state.operation }
         : state;
     case "reopen": {
+      const bookingId = event.bookingId.toLowerCase();
       const eligible =
         state.phase === "idle" ||
-        (state.phase === "requested" && state.booking.id === event.bookingId) ||
-        (state.phase === "read-unavailable" &&
-          state.bookingId === event.bookingId);
-      return eligible && event.bookingId.length > 0
-        ? { phase: "reopening", operation: next, bookingId: event.bookingId }
+        (state.phase === "requested" &&
+          state.booking.id.toLowerCase() === bookingId) ||
+        (state.phase === "read-unavailable" && state.bookingId === bookingId);
+      return eligible && bookingId.length > 0
+        ? { phase: "reopening", operation: next, bookingId }
         : state;
     }
     case "requested":
       if (
         state.phase === "sending" ||
-        (state.phase === "reopening" && state.bookingId === event.booking.id)
+        (state.phase === "reopening" &&
+          state.bookingId === event.booking.id.toLowerCase())
       ) {
         return {
           phase: "requested",

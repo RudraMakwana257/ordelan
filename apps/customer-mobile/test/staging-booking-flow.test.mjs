@@ -56,7 +56,7 @@ test("a request cannot be shown as submitted from a tap or timeout", () => {
 test("reopen accepts only the result matching the requested booking ID", () => {
   const reopening = reduceBookingFlow(initialBookingFlow, {
     type: "reopen",
-    bookingId: booking.id,
+    bookingId: booking.id.toUpperCase(),
   });
   assert.equal(reopening.phase, "reopening");
   assert.equal(

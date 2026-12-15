@@ -88,7 +88,7 @@ export function IsolatedBookingPreview({
         });
       }
     } else {
-      const bookingId =
+      const selectedId =
         previous.phase === "requested"
           ? previous.booking.id
           : previous.phase === "read-unavailable"
@@ -96,12 +96,13 @@ export function IsolatedBookingPreview({
             : previous.phase === "idle"
               ? connection.reopenBookingId
               : undefined;
-      if (!bookingId) return;
+      if (!selectedId) return;
+      const bookingId = selectedId.toLowerCase();
       const pending = transition({ type: "reopen", bookingId });
       if (pending === previous || pending.phase !== "reopening") return;
       try {
         const booking = await connection.client.read(bookingId);
-        if (booking.id !== bookingId)
+        if (booking.id.toLowerCase() !== bookingId)
           throw new Error("Unexpected booking response");
         transition({
           type: "requested",

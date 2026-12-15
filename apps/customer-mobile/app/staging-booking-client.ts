@@ -74,8 +74,8 @@ function parseVisit(x: unknown) {
     throw new Error("Invalid test booking response");
   }
   return {
-    id: x.id,
-    serviceId: x.serviceId,
+    id: x.id.toLowerCase(),
+    serviceId: x.serviceId.toLowerCase(),
     version: x.version,
     currency: x.currency,
     pricePaise: x.pricePaise,
@@ -181,7 +181,7 @@ export function createStagingBookingClient({
       if (
         !isRecord(data) ||
         !validTime(data.expiresAt) ||
-        visit.serviceId !== input.serviceId ||
+        visit.serviceId !== input.serviceId.toLowerCase() ||
         Date.parse(data.expiresAt) >= Date.parse(visit.startAt)
       )
         throw new Error("Invalid test quote");
@@ -193,8 +193,12 @@ export function createStagingBookingClient({
     },
     async read(id) {
       if (!uuid.test(id)) throw new Error("Invalid test booking ID");
-      const booking = parseBooking(await request(`/v1/bookings/${id}`, 200));
-      if (booking.id !== id) throw new Error("Test booking ID did not match");
+      const canonicalId = id.toLowerCase();
+      const booking = parseBooking(
+        await request(`/v1/bookings/${canonicalId}`, 200),
+      );
+      if (booking.id !== canonicalId)
+        throw new Error("Test booking ID did not match");
       return booking;
     },
   };

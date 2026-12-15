@@ -1,6 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { getCatalogueTranslation } from "@ordelan/ui-mobile/catalogue-copy";
 import type { CatalogueLocale } from "@ordelan/ui-mobile/catalogue-copy";
+import { formatStagingPrice } from "./staging-booking-price";
 import type { BookingFlow } from "./staging-booking-flow";
 
 type VisitView = {
@@ -37,23 +38,6 @@ function formatVisitTime(
     ...(date ? { dateStyle: "medium" } : {}),
     timeZone: "Asia/Kolkata",
   }).format(new Date(value));
-}
-
-function formatPrice(locale: CatalogueLocale, paiseText: string) {
-  const localeName = presentationLocale[locale];
-  const paise = BigInt(paiseText);
-  const currency = new Intl.NumberFormat(localeName, {
-    style: "currency",
-    currency: "INR",
-  });
-  const fraction = new Intl.NumberFormat(localeName, {
-    useGrouping: false,
-    minimumIntegerDigits: 2,
-  }).format(paise % 100n);
-  return currency
-    .formatToParts(paise / 100n)
-    .map((part) => (part.type === "fraction" ? fraction : part.value))
-    .join("");
 }
 
 export function StagingBookingPanel({
@@ -110,7 +94,9 @@ export function StagingBookingPanel({
           ? ["reopen", t("reopenRequest")]
           : ["load-quote", t("getQuote")];
 
-  const price = visit ? formatPrice(locale, visit.pricePaise) : null;
+  const price = visit
+    ? formatStagingPrice(presentationLocale[locale], visit.pricePaise)
+    : null;
 
   const detail = (label: string, value: string, selectable = false) => (
     <View style={styles.detail}>
