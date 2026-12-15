@@ -112,6 +112,7 @@ These are study examples. The two deadlines happen to show the same time and bel
 | --- | --- | --- | --- | --- | --- |
 | Report reason: no-show | Partner didn't arrive | पार्टनर नहीं आए | પાર્ટનર આવ્યા નહીં | Partner nahi aaye | Partner na aavya |
 | Report reason: incomplete work | Work is incomplete | काम अधूरा है | કામ અધૂરું છે | Kaam adhoora hai | Kaam adhuru chhe |
+| Required reason | Select what happened before sending the report. | शिकायत भेजने से पहले चुनें कि क्या हुआ। | ફરિયાદ મોકલતા પહેલાં શું થયું તે પસંદ કરો. | Report bhejne se pehle chunein ki kya hua. | Report mokalta pehla shu thayu te pasand karo. |
 | Send action | Send report to support | सहायता टीम को शिकायत भेजें | સહાય ટીમને ફરિયાદ મોકલો | Support ko report bhejein | Support ne report moklo |
 | Offline attempt | You're offline. Your report wasn't sent. Connect to the internet and try again. | इंटरनेट कनेक्शन नहीं है। आपकी शिकायत नहीं भेजी गई। इंटरनेट से जुड़कर फिर कोशिश करें। | ઇન્ટરનેટ ચાલુ નથી. તમારી ફરિયાદ મોકલાઈ નથી. ઇન્ટરનેટ સાથે જોડાઈને ફરી પ્રયાસ કરો. | Internet connection nahi hai. Aapki report nahi bheji gayi. Internet se judkar phir koshish karein. | Internet connection nathi. Tamari report moklai nathi. Internet sathe jodai ne fari try karo. |
 | Confirmed receipt | Support received your report. | सहायता टीम को आपकी शिकायत मिल गई है। | સહાય ટીમને તમારી ફરિયાદ મળી ગઈ છે. | Support ko aapki report mil gayi hai. | Support ne tamari report mali gai chhe. |
