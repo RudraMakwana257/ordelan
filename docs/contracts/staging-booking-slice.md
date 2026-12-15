@@ -16,7 +16,69 @@ Endpoints use the existing `/v1` prefix and verified customer session. All IDs a
 | `POST /v1/bookings`    | `Idempotency-Key` header plus `{quoteId, quoteVersion}`. Admission, price, slot and cutoff come from the server quote and current policy.                | `201 {id, version, status, serviceId, startAt, endAt, pricePaise, currency, confirmationDeadline}` with status `REQUESTED`. No partner or exact address in this response. |
 | `GET /v1/bookings/:id` | Owner-scoped read by booking ID.                                                                                                                         | `200` with the same projection and current authoritative status/version. Do not expose other users’ bookings or offer data.                                               |
 
-Return stable contract errors with a request ID. Missing session: `401`; wrong role: `403`; missing or inaccessible quote/booking: `404`. Stale or expired quote, disallowed slot, admission full and reuse of an idempotency key with a different request body: distinct `409` codes. Malformed requests: `400`. Indeterminate identity/storage: `503`; never fall back to a demo principal. Supply no live area, quote, partner, address or availability data.
+### Synthetic slot input
+
+For this slice only, the isolated API seed and opted-in Customer build use the same checked-in synthetic fixture. It supplies the service ID `10000000-0000-4000-8000-000000000001`, slot ID `20000000-0000-4000-8000-000000000001`, and a human-readable 10:00–10:30 IST visit label for the seeded test day. The isolated runner seeds both sides for the same test day before launch; the app offers only this slot and passes the two IDs verbatim. These IDs are not permissions. The API rejects unseeded or unavailable pairs and supplies the authoritative times, duration and price. A general `GET /v1/slots` or public availability feed is outside this slice.
+
+### Wire schema
+
+The listed keys are all required and non-null. Request JSON objects reject extra keys. `Idempotency-Key` is required on `POST /v1/bookings`: 1–128 ASCII characters from `[A-Za-z0-9_-]`, scoped to the verified actor and this operation; a same-payload replay returns the saved `201` response, while GET returns current state. The GET ID is a path parameter; there is no GET request body.
+
+| Field                                                   | JSON type and limits                                                                                                                                                 |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`, `serviceId`, `slotId`, `quoteId`                  | Non-null UUID string; `id` is the operation's quote or booking ID.                                                                                                   |
+| `version`, `quoteVersion`                               | Integer from 1 through 2147483647.                                                                                                                                   |
+| `startAt`, `endAt`, `expiresAt`, `confirmationDeadline` | UTC RFC 3339 string ending in `Z`, with seconds and optional fractional seconds. `startAt < endAt`; for this fixture `confirmationDeadline < startAt`.               |
+| `pricePaise`                                            | Base-10 nonnegative integer encoded as a JSON string, no leading zero except `"0"`, from `"0"` through `"9223372036854775807"` inclusive.                            |
+| `currency`                                              | String literal `"INR"`.                                                                                                                                              |
+| `status`                                                | String literal `"REQUESTED"` in the first implementation, on create and read. A follow-up contract must extend the read enum before exposing dispatch or assignment. |
+
+For example, given a seeded visit on 2030-01-02 and the fixture IDs above, a successful quote response could be:
+
+```json
+{
+  "id": "30000000-0000-4000-8000-000000000001",
+  "version": 1,
+  "serviceId": "10000000-0000-4000-8000-000000000001",
+  "startAt": "2030-01-02T04:30:00Z",
+  "endAt": "2030-01-02T05:00:00Z",
+  "pricePaise": "60000",
+  "currency": "INR",
+  "expiresAt": "2030-01-02T02:05:00Z"
+}
+```
+
+With that response, send `{ "quoteId": "30000000-0000-4000-8000-000000000001", "quoteVersion": 1 }` and `Idempotency-Key: demo-hinge-01` to create a booking. A successful `201`, and then an owner `200` before any later dispatch, could return:
+
+```json
+{
+  "id": "40000000-0000-4000-8000-000000000001",
+  "version": 1,
+  "status": "REQUESTED",
+  "serviceId": "10000000-0000-4000-8000-000000000001",
+  "startAt": "2030-01-02T04:30:00Z",
+  "endAt": "2030-01-02T05:00:00Z",
+  "pricePaise": "60000",
+  "currency": "INR",
+  "confirmationDeadline": "2030-01-02T03:30:00Z"
+}
+```
+
+### Errors
+
+Error JSON is `{ "error": { "code": string, "message": string, "requestId": string } }`. All three are required nonempty strings, without private details. Use the stable code, not the message, for localized UI. Never fall back to a demo principal. Supply no live area, quote, partner, address or availability data.
+
+| HTTP status | `error.code`           | Condition                                                                |
+| ----------- | ---------------------- | ------------------------------------------------------------------------ |
+| `400`       | `INVALID_REQUEST`      | Malformed body, path ID or idempotency key.                              |
+| `401`       | `UNAUTHENTICATED`      | Missing or invalid verified session.                                     |
+| `403`       | `FORBIDDEN`            | Verified caller lacks the Customer role.                                 |
+| `404`       | `NOT_FOUND`            | Missing or inaccessible quote or booking.                                |
+| `409`       | `QUOTE_STALE`          | Quote version changed or the quote expired.                              |
+| `409`       | `SLOT_UNAVAILABLE`     | Pair not offered, timing or deadline invalid, or the slot was withdrawn. |
+| `409`       | `ADMISSION_FULL`       | The shared pool has no remaining capacity.                               |
+| `409`       | `IDEMPOTENCY_CONFLICT` | Same actor and operation reused the key with a different body.           |
+| `503`       | `SERVICE_UNAVAILABLE`  | Identity or storage state cannot be determined.                          |
 
 Start with only owner-scoped read and quote/request transitions, not generic booking edits. Register routes only in the approved isolated composition behind the authoritative identity adapter. The default local entry remains unchanged until configuration and grants are reviewed. No production auth flag, real identity, provider work or staging deployment is implied.
 
