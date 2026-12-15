@@ -147,7 +147,11 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
           {t("dialerUnavailable", { emergencyNumber })}
         </Text>
       )}
-      <Text accessibilityLanguage={locale} style={styles.body}>
+      <Text
+        testID="safety-help-language-heading"
+        accessibilityLanguage={locale}
+        style={styles.body}
+      >
         {t("language")}
       </Text>
       <View
@@ -159,6 +163,7 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
         {safetyLocales.map(({ id, label }) => (
           <Pressable
             key={id}
+            testID={`safety-help-language-${id}`}
             accessibilityLanguage={id}
             accessibilityRole="radio"
             accessibilityState={{ checked: id === locale }}
