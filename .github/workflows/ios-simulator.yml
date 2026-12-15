@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - ".github/workflows/ios-simulator.yml"
+      - "infrastructure/mobile/add-ios-safety-help-ui-test.rb"
+      - "infrastructure/mobile/SafetyHelpUITests.swift"
   workflow_dispatch:
 
 permissions:
@@ -80,3 +82,17 @@ jobs:
           xcrun simctl spawn "$device" launchctl list |
             awk -v pid="$pid" -v id="$BUNDLE_ID" '$1 == pid && index($3, id) { found = 1 } END { exit !found }'
           printf 'Simulator launch passed without Metro for %s at %s\n' "$BUNDLE_ID" "$SOURCE_SHA"
+
+          # Generate a test target only in this disposable, prebuilt project.
+          gem install xcodeproj -v 1.27.0 --no-document --install-dir "$RUNNER_TEMP/ordelan-gems"
+          GEM_PATH="$RUNNER_TEMP/ordelan-gems:$(gem env gempath)" \
+            ruby "$GITHUB_WORKSPACE/infrastructure/mobile/add-ios-safety-help-ui-test.rb" \
+            "$SCHEME.xcodeproj" "$SCHEME" "$BUNDLE_ID" \
+            "$GITHUB_WORKSPACE/infrastructure/mobile/SafetyHelpUITests.swift"
+          xcodebuild -workspace "$SCHEME.xcworkspace" -scheme SafetyHelpUITests \
+            -configuration Release -sdk iphonesimulator -destination "id=$device" \
+            -derivedDataPath "$output" -jobs 2 -parallel-testing-enabled NO \
+            -only-testing:SafetyHelpUITests/SafetyHelpUITests/testBundledSafetyHelpOpensAndBackReturnsToTrigger \
+            CODE_SIGNING_ALLOWED=NO test | tee "$RUNNER_TEMP/ordelan-ui-tests.log"
+          grep -Eq 'Test Case .*testBundledSafetyHelpOpensAndBackReturnsToTrigger.*passed' \
+            "$RUNNER_TEMP/ordelan-ui-tests.log"
