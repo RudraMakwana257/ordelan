@@ -599,27 +599,31 @@ async function checkOutbox(admin, migrator, runtime, probe, runtimeUrl) {
     assert.deepEqual((await events()).rows, afterCorrection);
 
     // The database still defends other writers that bypass the helper.
-    await assert.rejects(
+    const insertDirectly = (sequence, payload) =>
       runtime.query(
         "INSERT INTO ordelan.outbox_events (event_id, aggregate_id, sequence, payload) VALUES ($1, $2, $3, $4)",
-        [randomUUID(), aggregate, "0", JSON.stringify(envelope)],
-      ),
-      { code: "23514", constraint: "outbox_events_sequence_check" },
-    );
+        [randomUUID(), aggregate, sequence, JSON.stringify(payload)],
+      );
+    await assert.rejects(insertDirectly("0", envelope), {
+      code: "23514",
+      constraint: "outbox_events_sequence_check",
+    });
     assert.deepEqual((await events()).rows, afterCorrection);
     for (const badPayload of [
       [],
       { type: "fixture.changed", data: {} },
       { ...envelope, version: "1" },
       { ...envelope, version: 0 },
+      { ...envelope, version: 1.5 },
       { ...envelope, type: " " },
       { ...envelope, data: [] },
     ]) {
-      await assert.rejects(
-        append(runtime, randomUUID(), aggregate, 2n, badPayload),
-        { code: "23514", constraint: "outbox_events_payload_envelope" },
-      );
+      await assert.rejects(insertDirectly("3", badPayload), {
+        code: "23514",
+        constraint: "outbox_events_payload_envelope",
+      });
     }
+    assert.deepEqual((await events()).rows, afterCorrection);
   } finally {
     try {
       await runtime.query("ROLLBACK");
