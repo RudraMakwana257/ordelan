@@ -85,6 +85,7 @@ const expectedScenarios = {
   5: {
     noShow: "Report reason: no-show",
     incomplete: "Report reason: incomplete work",
+    missingReportReason: "Required reason",
     sendReport: "Send action",
     offline: "Offline attempt",
     received: "Confirmed receipt",

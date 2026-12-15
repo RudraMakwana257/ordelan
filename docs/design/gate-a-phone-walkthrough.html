@@ -345,6 +345,13 @@
         "Payment record dekhein",
         "Payment record juo",
       ],
+      missingReportReason: [
+        "Select what happened before sending the report.",
+        "शिकायत भेजने से पहले चुनें कि क्या हुआ।",
+        "ફરિયાદ મોકલતા પહેલાં શું થયું તે પસંદ કરો.",
+        "Report bhejne se pehle chunein ki kya hua.",
+        "Report mokalta pehla shu thayu te pasand karo.",
+      ],
       noShow: [
         "Partner didn't arrive",
         "पार्टनर नहीं आए",
@@ -436,6 +443,7 @@
     let current = "hub";
     let returnFromSafety = "hub";
     let reportReason;
+    let reportReasonMissing = false;
     let separateServices = false;
 
     function translation(key) {
@@ -567,8 +575,25 @@
 
     function reportForm() {
       const form = document.createElement("form");
+      form.noValidate = true;
       const reasons = document.createElement("fieldset");
-      reasons.append(element("legend", "reason"));
+      const error = element("p", "missingReportReason");
+      error.id = "report-reason-error";
+      error.className = "panel notice";
+      reasons.append(element("legend", "reason"), error);
+
+      function updateError() {
+        error.hidden = !reportReasonMissing;
+        for (const radio of reasons.querySelectorAll("input")) {
+          if (reportReasonMissing) {
+            radio.setAttribute("aria-invalid", "true");
+            radio.setAttribute("aria-describedby", error.id);
+          } else {
+            radio.removeAttribute("aria-invalid");
+            radio.removeAttribute("aria-describedby");
+          }
+        }
+      }
       const choices = document.createElement("div");
       choices.className = "choices";
 
@@ -581,12 +606,17 @@
         radio.value = reason;
         radio.required = true;
         radio.checked = reportReason === reason;
-        radio.addEventListener("change", () => { reportReason = reason; });
+        radio.addEventListener("change", () => {
+          reportReason = reason;
+          reportReasonMissing = false;
+          updateError();
+        });
         label.prepend(radio);
         choices.append(label);
       }
 
       reasons.append(choices);
+      updateError();
       const action = document.createElement("div");
       action.className = "actions";
       const send = element("button", "sendReport");
@@ -596,6 +626,12 @@
       form.append(reasons, action);
       form.addEventListener("submit", (event) => {
         event.preventDefault();
+        if (!reportReason) {
+          reportReasonMissing = true;
+          updateError();
+          reasons.querySelector("input").focus();
+          return;
+        }
         navigate("reportOffline");
       });
       return form;
@@ -675,7 +711,10 @@
       current = destination;
       if (destination === "servicesHome") separateServices = true;
       if (destination === "homeOnly") separateServices = false;
-      if (destination === "hub") reportReason = undefined;
+      if (destination === "hub") {
+        reportReason = undefined;
+        reportReasonMissing = false;
+      }
       render(focusTarget);
     }
 

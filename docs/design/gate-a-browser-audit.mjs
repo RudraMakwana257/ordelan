@@ -419,10 +419,38 @@ async function checkReportSafety() {
         });
         await page.locator("#locale").selectOption(locale);
         await activate("report");
+        await activate("sendReport");
+        assert.equal(await heading.innerText(), labels.report[i]);
+        assert.equal(await messages.count(), 0);
+        const radios = page.getByRole("radio");
+        const error = page.locator("#report-reason-error");
+        assert.equal(
+          await error.isVisible(),
+          true,
+          `missing reason in ${locale} at ${width}`,
+        );
+        assert.equal(await error.innerText(), copy.missingReportReason[i]);
+        assert.ok(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+          `missing reason fits in ${locale} at ${width}`,
+        );
+        assert.equal(
+          await radios.first().evaluate((el) => el === document.activeElement),
+          true,
+        );
+        assert.equal(
+          await radios.first().getAttribute("aria-describedby"),
+          "report-reason-error",
+        );
+        assert.equal(await radios.first().getAttribute("aria-invalid"), "true");
         const choice = page.locator(`input[value="${reason}"]`);
         await choice.focus();
         await page.keyboard.press("Space");
         assert.equal(await choice.isChecked(), true);
+        assert.equal(await error.isVisible(), false);
+        assert.equal(await radios.first().getAttribute("aria-invalid"), null);
         await activate("sendReport");
         assert.deepEqual(await messages.allTextContents(), [
           copy[reason][i],
