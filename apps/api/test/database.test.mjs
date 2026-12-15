@@ -358,6 +358,10 @@ test("local migration and runtime roles have isolated privileges", async (t) => 
       () => checkPartnerOfferCapacity(admin, migrator, runtime, runtimeUrl),
     );
     await t.test(
+      "offer acceptance and pending cancellation serialize without orphaned reservations",
+      () => checkOfferCancellationRace(admin, migrator, runtime, runtimeUrl),
+    );
+    await t.test(
       "request retries replay a committed result and can recover a rolled-back claim",
       () => checkRequestIdempotency(admin, migrator, runtime, runtimeUrl),
     );
@@ -1087,6 +1091,132 @@ async function checkPartnerOfferCapacity(admin, setup, first, runtimeUrl) {
       } finally {
         await setup.query(
           `DROP TABLE IF EXISTS ${holds}, ${guards}; DROP SCHEMA ${schema}`,
+        );
+      }
+    }
+  }
+}
+
+async function checkOfferCancellationRace(admin, setup, first, runtimeUrl) {
+  const schema = `fixture_cancel_${randomUUID().replaceAll("-", "")}`;
+  const bookings = `${schema}.bookings`;
+  const offers = `${schema}.offers`;
+  const reservations = `${schema}.reservations`;
+  const second = new Client({
+    connectionString: runtimeUrl,
+    connectionTimeoutMillis: 2000,
+    statement_timeout: 8000,
+  });
+
+  // Both synthetic commands recheck the pending booking while holding its lock.
+  // Cancellation here only applies to pending bookings.
+  async function transition(client, booking, nextStatus) {
+    const locked = await client.query(
+      `SELECT status FROM ${bookings} WHERE id = $1 FOR UPDATE`,
+      [booking],
+    );
+    assert.equal(locked.rowCount, 1);
+    if (locked.rows[0].status !== "pending") return false;
+
+    const accepted = nextStatus === "assigned";
+    const offer = await client.query(
+      `UPDATE ${offers} SET status = $2
+       WHERE booking_id = $1 AND status = 'open' RETURNING partner_id`,
+      [booking, accepted ? "accepted" : "closed"],
+    );
+    assert.equal(offer.rowCount, 1);
+    if (accepted) {
+      await client.query(
+        `INSERT INTO ${reservations} (booking_id, partner_id) VALUES ($1, $2)`,
+        [booking, offer.rows[0].partner_id],
+      );
+    }
+    await client.query(`UPDATE ${bookings} SET status = $2 WHERE id = $1`, [
+      booking,
+      nextStatus,
+    ]);
+    return true;
+  }
+
+  async function readState(booking) {
+    const { rows } = await setup.query(
+      `SELECT b.status AS booking_status, o.status AS offer_status,
+              r.partner_id AS reserved_partner
+       FROM ${bookings} b JOIN ${offers} o ON o.booking_id = b.id
+       LEFT JOIN ${reservations} r ON r.booking_id = b.id
+       WHERE b.id = $1`,
+      [booking],
+    );
+    return rows;
+  }
+
+  await setup.query(`CREATE SCHEMA ${schema}`);
+  let waiting;
+  try {
+    await setup.query(`
+      CREATE TABLE ${bookings} (id uuid PRIMARY KEY, status text NOT NULL);
+      CREATE TABLE ${offers} (
+        booking_id uuid PRIMARY KEY REFERENCES ${bookings} (id),
+        partner_id uuid NOT NULL, status text NOT NULL
+      );
+      CREATE TABLE ${reservations} (
+        booking_id uuid PRIMARY KEY REFERENCES ${bookings} (id), partner_id uuid NOT NULL
+      );
+      GRANT USAGE ON SCHEMA ${schema} TO ordelan_runtime;
+      GRANT SELECT, UPDATE (status) ON ${bookings}, ${offers} TO ordelan_runtime;
+      GRANT INSERT ON ${reservations} TO ordelan_runtime;
+    `);
+    await second.connect();
+    for (const [winner, loser] of [
+      ["cancelled", "assigned"],
+      ["assigned", "cancelled"],
+    ]) {
+      const booking = randomUUID();
+      const partner = randomUUID();
+      await setup.query(`INSERT INTO ${bookings} VALUES ($1, 'pending')`, [
+        booking,
+      ]);
+      await setup.query(`INSERT INTO ${offers} VALUES ($1, $2, 'open')`, [
+        booking,
+        partner,
+      ]);
+
+      await first.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+      assert.equal(await transition(first, booking, winner), true);
+      await second.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+      waiting = transition(second, booking, loser);
+      void waiting.catch(() => {});
+      await waitForTransactionBlock(admin, second.processID, first.processID);
+      assert.deepEqual(await readState(booking), [
+        {
+          booking_status: "pending",
+          offer_status: "open",
+          reserved_partner: null,
+        },
+      ]);
+
+      assert.equal((await first.query("COMMIT")).command, "COMMIT");
+      assert.equal(await waiting, false);
+      assert.equal((await second.query("COMMIT")).command, "COMMIT");
+      const accepted = winner === "assigned";
+      assert.deepEqual(await readState(booking), [
+        {
+          booking_status: winner,
+          offer_status: accepted ? "accepted" : "closed",
+          reserved_partner: accepted ? partner : null,
+        },
+      ]);
+    }
+  } finally {
+    try {
+      await first.query("ROLLBACK");
+    } finally {
+      try {
+        await Promise.allSettled([waiting]);
+        await second.end();
+      } finally {
+        await setup.query(
+          `DROP TABLE IF EXISTS ${reservations}, ${offers}, ${bookings}; DROP SCHEMA ${schema}`,
         );
       }
     }
