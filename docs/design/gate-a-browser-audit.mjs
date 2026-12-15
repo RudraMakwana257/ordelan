@@ -24,6 +24,7 @@ try {
   await checkReflow();
   await checkInspection();
   await checkPartnerReturn();
+  await checkReportSafety();
 } finally {
   await browser.close();
 }
@@ -369,4 +370,95 @@ async function checkPartnerReturn() {
       `Passed ${cases} keyboard direct return, safety detour, and expired cases; zero HTTP requests`,
     );
   }
+}
+
+async function checkReportSafety() {
+  const source = readFileSync(file, "utf8");
+  const data = source
+    .match(/const locales = \[[^]*?\n    const screen =/)[0]
+    .replace(/\n    const screen =$/, "");
+  const { copy, labels, locales } = runInNewContext(
+    data + "\n({copy, labels, locales})",
+    Object.create(null),
+    { timeout: 100 },
+  );
+  let requests = 0;
+  let cases = 0;
+  for (const width of [320, 390]) {
+    const context = await browser.newContext({
+      viewport: { width, height: 640 },
+    });
+    await context.route(/^https?:/, async (route) => {
+      requests++;
+      await route.abort();
+    });
+    const page = await context.newPage();
+    const heading = page.locator("#screen h1");
+    const messages = page.locator("#screen > p");
+    for (const [i, locale] of locales.entries()) {
+      const button = (key) =>
+        page.getByRole("button", {
+          name: (copy[key] ?? labels[key])[i],
+          exact: true,
+        });
+      async function activate(key) {
+        const control = button(key);
+        assert.equal(
+          await control.count(),
+          1,
+          `${key} in ${locale} at ${width}`,
+        );
+        await control.focus();
+        await page.keyboard.press("Enter");
+      }
+      for (const reason of ["noShow", "incomplete"]) {
+        await page.goto(pathToFileURL(file).href);
+        await page.evaluate(() => {
+          document.documentElement.style.fontSize = "200%";
+        });
+        await page.locator("#locale").selectOption(locale);
+        await activate("report");
+        const choice = page.locator(`input[value="${reason}"]`);
+        await choice.focus();
+        await page.keyboard.press("Space");
+        assert.equal(await choice.isChecked(), true);
+        await activate("sendReport");
+        assert.deepEqual(await messages.allTextContents(), [
+          copy[reason][i],
+          copy.offline[i],
+        ]);
+        await activate("reconnect");
+        for (const [status, beforeSend] of [
+          ["readyToRetry", true],
+          ["received", false],
+        ]) {
+          assert.deepEqual(await messages.allTextContents(), [
+            copy[reason][i],
+            (copy[status] ?? labels[status])[i],
+          ]);
+          await activate("urgentSafety");
+          assert.equal(await heading.innerText(), labels.urgentSafety[i]);
+          await activate("returnToWalkthrough");
+          assert.deepEqual(await messages.allTextContents(), [
+            copy[reason][i],
+            (copy[status] ?? labels[status])[i],
+          ]);
+          assert.equal(
+            await button("urgentSafety").evaluate(
+              (el) => el === document.activeElement,
+            ),
+            true,
+          );
+          assert.equal(await button("sendReport").count(), beforeSend ? 1 : 0);
+          if (beforeSend) await activate("sendReport");
+        }
+        cases++;
+      }
+    }
+    await context.close();
+  }
+  assert.equal(requests, 0);
+  console.log(
+    `Passed ${cases} report retry and receipt Safety Help keyboard paths; zero HTTP requests`,
+  );
 }
