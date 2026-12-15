@@ -103,23 +103,38 @@ test("an unexpected journal identity fails closed", async () => {
   assert.equal(client.queries.length, 1);
 });
 
-test("the expected local migration identity is accepted", async () => {
+const migrationIdentity = {
+  login: "ordelan_migrator",
+  role: "ordelan_migrator",
+  database: "ordelan_local",
+};
+
+test("the expected local migration login, effective role and database are accepted", async () => {
   const client = {
-    query: async () => ({
-      rows: [{ role: "ordelan_migrator", database: "ordelan_local" }],
-    }),
+    async query(sql) {
+      assert.match(sql, /session_user AS login/);
+      assert.match(sql, /current_user AS role/);
+      assert.match(sql, /current_database\(\) AS database/);
+      return { rows: [migrationIdentity] };
+    },
   };
   await assertLocalMigrationIdentity(client);
 });
 
-test("an unexpected migration identity fails closed", async () => {
-  const client = {
-    query: async () => ({
-      rows: [{ role: "ordelan_bootstrap", database: "ordelan_local" }],
-    }),
-  };
-  await assert.rejects(
-    assertLocalMigrationIdentity(client),
-    /must use ordelan_migrator on ordelan_local/,
-  );
-});
+for (const [field, unexpected] of [
+  ["login", "ordelan_bootstrap"],
+  ["role", "ordelan_runtime"],
+  ["database", "postgres"],
+]) {
+  test(`an unexpected migration ${field} fails closed`, async () => {
+    const client = {
+      query: async () => ({
+        rows: [{ ...migrationIdentity, [field]: unexpected }],
+      }),
+    };
+    await assert.rejects(
+      assertLocalMigrationIdentity(client),
+      /must use ordelan_migrator on ordelan_local/,
+    );
+  });
+}
