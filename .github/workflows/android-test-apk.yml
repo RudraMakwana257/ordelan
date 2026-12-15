@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/android-test-apk.yml"
+      - "infrastructure/mobile/build-android-test-apk.sh"
   workflow_dispatch:
 
 permissions:
@@ -68,23 +69,7 @@ jobs:
           echo "AVDMANAGER=${sdkmanager%/*}/avdmanager" >> "$GITHUB_ENV"
       - name: Assemble and inspect a local test APK
         shell: bash
-        run: |
-          cd "apps/$APP"
-          pnpm exec expo prebuild --platform android --no-install
-          cd android
-          ./gradlew --no-daemon --console=plain :app:assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64
-          apk=app/build/outputs/apk/release/app-release.apk
-          tools="$ANDROID_HOME/build-tools/37.0.0"
-          "$tools/apksigner" verify "$apk"
-          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/ordelan-apk-badging"
-          grep -Fq "package: name='$APP_ID' " "$RUNNER_TEMP/ordelan-apk-badging"
-          test "$(unzip -p "$apk" assets/index.android.bundle | wc -c)" -gt 0
-          zipinfo -1 "$apk" > "$RUNNER_TEMP/ordelan-apk-entries"
-          grep -q '^lib/arm64-v8a/.*\.so$' "$RUNNER_TEMP/ordelan-apk-entries"
-          grep -q '^lib/x86_64/.*\.so$' "$RUNNER_TEMP/ordelan-apk-entries"
-          printf 'Source SHA: '
-          git rev-parse HEAD
-          sha256sum "$apk"
+        run: bash infrastructure/mobile/build-android-test-apk.sh "$APP"
       - name: Verify a cold offline launch on the emulator
         shell: bash
         run: |
