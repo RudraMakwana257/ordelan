@@ -354,6 +354,10 @@ test("local migration and runtime roles have isolated privileges", async (t) => 
       () => checkDispatchLeaseFence(admin, migrator, runtime, runtimeUrl),
     );
     await t.test(
+      "request retries replay a committed result and can recover a rolled-back claim",
+      () => checkRequestIdempotency(admin, migrator, runtime, runtimeUrl),
+    );
+    await t.test(
       "consumer receipt and local projection commit together under duplicate delivery",
       () =>
         checkConsumerDeduplication(
@@ -949,6 +953,125 @@ async function checkDispatchLeaseFence(admin, setup, first, runtimeUrl) {
       } finally {
         await setup.query(
           `DROP TABLE IF EXISTS ${dispatch}; DROP SCHEMA ${schema}`,
+        );
+      }
+    }
+  }
+}
+
+async function checkRequestIdempotency(admin, setup, first, runtimeUrl) {
+  const schema = `fixture_request_${randomUUID().replaceAll("-", "")}`;
+  const records = `${schema}.records`;
+  const effects = `${schema}.effects`;
+  const actor = randomUUID();
+  const target = randomUUID();
+  const hash = (version) =>
+    createHash("sha256")
+      .update(JSON.stringify({ target, version }))
+      .digest("hex");
+  const originalHash = hash(1);
+  const changedHash = hash(2);
+  const second = new Client({
+    connectionString: runtimeUrl,
+    connectionTimeoutMillis: 2000,
+    statement_timeout: 8000,
+  });
+
+  // The caller owns the transaction. This fixture stores a result reference,
+  // so the same key and request hash can return it without repeating the write.
+  async function apply(client, key, requestHash) {
+    const scope = [actor, "synthetic-update", key];
+    const resultId = randomUUID();
+    const claim = await client.query(
+      `INSERT INTO ${records} (actor, operation, request_key, request_hash, result_id)
+       VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
+      [...scope, requestHash, resultId],
+    );
+    if (claim.rowCount === 1) {
+      await client.query(
+        `INSERT INTO ${effects} (request_key, result_id) VALUES ($1, $2)`,
+        [key, resultId],
+      );
+      return { outcome: "applied", resultId };
+    }
+    // READ COMMITTED takes a new snapshot after the conflicting insert waits.
+    const existing = await client.query(
+      `SELECT request_hash, result_id FROM ${records}
+       WHERE actor = $1 AND operation = $2 AND request_key = $3`,
+      scope,
+    );
+    assert.equal(existing.rowCount, 1);
+    const row = existing.rows[0];
+    if (row.request_hash !== requestHash) return { outcome: "conflict" };
+    return { outcome: "replayed", resultId: row.result_id };
+  }
+
+  await setup.query(`CREATE SCHEMA ${schema}`);
+  let pending;
+  try {
+    await setup.query(`
+      CREATE TABLE ${records} (
+        actor uuid NOT NULL, operation text NOT NULL, request_key uuid NOT NULL,
+        request_hash text NOT NULL, result_id uuid NOT NULL,
+        PRIMARY KEY (actor, operation, request_key)
+      );
+      CREATE TABLE ${effects} (request_key uuid NOT NULL, result_id uuid PRIMARY KEY);
+      GRANT USAGE ON SCHEMA ${schema} TO ordelan_runtime;
+      GRANT SELECT, INSERT ON ${records} TO ordelan_runtime;
+      GRANT INSERT ON ${effects} TO ordelan_runtime;
+    `);
+    await second.connect();
+    for (const completion of ["COMMIT", "ROLLBACK"]) {
+      const key = randomUUID();
+      await first.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+      const original = await apply(first, key, originalHash);
+      assert.equal(original.outcome, "applied");
+
+      await second.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+      pending = apply(second, key, originalHash);
+      void pending.catch(() => {});
+      await waitForTransactionBlock(admin, second.processID, first.processID);
+      assert.equal((await first.query(completion)).command, completion);
+      const retry = await pending;
+      if (completion === "COMMIT") {
+        assert.deepEqual(retry, {
+          outcome: "replayed",
+          resultId: original.resultId,
+        });
+      } else {
+        assert.equal(retry.outcome, "applied");
+        assert.notEqual(retry.resultId, original.resultId);
+      }
+      assert.equal((await second.query("COMMIT")).command, "COMMIT");
+      await first.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+      assert.deepEqual(await apply(first, key, changedHash), {
+        outcome: "conflict",
+      });
+      assert.equal((await first.query("COMMIT")).command, "COMMIT");
+
+      const receipt = await setup.query(
+        `SELECT request_hash, result_id FROM ${records} WHERE request_key = $1`,
+        [key],
+      );
+      assert.deepEqual(receipt.rows, [
+        { request_hash: originalHash, result_id: retry.resultId },
+      ]);
+      const persisted = await setup.query(
+        `SELECT result_id FROM ${effects} WHERE request_key = $1`,
+        [key],
+      );
+      assert.deepEqual(persisted.rows, [{ result_id: retry.resultId }]);
+    }
+  } finally {
+    try {
+      await first.query("ROLLBACK");
+    } finally {
+      try {
+        await Promise.allSettled([pending]);
+        await second.end();
+      } finally {
+        await setup.query(
+          `DROP TABLE IF EXISTS ${effects}, ${records}; DROP SCHEMA ${schema}`,
         );
       }
     }
