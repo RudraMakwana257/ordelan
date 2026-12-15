@@ -564,22 +564,34 @@ async function checkOutbox(admin, migrator, runtime, probe, runtimeUrl) {
     assert.deepEqual((await state()).rows, [{ label: "committed" }]);
     assert.deepEqual((await events()).rows, committed);
 
-    // Correcting an invalid sequence can recover the same transaction.
+    // Correcting invalid event inputs can recover the same transaction.
     const correctedEventId = randomUUID();
     await runtime.query("BEGIN");
     await runtime.query(
       "UPDATE ordelan.t02_grant_fixture SET label = $1 WHERE id = $2",
-      ["corrected sequence", aggregate],
+      ["corrected outbox event", aggregate],
     );
     await assert.rejects(append(runtime, correctedEventId, aggregate, 0n), {
       name: "RangeError",
       message: "Outbox sequence must fit a positive PostgreSQL bigint",
     });
+    await assert.rejects(
+      append(runtime, correctedEventId, aggregate, 2n, {
+        ...envelope,
+        version: 1.5,
+      }),
+      {
+        name: "RangeError",
+        message: "Outbox payload version must be a positive integer",
+      },
+    );
     await append(runtime, correctedEventId, aggregate, 2n);
     assert.deepEqual((await state()).rows, [{ label: "committed" }]);
     assert.deepEqual((await events()).rows, committed);
     assert.equal((await runtime.query("COMMIT")).command, "COMMIT");
-    assert.deepEqual((await state()).rows, [{ label: "corrected sequence" }]);
+    assert.deepEqual((await state()).rows, [
+      { label: "corrected outbox event" },
+    ]);
     const afterCorrection = [
       ...committed,
       { event_id: correctedEventId, sequence: "2" },
@@ -587,27 +599,31 @@ async function checkOutbox(admin, migrator, runtime, probe, runtimeUrl) {
     assert.deepEqual((await events()).rows, afterCorrection);
 
     // The database still defends other writers that bypass the helper.
-    await assert.rejects(
+    const insertDirectly = (sequence, payload) =>
       runtime.query(
         "INSERT INTO ordelan.outbox_events (event_id, aggregate_id, sequence, payload) VALUES ($1, $2, $3, $4)",
-        [randomUUID(), aggregate, "0", JSON.stringify(envelope)],
-      ),
-      { code: "23514", constraint: "outbox_events_sequence_check" },
-    );
+        [randomUUID(), aggregate, sequence, JSON.stringify(payload)],
+      );
+    await assert.rejects(insertDirectly("0", envelope), {
+      code: "23514",
+      constraint: "outbox_events_sequence_check",
+    });
     assert.deepEqual((await events()).rows, afterCorrection);
     for (const badPayload of [
       [],
       { type: "fixture.changed", data: {} },
       { ...envelope, version: "1" },
       { ...envelope, version: 0 },
+      { ...envelope, version: 1.5 },
       { ...envelope, type: " " },
       { ...envelope, data: [] },
     ]) {
-      await assert.rejects(
-        append(runtime, randomUUID(), aggregate, 2n, badPayload),
-        { code: "23514", constraint: "outbox_events_payload_envelope" },
-      );
+      await assert.rejects(insertDirectly("3", badPayload), {
+        code: "23514",
+        constraint: "outbox_events_payload_envelope",
+      });
     }
+    assert.deepEqual((await events()).rows, afterCorrection);
   } finally {
     try {
       await runtime.query("ROLLBACK");

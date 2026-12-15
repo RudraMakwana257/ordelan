@@ -47,6 +47,28 @@ test("outbox serialization rejects nested non-finite numbers before SQL", async 
   assert.equal(query.mock.callCount(), 0);
 });
 
+test("outbox rejects invalid payload versions before SQL", async (t) => {
+  const query = t.mock.fn(async () => {});
+  for (const version of [undefined, null, "1", 0, -1, 1.5, NaN, Infinity]) {
+    await assert.rejects(
+      appendOutboxEvent(
+        { query },
+        { ...fixture, payload: { ...fixture.payload, version } },
+      ),
+      {
+        name: "RangeError",
+        message: "Outbox payload version must be a positive integer",
+      },
+    );
+  }
+  await appendOutboxEvent(
+    { query },
+    { ...fixture, payload: { ...fixture.payload, version: 2 } },
+  );
+  assert.equal(query.mock.callCount(), 1);
+  assert.equal(JSON.parse(query.mock.calls[0].arguments[1][3]).version, 2);
+});
+
 test("outbox accepts the positive bigint bounds without rounding", async (t) => {
   const query = t.mock.fn(async () => {});
   for (const sequence of [1n, 9_223_372_036_854_775_807n]) {

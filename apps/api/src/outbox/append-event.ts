@@ -41,6 +41,10 @@ export async function appendOutboxEvent(
     );
   }
 
+  if (!Number.isInteger(event.payload.version) || event.payload.version < 1) {
+    throw new RangeError("Outbox payload version must be a positive integer");
+  }
+
   const payload = JSON.stringify(event.payload, (_key, value: unknown) => {
     // JSON.stringify would otherwise silently replace these numbers with null.
     if (typeof value === "number" && !Number.isFinite(value)) {
