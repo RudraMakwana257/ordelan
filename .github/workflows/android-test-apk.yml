@@ -5,6 +5,10 @@ on:
     paths:
       - ".github/workflows/android-test-apk.yml"
       - "infrastructure/mobile/build-android-test-apk.sh"
+      - "apps/customer-mobile/**"
+      - "apps/partner-mobile/**"
+      - "packages/ui-mobile/package.json"
+      - "packages/ui-mobile/src/**"
   workflow_dispatch:
 
 permissions:
