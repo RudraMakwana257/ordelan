@@ -182,7 +182,7 @@ test(
   },
 );
 
-test("local GiST exclusion prevents overlapping reservations for one partner", async () => {
+test("local GiST exclusion protects reservations and atomic quote extensions", async () => {
   assert.equal(process.env.PGHOST, "127.0.0.1");
   const port = Number(process.env.PGPORT);
   assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
