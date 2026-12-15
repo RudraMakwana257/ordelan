@@ -346,7 +346,7 @@ test("local migration and runtime roles have isolated privileges", async (t) => 
       () => checkOutbox(admin, migrator, runtime, probe, runtimeUrl),
     );
     await t.test(
-      "shared admission serializes claims, releases, and intake pauses",
+      "shared admission serializes claims, releases, and pauses and checks expiry after locking",
       () => checkSharedAdmission(admin, migrator, runtime, runtimeUrl),
     );
     await t.test(
@@ -658,7 +658,8 @@ async function checkSharedAdmission(admin, setup, first, runtimeUrl) {
     await lockGuard(client);
     const { rowCount } = await client.query(
       `UPDATE ${schema}.pending SET released_by = $2
-       WHERE booking_id = $1 AND released_by IS NULL`,
+       WHERE booking_id = $1 AND released_by IS NULL
+         AND ($2 <> 'accepted' OR confirmation_deadline > clock_timestamp())`,
       [booking, reason],
     );
     return rowCount;
@@ -672,7 +673,8 @@ async function checkSharedAdmission(admin, setup, first, runtimeUrl) {
         id integer PRIMARY KEY, capacity integer NOT NULL, intake_open boolean NOT NULL
       );
       CREATE TABLE ${schema}.pending (
-        booking_id uuid PRIMARY KEY, zone text NOT NULL, released_by text
+        booking_id uuid PRIMARY KEY, zone text NOT NULL, released_by text,
+        confirmation_deadline timestamptz NOT NULL DEFAULT clock_timestamp() + interval '1 hour'
       );
       INSERT INTO ${schema}.guard VALUES (1, 1, true);
       GRANT USAGE ON SCHEMA ${schema} TO ordelan_runtime;
@@ -759,6 +761,51 @@ async function checkSharedAdmission(admin, setup, first, runtimeUrl) {
     );
     await second.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     assert.equal(await admit(second, thirdBooking, "synthetic-zone-a"), 1);
+    assert.equal((await second.query("COMMIT")).command, "COMMIT");
+
+    await first.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    await lockGuard(first);
+    await second.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    competingWrite = release(second, secondBooking, "accepted");
+    void competingWrite.catch(() => {});
+    await waitForTransactionBlock(admin, second.processID, first.processID);
+    const {
+      rows: [waiting],
+    } = await setup.query(
+      `SELECT confirmation_deadline > clock_timestamp() AS still_open
+       FROM ${schema}.pending WHERE booking_id = $1`,
+      [secondBooking],
+    );
+    assert.equal(waiting.still_open, true);
+    // Arm the fixture deadline only after observing the blocked acceptance.
+    const deadline = await setup.query(
+      `WITH armed AS (
+         UPDATE ${schema}.pending
+         SET confirmation_deadline = clock_timestamp() + interval '100 milliseconds'
+         WHERE booking_id = $1
+         RETURNING confirmation_deadline
+       )
+       SELECT pg_sleep_until(confirmation_deadline) FROM armed`,
+      [secondBooking],
+    );
+    assert.equal(deadline.rowCount, 1);
+    assert.equal((await first.query("COMMIT")).command, "COMMIT");
+    assert.equal(await competingWrite, 0);
+
+    const {
+      rows: [expired],
+    } = await second.query(
+      `SELECT released_by, transaction_timestamp() < confirmation_deadline AS was_open,
+            clock_timestamp() >= confirmation_deadline AS is_expired
+       FROM ${schema}.pending WHERE booking_id = $1`,
+      [secondBooking],
+    );
+    assert.deepEqual(expired, {
+      released_by: null,
+      was_open: true,
+      is_expired: true,
+    });
+    assert.equal(await release(second, thirdBooking, "accepted"), 1);
     assert.equal((await second.query("COMMIT")).command, "COMMIT");
   } finally {
     try {
