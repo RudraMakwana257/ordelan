@@ -69,6 +69,29 @@ test("outbox rejects invalid payload versions before SQL", async (t) => {
   assert.equal(JSON.parse(query.mock.calls[0].arguments[1][3]).version, 2);
 });
 
+test("outbox rejects blank or non-string event types before SQL", async (t) => {
+  const query = t.mock.fn(async () => {});
+  for (const type of [undefined, null, 0, [], "", "   "]) {
+    await assert.rejects(
+      appendOutboxEvent(
+        { query },
+        { ...fixture, payload: { ...fixture.payload, type } },
+      ),
+      {
+        name: "TypeError",
+        message: "Outbox payload type must be a nonblank string",
+      },
+    );
+  }
+  const type = " fixture.changed ";
+  await appendOutboxEvent(
+    { query },
+    { ...fixture, payload: { ...fixture.payload, type } },
+  );
+  assert.equal(query.mock.callCount(), 1);
+  assert.equal(JSON.parse(query.mock.calls[0].arguments[1][3]).type, type);
+});
+
 test("outbox accepts the positive bigint bounds without rounding", async (t) => {
   const query = t.mock.fn(async () => {});
   for (const sequence of [1n, 9_223_372_036_854_775_807n]) {
