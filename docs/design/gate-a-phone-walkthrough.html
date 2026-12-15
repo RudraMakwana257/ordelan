@@ -542,7 +542,10 @@
     function actionButton(key, destination) {
       const button = element("button", key);
       button.type = "button";
-      button.addEventListener("click", () => navigate(destination));
+      button.addEventListener("click", () => {
+        const focusTarget = key === "returnToWalkthrough" ? "urgentSafety" : "heading";
+        navigate(destination, focusTarget);
+      });
       return button;
     }
 
@@ -559,7 +562,7 @@
       return nav;
     }
 
-    function render(moveFocus) {
+    function render(focusTarget) {
       const { title, messages = [], actions = [], tone = "" } = steps[current];
       const screenActions = current === "urgentSafety" ? [["returnToWalkthrough", returnFromSafety]] : actions;
       document.documentElement.lang = picker.value;
@@ -583,11 +586,13 @@
         screen.append(paragraph);
       }
 
+      let actionToFocus;
       if (screenActions.length) {
         const group = document.createElement("div");
         group.className = "actions";
         for (const [key, destination] of screenActions) {
           const button = actionButton(key, destination);
+          if (key === focusTarget) actionToFocus = button;
           if (group.childElementCount === 0 && current !== "hub" && destination !== "urgentSafety") button.className = "primary";
           group.append(button);
         }
@@ -598,24 +603,26 @@
         screen.append(catalogueTabs());
       }
 
-      if (moveFocus) {
+      if (actionToFocus) {
+        actionToFocus.focus();
+      } else if (focusTarget) {
         heading.focus();
         window.scrollTo(0, 0);
       }
     }
 
-    function navigate(destination) {
+    function navigate(destination, focusTarget = "heading") {
       if (destination === "urgentSafety") returnFromSafety = current;
       current = destination;
       if (destination === "servicesHome") separateServices = true;
       if (destination === "homeOnly") separateServices = false;
       if (destination === "hub") reportReason = undefined;
-      render(true);
+      render(focusTarget);
     }
 
-    picker.addEventListener("change", () => render(false));
+    picker.addEventListener("change", () => render());
     restart.addEventListener("click", () => navigate("hub"));
-    render(false);
+    render();
   </script>
 </body>
 </html>
