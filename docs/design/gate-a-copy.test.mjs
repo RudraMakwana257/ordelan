@@ -63,6 +63,8 @@ const expectedScenarios = {
     accept: "Accept action",
     expired: "Offer expired",
     accepted: "Accepted",
+    jobDetails: "Job details",
+    sampleAddress: "Sample address",
   },
   3: {
     extra: "Proposed extra",

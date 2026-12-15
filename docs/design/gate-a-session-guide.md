@@ -2,7 +2,7 @@
 
 Open [gate-a-phone-walkthrough.html](gate-a-phone-walkthrough.html) directly from disk. Choose English, Hindi, Gujarati, Hinglish or Gujlish in **Language**. Return to the scenario list with **Walkthrough**. Keep this guide on a separate screen or page. Ask the prompts in the participant's preferred language and let them explain what they see before offering help.
 
-The file uses synthetic states and runs locally. The scenario controls stand in for a code arriving, time passing, a status refresh and a connection returning. No account, address, email, payment or support system is involved. A reload starts a fresh session.
+The file uses synthetic states and runs locally. The scenario controls stand in for a code arriving, time passing, a status refresh and a connection returning. No real account, address, email, payment or support system is involved. A reload starts a fresh session.
 
 ## Fixtures
 
@@ -13,7 +13,7 @@ The exact display values and status copy come from the [five-locale draft](../lo
 | Scenario | Ask the participant | Expected interpretation for debrief |
 | --- | --- | --- |
 | Request and confirmation | Can you count on someone coming at 10:00 from this screen? What does ₹250 cover? What changes when you check again? | The request is pending until confirmed and closes if confirmation does not arrive by 09:00. A confirmed screen shows the booked 10:00 time. ₹250 is for inspection, and any repair gets a separate quote. |
-| Partner login and offer | What would you do if the email code is late? If you open the offer after it expires, is the job yours? When can you see the address? What does ₹500 mean? | Check email and spam, then request a new code when available. An expired offer cannot be accepted and does not mean the partner declined it. The address is in the job details after acceptance. ₹500 is estimated take-home pay. |
+| Partner login and offer | What would you do if the email code is late? If you open the offer after it expires, is the job yours? When can you see the address? What does ₹500 mean? | Check email and spam, then request a new code when available. An expired offer cannot be accepted and does not mean the partner declined it. Only after accepting can the participant open **Job details** and see the clearly marked sample address. ₹500 is estimated take-home pay. |
 | Extra work and schedule conflict | What would you get for ₹750? After you check the extra time, what work is booked and what will it cost? Where would you go for help? | ₹750 and 45 minutes are the proposal for both tasks. With a conflict, the handle work is unapproved and the hinge adjustment stays at ₹600 and 30 minutes. Support can discuss a separate visit. |
 | Completion and payment | Has ₹600 been recorded as paid on the first screen? What changes after checking payment status? | The first screen records work completion with payment still pending. The second shows that ₹600 was verified and recorded. If the work was incomplete, choose **Report a problem** from the first screen and look for the incomplete-work reason. |
 | No-show or incomplete work | You tried to send a report offline. Has support received it? What would you do next? How do you know it arrived? | The attempt failed. Reconnect, retry and look for the explicit receipt from support. |
@@ -22,7 +22,7 @@ The exact display values and status copy come from the [five-locale draft](../lo
 ## Session sequence
 
 - Use the catalogue comparison below before exposing the booking flow. On the catalogue screen, ask the inspection question before sending the request. On the pending screen, ask the booking question before either status check. Replay to observe the other outcome. From the closed state, try **See other times**.
-- At partner sign-in, pause on the delayed-code state before offering help. Try **Send a new code**, continue with the code and read the eligible offer. Replay to compare acceptance with the expired state. Check that the expired state offers no acceptance action.
+- At partner sign-in, pause on the delayed-code state before offering help. Try **Send a new code**, continue with the code and read the eligible offer. After accepting, ask the participant to find the sample address in **Job details**. Replay to compare acceptance with the expired state. Check that the expired state offers no acceptance action.
 - Read the proposal, check extra time and follow the support action from the conflict. Observe what the participant expects before and after the check.
 - Read the completed-work screen, check payment status and open the payment record. Ask the participant to point to the wording that establishes payment.
 - Choose a report reason, send it and pause at the offline state. Open **Urgent safety help** and ask the participant to read the guidance without placing a call. Return and check that the selected reason is still present and that the report is still unsent. Then reconnect in the example, retry and check for the receipt. Replay with the other report reason.
