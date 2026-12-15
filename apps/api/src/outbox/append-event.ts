@@ -59,6 +59,16 @@ export async function appendOutboxEvent(
     return value;
   });
 
+  // Check the stored shape, since serialization can transform a value.
+  const envelope: unknown = payload === undefined ? null : JSON.parse(payload);
+  const data =
+    envelope !== null && typeof envelope === "object" && "data" in envelope
+      ? envelope.data
+      : undefined;
+  if (data === null || typeof data !== "object" || Array.isArray(data)) {
+    throw new TypeError("Outbox payload data must serialize to a JSON object");
+  }
+
   await transaction.query(
     `INSERT INTO ordelan.outbox_events (event_id, aggregate_id, sequence, payload)
      VALUES ($1, $2, $3, $4)`,
