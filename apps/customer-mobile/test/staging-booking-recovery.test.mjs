@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate } from "node:timers";
 import {
   createBookingRecovery,
   preferredReopenId,
@@ -50,7 +51,13 @@ test("after response loss and a new preview mount, replay keeps the original key
     return requests.get(input.key);
   }
   await assert.rejects(
-    sendRecoverableBooking(original, attempt, syntheticServer, notDefinitive),
+    sendRecoverableBooking(
+      original,
+      attempt,
+      "fresh",
+      syntheticServer,
+      notDefinitive,
+    ),
     /response lost/,
   );
   const remounted = createBookingRecovery(storage, "issuer:api:customer-1");
@@ -70,6 +77,7 @@ test("after response loss and a new preview mount, replay keeps the original key
     await sendRecoverableBooking(
       remounted,
       restored.attempt,
+      "retry",
       syntheticServer,
       notDefinitive,
     ),
@@ -92,6 +100,7 @@ test("without a persisted intent, no network send is permitted", async () => {
     sendRecoverableBooking(
       recovery,
       attempt,
+      "fresh",
       () => assert.fail("network called"),
       notDefinitive,
     ),
@@ -111,6 +120,7 @@ test("if writing the receipt fails after the server responds, retain the origina
     sendRecoverableBooking(
       recovery,
       attempt,
+      "fresh",
       async () => booking,
       notDefinitive,
     ),
@@ -138,6 +148,7 @@ test("same-scope mounts cannot replace or clear an unacknowledged attempt", asyn
   const sending = sendRecoverableBooking(
     first,
     attempt,
+    "fresh",
     () => {
       start();
       return response;
@@ -150,6 +161,7 @@ test("same-scope mounts cannot replace or clear an unacknowledged attempt", asyn
     sendRecoverableBooking(
       second,
       other,
+      "fresh",
       () => assert.fail("different attempt reached the server"),
       () => true,
     ),
@@ -161,6 +173,7 @@ test("same-scope mounts cannot replace or clear an unacknowledged attempt", asyn
   await sendRecoverableBooking(
     second,
     attempt,
+    "retry",
     async () => booking,
     notDefinitive,
   );
@@ -168,6 +181,7 @@ test("same-scope mounts cannot replace or clear an unacknowledged attempt", asyn
     sendRecoverableBooking(
       first,
       other,
+      "fresh",
       () => assert.fail("receipt overwritten"),
       () => true,
     ),
@@ -182,4 +196,141 @@ test("same-scope mounts cannot replace or clear an unacknowledged attempt", asyn
 test("an explicit reopen ID wins over a stored settled receipt", () => {
   assert.equal(preferredReopenId("EXPLICIT-ID", booking.id), "explicit-id");
   assert.equal(preferredReopenId(undefined, booking.id), booking.id);
+});
+
+test("a terminal rejection cannot be retried by a stale mount or resurrected as a fresh send", async () => {
+  const storage = deviceStorage();
+  const first = createBookingRecovery(storage, "scope");
+  const second = createBookingRecovery(storage, "scope");
+  await assert.rejects(
+    sendRecoverableBooking(
+      first,
+      attempt,
+      "fresh",
+      async () => {
+        throw new Error("connection lost");
+      },
+      notDefinitive,
+    ),
+    /connection lost/,
+  );
+  await assert.rejects(
+    sendRecoverableBooking(
+      first,
+      attempt,
+      "retry",
+      async () => {
+        throw new Error("admission full");
+      },
+      () => true,
+    ),
+    /admission full/,
+  );
+  assert.deepEqual(await second.load(), { kind: "rejected", key: attempt.key });
+  for (const mode of ["retry", "fresh"]) {
+    await assert.rejects(
+      sendRecoverableBooking(
+        second,
+        attempt,
+        mode,
+        async () => assert.fail("retired key was retried"),
+        notDefinitive,
+      ),
+      /Another request or receipt/,
+    );
+  }
+  assert.equal(
+    await sendRecoverableBooking(
+      second,
+      { ...attempt, key: "new-intent" },
+      "fresh",
+      async () => booking,
+      notDefinitive,
+    ),
+    booking,
+  );
+});
+
+test("a failed rejection write still revokes retry authority in the active app", async () => {
+  const storage = deviceStorage();
+  const set = storage.setItem;
+  let allowRejection = false;
+  storage.setItem = async (key, value) => {
+    if (JSON.parse(value).kind === "rejected" && !allowRejection)
+      throw new Error("storage temporarily unavailable");
+    await set(key, value);
+  };
+  const first = createBookingRecovery(storage, "scope");
+  const second = createBookingRecovery(storage, "scope");
+  const noSend = async () => assert.fail("unexpected request");
+  await assert.rejects(
+    sendRecoverableBooking(
+      first,
+      attempt,
+      "fresh",
+      async () => {
+        throw new Error("admission full");
+      },
+      () => true,
+    ),
+    /storage temporarily unavailable/,
+  );
+  await assert.rejects(
+    sendRecoverableBooking(second, attempt, "retry", noSend, notDefinitive),
+    /Another request or receipt/,
+  );
+  const next = { ...attempt, key: "new-intent" };
+  await assert.rejects(
+    sendRecoverableBooking(second, next, "fresh", noSend, notDefinitive),
+    /storage temporarily unavailable/,
+  );
+  allowRejection = true;
+  assert.equal(
+    await sendRecoverableBooking(
+      second,
+      next,
+      "fresh",
+      async () => booking,
+      notDefinitive,
+    ),
+    booking,
+  );
+});
+
+test("simultaneous fresh sends serialize before either mount reads an empty slot", async () => {
+  const storage = deviceStorage();
+  const get = storage.getItem;
+  let release;
+  const blocked = new Promise((resolve) => {
+    release = resolve;
+  });
+  let reads = 0;
+  storage.getItem = async (key) => {
+    if (++reads === 1) await blocked;
+    return get(key);
+  };
+  const first = createBookingRecovery(storage, "scope");
+  const second = createBookingRecovery(storage, "scope");
+  const sending = sendRecoverableBooking(
+    first,
+    attempt,
+    "fresh",
+    async () => booking,
+    notDefinitive,
+  );
+  const competing = assert.rejects(
+    sendRecoverableBooking(
+      second,
+      { ...attempt, key: "competing" },
+      "fresh",
+      async () => assert.fail("second mount sent"),
+      notDefinitive,
+    ),
+    /Another request or receipt/,
+  );
+  await new Promise(setImmediate);
+  const readsWhileBlocked = reads;
+  release();
+  await Promise.all([sending, competing]);
+  assert.equal(readsWhileBlocked, 1);
 });

@@ -1,7 +1,6 @@
 type Storage = {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<void>;
-  removeItem(key: string): Promise<void>;
 };
 
 export type RecoverableAttempt = {
@@ -11,6 +10,7 @@ export type RecoverableAttempt = {
 
 export type BookingRecovery =
   | { readonly kind: "pending"; readonly attempt: RecoverableAttempt }
+  | { readonly kind: "rejected"; readonly key: string }
   | { readonly kind: "receipt"; readonly bookingId: string };
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -18,6 +18,14 @@ const requestKey = /^[A-Za-z0-9_-]{1,128}$/;
 
 function parseRecovery(value: unknown): BookingRecovery {
   if (typeof value === "object" && value !== null && "kind" in value) {
+    if (
+      value.kind === "rejected" &&
+      "key" in value &&
+      typeof value.key === "string" &&
+      requestKey.test(value.key)
+    ) {
+      return { kind: "rejected", key: value.key };
+    }
     if (
       value.kind === "receipt" &&
       "bookingId" in value &&
@@ -66,6 +74,8 @@ function parseRecovery(value: unknown): BookingRecovery {
 // coordination prevents two mounts from treating the same empty slot as theirs.
 const queuesByStorage = new WeakMap<Storage, Map<string, Promise<unknown>>>();
 
+const rejectedByStorage = new WeakMap<Storage, Map<string, string>>();
+
 export class BookingRecoveryOccupied extends Error {
   constructor() {
     super(
@@ -99,6 +109,16 @@ export function createBookingRecovery(storage: Storage, scope: string) {
   const queues =
     queuesByStorage.get(storage) ?? new Map<string, Promise<unknown>>();
   queuesByStorage.set(storage, queues);
+  const rejected = rejectedByStorage.get(storage) ?? new Map<string, string>();
+  rejectedByStorage.set(storage, rejected);
+
+  async function persistRejection(key: string) {
+    await storage.setItem(
+      storageKey,
+      JSON.stringify({ kind: "rejected", key }),
+    );
+    if (rejected.get(storageKey) === key) rejected.delete(storageKey);
+  }
   return {
     exclusive<T>(work: () => Promise<T>) {
       const previous = queues.get(storageKey) ?? Promise.resolve();
@@ -109,14 +129,22 @@ export function createBookingRecovery(storage: Storage, scope: string) {
       });
     },
     async load(): Promise<BookingRecovery | null> {
+      const rejectedKey = rejected.get(storageKey);
+      if (rejectedKey !== undefined)
+        return { kind: "rejected", key: rejectedKey };
       const raw = await storage.getItem(storageKey);
       return raw === null ? null : parseRecovery(JSON.parse(raw) as unknown);
     },
     async save(value: BookingRecovery) {
+      // Flush a known rejection before replacing it with another pending send.
+      const rejectedKey = rejected.get(storageKey);
+      if (rejectedKey !== undefined) await persistRejection(rejectedKey);
       await storage.setItem(storageKey, JSON.stringify(parseRecovery(value)));
     },
-    async clear() {
-      await storage.removeItem(storageKey);
+    async reject(key: string) {
+      // Block other mounts even if the durable write is temporarily unavailable.
+      rejected.set(storageKey, key);
+      await persistRejection(key);
     },
   };
 }
@@ -124,15 +152,23 @@ export function createBookingRecovery(storage: Storage, scope: string) {
 export async function sendRecoverableBooking<Booking extends { id: string }>(
   recovery: ReturnType<typeof createBookingRecovery>,
   attempt: RecoverableAttempt,
+  mode: "fresh" | "retry",
   send: (attempt: RecoverableAttempt) => Promise<Booking>,
   isDefinitivelyRejected: (cause: unknown) => boolean,
 ): Promise<Booking> {
   return recovery.exclusive(async () => {
     const current = await recovery.load();
-    if (current !== null && !sameAttempt(current, attempt))
-      throw new BookingRecoveryOccupied();
-    // Do not contact the server until a process restart can recover this request.
-    if (current === null) await recovery.save({ kind: "pending", attempt });
+    if (mode === "retry") {
+      if (!sameAttempt(current, attempt)) throw new BookingRecoveryOccupied();
+    } else {
+      if (
+        current !== null &&
+        (current.kind !== "rejected" || current.key === attempt.key)
+      )
+        throw new BookingRecoveryOccupied();
+      // Do not contact the server until a process restart can recover this request.
+      await recovery.save({ kind: "pending", attempt });
+    }
     let receipt: Booking;
     try {
       receipt = await send(attempt);
@@ -140,7 +176,7 @@ export async function sendRecoverableBooking<Booking extends { id: string }>(
       if (isDefinitivelyRejected(error)) {
         if (!sameAttempt(await recovery.load(), attempt))
           throw new BookingRecoveryOccupied();
-        await recovery.clear();
+        await recovery.reject(attempt.key);
       }
       throw error;
     }

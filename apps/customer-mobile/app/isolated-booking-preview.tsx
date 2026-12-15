@@ -117,6 +117,7 @@ export function IsolatedBookingPreview({
         const booking = await sendRecoverableBooking(
           recovery.current,
           pending.attempt,
+          action === "send" ? "fresh" : "retry",
           ({ quote, key }) =>
             connection.client.send(
               { quoteId: quote.id, quoteVersion: quote.version },
