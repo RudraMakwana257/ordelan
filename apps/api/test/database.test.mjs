@@ -362,6 +362,10 @@ test("local migration and runtime roles have isolated privileges", async (t) => 
       () => checkOfferCancellationRace(admin, migrator, runtime, runtimeUrl),
     );
     await t.test(
+      "rescheduling a pending booking fences acceptance of the previous offer",
+      () => checkRescheduleOfferRace(admin, migrator, runtime, runtimeUrl),
+    );
+    await t.test(
       "request retries replay a committed result and can recover a rolled-back claim",
       () => checkRequestIdempotency(admin, migrator, runtime, runtimeUrl),
     );
@@ -1224,6 +1228,139 @@ async function checkOfferCancellationRace(admin, setup, first, runtimeUrl) {
           booking_status: winner,
           offer_status: accepted ? "accepted" : "closed",
           reserved_partner: accepted ? partner : null,
+        },
+      ]);
+    }
+  } finally {
+    try {
+      await first.query("ROLLBACK");
+    } finally {
+      try {
+        await Promise.allSettled([waiting]);
+        await second.end();
+      } finally {
+        await setup.query(
+          `DROP TABLE IF EXISTS ${reservations}, ${offers}, ${bookings}; DROP SCHEMA ${schema}`,
+        );
+      }
+    }
+  }
+}
+
+async function checkRescheduleOfferRace(admin, setup, first, runtimeUrl) {
+  const schema = `fixture_reschedule_${randomUUID().replaceAll("-", "")}`;
+  const bookings = `${schema}.bookings`;
+  const offers = `${schema}.offers`;
+  const reservations = `${schema}.reservations`;
+  const originalSlot = "10:00:00";
+  const newSlot = "11:00:00";
+  const second = new Client({
+    connectionString: runtimeUrl,
+    connectionTimeoutMillis: 2000,
+    statement_timeout: 8000,
+  });
+
+  async function lockBooking(client, id) {
+    const { rows } = await client.query(
+      `SELECT generation, slot::text, assigned FROM ${bookings} WHERE id = $1 FOR UPDATE`,
+      [id],
+    );
+    assert.equal(rows.length, 1);
+    return rows[0];
+  }
+
+  // These synthetic commands cover pending requests and existing offers.
+  async function reschedule(client, id) {
+    const booking = await lockBooking(client, id);
+    if (booking.assigned) return false;
+    await client.query(
+      `UPDATE ${bookings} SET generation = generation + 1, slot = $2 WHERE id = $1`,
+      [id, newSlot],
+    );
+    const result = await client.query(
+      `UPDATE ${offers} SET state = 'closed' WHERE booking_id = $1 AND generation = $2 AND state = 'open'`,
+      [id, booking.generation],
+    );
+    assert.equal(result.rowCount, 1);
+    return true;
+  }
+
+  async function acceptOriginalOffer(client, id) {
+    const booking = await lockBooking(client, id);
+    if (booking.assigned || booking.generation !== 1) return false;
+    const { rows } = await client.query(
+      `UPDATE ${offers} SET state = 'accepted' WHERE booking_id = $1 AND generation = $2 AND state = 'open'
+       RETURNING partner_id`,
+      [id, booking.generation],
+    );
+    assert.equal(rows.length, 1);
+    await client.query(`UPDATE ${bookings} SET assigned = true WHERE id = $1`, [
+      id,
+    ]);
+    await client.query(
+      `INSERT INTO ${reservations} (booking_id, partner_id, slot) VALUES ($1, $2, $3)`,
+      [id, rows[0].partner_id, booking.slot],
+    );
+    return true;
+  }
+
+  await setup.query(`CREATE SCHEMA ${schema}`);
+  let waiting;
+  try {
+    await setup.query(`
+      CREATE TABLE ${bookings} (id uuid PRIMARY KEY, generation integer NOT NULL, slot time NOT NULL, assigned boolean NOT NULL DEFAULT false);
+      CREATE TABLE ${offers} (
+        booking_id uuid REFERENCES ${bookings} (id), generation integer,
+        partner_id uuid NOT NULL, state text NOT NULL, PRIMARY KEY (booking_id, generation)
+      );
+      CREATE TABLE ${reservations} (
+        booking_id uuid PRIMARY KEY REFERENCES ${bookings} (id), partner_id uuid NOT NULL, slot time NOT NULL
+      );
+      GRANT USAGE ON SCHEMA ${schema} TO ordelan_runtime;
+      GRANT SELECT, UPDATE (generation, slot, assigned) ON ${bookings} TO ordelan_runtime;
+      GRANT SELECT, UPDATE (state) ON ${offers} TO ordelan_runtime;
+      GRANT INSERT ON ${reservations} TO ordelan_runtime;
+    `);
+    await second.connect();
+    for (const rescheduleWins of [true, false]) {
+      const id = randomUUID();
+      const partner = randomUUID();
+      await setup.query(
+        `INSERT INTO ${bookings} (id, generation, slot) VALUES ($1, 1, $2)`,
+        [id, originalSlot],
+      );
+      await setup.query(`INSERT INTO ${offers} VALUES ($1, 1, $2, 'open')`, [
+        id,
+        partner,
+      ]);
+      const [winner, loser] = rescheduleWins
+        ? [reschedule, acceptOriginalOffer]
+        : [acceptOriginalOffer, reschedule];
+      await first.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+      assert.equal(await winner(first, id), true);
+      await second.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+      waiting = loser(second, id);
+      void waiting.catch(() => {});
+      await waitForTransactionBlock(admin, second.processID, first.processID);
+      assert.equal((await first.query("COMMIT")).command, "COMMIT");
+      assert.equal(await waiting, false);
+      assert.equal((await second.query("COMMIT")).command, "COMMIT");
+
+      const { rows } = await setup.query(
+        `SELECT b.generation, b.slot::text, b.assigned, o.state AS old_offer,
+                r.partner_id AS reserved_partner, r.slot::text AS reserved_slot
+         FROM ${bookings} b JOIN ${offers} o ON o.booking_id = b.id AND o.generation = 1
+         LEFT JOIN ${reservations} r ON r.booking_id = b.id WHERE b.id = $1`,
+        [id],
+      );
+      assert.deepEqual(rows, [
+        {
+          generation: rescheduleWins ? 2 : 1,
+          slot: rescheduleWins ? newSlot : originalSlot,
+          assigned: !rescheduleWins,
+          old_offer: rescheduleWins ? "closed" : "accepted",
+          reserved_partner: rescheduleWins ? null : partner,
+          reserved_slot: rescheduleWins ? null : originalSlot,
         },
       ]);
     }
