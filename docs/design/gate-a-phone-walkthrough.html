@@ -550,9 +550,14 @@
       reportRetry: {
         title: "report",
         messages: ["readyToRetry"],
-        actions: [["sendReport", "reportReceived"]],
+        actions: [["sendReport", "reportReceived"], ["urgentSafety", "urgentSafety"]],
       },
-      reportReceived: { title: "report", messages: ["received"], tone: "success" },
+      reportReceived: {
+        title: "report",
+        messages: ["received"],
+        tone: "success",
+        actions: [["urgentSafety", "urgentSafety"]],
+      },
       urgentSafety: { title: "urgentSafety", messages: ["emergency", "emergencySupport"], tone: "notice" },
     };
 
