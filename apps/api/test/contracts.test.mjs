@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
+import { Module } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
 import { AppModule, DatabaseProbe } from "../dist/app.js";
+import { StagingBookingModule } from "../dist/booking/staging-booking.module.js";
 import { parseLocalMigrationUrl } from "../../../packages/database/src/local-url.mjs";
 
 const specification = JSON.parse(
@@ -66,6 +68,78 @@ test("generated health contract matches the live API routes and success payloads
     );
     assert.equal(readyError.code, errorSchema.properties.code.enum[0]);
     assert.equal(readyError.message, errorSchema.properties.message.enum[0]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("staging POST transport rejections match the generated envelope and do not invoke commands", async () => {
+  const staging = JSON.parse(
+    await readFile(
+      resolve(
+        import.meta.dirname,
+        "../../../packages/contracts/openapi.staging-booking.json",
+      ),
+      "utf8",
+    ),
+  );
+  let calls = 0;
+  const unexpected = () => {
+    calls += 1;
+    throw new Error(
+      "A parser rejection must not invoke identity or business code",
+    );
+  };
+  class ParserFixture {}
+  Module({
+    imports: [
+      StagingBookingModule.register(
+        {
+          supabaseUrl: "https://parser-fixture.invalid",
+          trustedState: { lookup: unexpected },
+          fetchJwks: unexpected,
+        },
+        { quote: unexpected, request: unexpected, read: unexpected },
+      ),
+    ],
+  })(ParserFixture);
+  const adapter = new FastifyAdapter({ bodyLimit: 128 });
+  const app = await NestFactory.create(ParserFixture, adapter, {
+    logger: false,
+  });
+  try {
+    await app.init();
+    for (const url of ["/v1/quotes", "/v1/bookings"]) {
+      for (const [status, type, payload] of [
+        [400, "application/json", "{not-json"],
+        [413, "application/json", JSON.stringify("x".repeat(200))],
+        [415, "application/x-ordelan-unknown", "{}"],
+      ]) {
+        const response = await adapter.getInstance().inject({
+          method: "POST",
+          url,
+          payload,
+          headers: { "content-type": type },
+        });
+        assert.equal(response.statusCode, status, response.body);
+        const schema =
+          staging.paths[url].post.responses[String(status)].content[
+            "application/json"
+          ].schema;
+        const { error } = response.json();
+        assert.deepEqual(
+          Object.keys(error).sort(),
+          [...schema.properties.error.required].sort(),
+        );
+        assert.ok(
+          schema.properties.error.properties.code.enum.includes(error.code),
+        );
+        assert.equal(error.code, "INVALID_REQUEST");
+        assert.ok(error.message.length > 0);
+        assert.ok(error.requestId.length > 0);
+      }
+    }
+    assert.equal(calls, 0);
   } finally {
     await app.close();
   }

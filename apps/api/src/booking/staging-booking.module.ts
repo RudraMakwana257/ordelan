@@ -31,6 +31,8 @@ import {
   bookingRequest,
   bookingResponse,
   errorResponse,
+  isTransportRejection,
+  parserErrorMessages,
   keyPattern,
   parseBooking,
   parseId,
@@ -50,28 +52,43 @@ function stagingCustomer() {
   );
 }
 
-// Fastify can reject malformed JSON before a route handler runs.
+function documentPostTransportErrors() {
+  return applyDecorators(
+    ...([413, 415] as const).map((status) =>
+      ApiResponse({
+        status,
+        description: parserErrorMessages[status],
+        schema: errorResponse(status),
+      }),
+    ),
+  );
+}
+
+// Fastify can reject a request before the route guard or handler runs.
 @Catch()
-class StagingBadRequestFilter extends BaseExceptionFilter {
+class StagingRequestFilter extends BaseExceptionFilter {
   constructor(private readonly adapter: HttpAdapterHost) {
     super(adapter.httpAdapter);
   }
 
   override catch(exception: unknown, host: ArgumentsHost) {
-    const isParserBadRequest =
-      (exception instanceof HttpException &&
-        exception.getStatus() === 400 &&
-        typeof exception.getResponse() === "string") ||
-      (exception instanceof Error &&
-        "statusCode" in exception &&
-        exception.statusCode === 400);
-    if (!isParserBadRequest) {
+    const status =
+      exception instanceof HttpException &&
+      typeof exception.getResponse() === "string"
+        ? exception.getStatus()
+        : exception instanceof Error && "statusCode" in exception
+          ? exception.statusCode
+          : undefined;
+    if (status !== 400 && !isTransportRejection(status)) {
       super.catch(exception, host);
       return;
     }
     const context = host.switchToHttp();
     const { id } = context.getRequest<AuthRequest>();
-    const [status, message] = bookingErrors.INVALID_REQUEST;
+    const message =
+      status === 400
+        ? bookingErrors.INVALID_REQUEST[1]
+        : parserErrorMessages[status];
     this.adapter.httpAdapter.reply(
       context.getResponse(),
       { error: { code: "INVALID_REQUEST", message, requestId: id } },
@@ -86,6 +103,7 @@ class StagingBookingController {
 
   @Post("quotes")
   @stagingCustomer()
+  @documentPostTransportErrors()
   @ApiBody({ required: true, schema: quoteRequest })
   @ApiResponse({ status: 201, schema: quoteResponse })
   createStagingQuote(@Req() req: AuthRequest, @Body() body: unknown) {
@@ -94,6 +112,7 @@ class StagingBookingController {
 
   @Post("bookings")
   @stagingCustomer()
+  @documentPostTransportErrors()
   @ApiHeader({
     name: "Idempotency-Key",
     required: true,
@@ -166,7 +185,7 @@ export class StagingBookingModule {
       controllers: [StagingBookingController],
       providers: [
         { provide: StagingBookingPort, useValue: booking },
-        { provide: APP_FILTER, useClass: StagingBadRequestFilter },
+        { provide: APP_FILTER, useClass: StagingRequestFilter },
       ],
     };
   }

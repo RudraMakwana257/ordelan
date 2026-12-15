@@ -4,6 +4,17 @@ type SchemaObject = ApiResponseSchemaHost["schema"];
 import { BookingFailure, bookingErrors } from "./staging-booking.port.js";
 
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+export const parserErrorMessages = {
+  413: "Request body is too large",
+  415: "Request content type is not supported",
+} as const;
+
+export function isTransportRejection(
+  status: unknown,
+): status is keyof typeof parserErrorMessages {
+  return status === 413 || status === 415;
+}
+
 export const keyPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const uuid: SchemaObject = { type: "string", format: "uuid" };
 const version = {
@@ -54,9 +65,11 @@ export function errorResponse(status: number) {
     error: object({
       code: {
         ...nonempty,
-        enum: Object.entries(bookingErrors)
-          .filter(([, [httpStatus]]) => httpStatus === status)
-          .map(([code]) => code),
+        enum: isTransportRejection(status)
+          ? ["INVALID_REQUEST"]
+          : Object.entries(bookingErrors)
+              .filter(([, [httpStatus]]) => httpStatus === status)
+              .map(([code]) => code),
       },
       message: nonempty,
       requestId: nonempty,
