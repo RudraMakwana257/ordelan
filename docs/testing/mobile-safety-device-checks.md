@@ -23,7 +23,7 @@ They establish a simulator baseline, not physical-device acceptance.
 | iOS (iPhone simulator)               | Both bundled Release apps launched without Metro, opened Safety Help, switched to Hindi, returned via the in-panel Back button, and reopened Safety Help in Hindi after relaunch. The dialer was not activated. Network isolation, large text, VoiceOver, and physical devices were not checked. | [`b55b85a`](https://github.com/RudraMakwana257/ordelan/commit/b55b85abbfd1c5441748303ed2c30d0c994168b9), [customer simulator log](https://github.com/RudraMakwana257/ordelan/actions/runs/49439541720/job/152185113246), [partner simulator log](https://github.com/RudraMakwana257/ordelan/actions/runs/49439541720/job/152185113588) |
 | iOS (iPhone simulator, maximum text) | After the simulator reported its largest accessibility text category, both apps reached the Hindi guidance-language label in the scroll viewport and returned using the in-panel Back button. This did not verify full-screen clipping, network isolation, VoiceOver, or physical devices.       | [`6a2cf61`](https://github.com/RudraMakwana257/ordelan/commit/6a2cf61d5b7ce7ced4acffccb11498ad37aa013e), [customer simulator log](https://github.com/RudraMakwana257/ordelan/actions/runs/49451672370/job/152226388863), [partner simulator log](https://github.com/RudraMakwana257/ordelan/actions/runs/49451672370/job/152226388467) |
 
-Changes to either mobile app or shared mobile runtime source start both checks on pull requests. Shared mobile test-only changes do not start the native checks.
+Changes to either mobile app, shared mobile runtime source, or root build inputs such as the dependency lockfile start both checks on pull requests. Shared mobile test-only changes do not start the native checks.
 
 For another revision, manually dispatch the [Android test APK smoke](../../.github/workflows/android-test-apk.yml)
 or [iOS simulator launch smoke](../../.github/workflows/ios-simulator.yml) workflow
@@ -51,6 +51,51 @@ embedded bundle, and packaged architectures. It does not install or upload
 anything. Use the local test builds only on approved test devices, not for
 production distribution. If a retry is needed, use a fresh worktree at the
 same source revision rather than rerunning over generated native files.
+
+## Prepare a local iPhone test build
+
+This is an unverified device-build procedure, not a physical-device result.
+Use an approved Mac, connected test iPhone, existing team authorized to sign
+the local test identifiers, and the repository's pinned Node and pnpm. Use the
+same Xcode version as the simulator workflow where it supports the test iPhone,
+and CocoaPods. Start with a fresh checkout at the recorded source revision.
+Generate the iOS workspace without changing the tracked app configuration:
+
+```bash
+pnpm install --frozen-lockfile
+
+prepare_ios_workspace() (
+  cd "apps/$1" || exit 1
+  pnpm exec expo prebuild --platform ios --no-install || exit 1
+  cd ios || exit 1
+  pod install
+)
+
+prepare_ios_workspace customer-mobile
+prepare_ios_workspace partner-mobile
+```
+
+Open `apps/customer-mobile/ios/Ordelan.xcworkspace` for Customer or
+`apps/partner-mobile/ios/OrdelanPartner.xcworkspace` for Partner. In Xcode, select
+the app scheme, not a Pods or test scheme. Under **Edit Scheme → Run**, set the
+build configuration to **Release** to exercise the bundled app without Metro.
+For **Signing & Capabilities**, use development signing with the already
+approved team. Keep the local bundle identifiers
+`in.ordelan.local.customer` and `in.ordelan.local.partner`. If Xcode cannot sign
+these identifiers, record provisioning as blocked and stop. Do not switch to
+a production identifier, buy a membership, export an archive, or upload a build.
+
+Enable Developer Mode only on the approved test iPhone if needed. Select that
+iPhone as the run destination and use **Product → Run** for each app. Stop the
+Xcode session after installation and launch each app from its home-screen icon.
+With Metro stopped and Xcode disconnected, run the cold-offline check below.
+Record the source SHA, app bundle ID, iOS and Xcode versions, and outcome without
+recording account credentials, team identifiers or device serial numbers.
+Treat the two apps independently.
+
+[Expo local builds](https://docs.expo.dev/guides/local-app-development/) ·
+[Apple device signing and running](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices) ·
+[Apple Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
 
 ## Run on each app and platform
 
