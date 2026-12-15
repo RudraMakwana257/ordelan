@@ -765,13 +765,6 @@ async function checkSharedAdmission(admin, setup, first, runtimeUrl) {
 
     await first.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     await lockGuard(first);
-    const deadlineUpdate = await setup.query(
-      `UPDATE ${schema}.pending SET confirmation_deadline = clock_timestamp() + interval '2 seconds'
-       WHERE booking_id = $1`,
-      [secondBooking],
-    );
-    assert.equal(deadlineUpdate.rowCount, 1);
-
     await second.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     competingWrite = release(second, secondBooking, "accepted");
     void competingWrite.catch(() => {});
@@ -784,11 +777,18 @@ async function checkSharedAdmission(admin, setup, first, runtimeUrl) {
       [secondBooking],
     );
     assert.equal(waiting.still_open, true);
-    await setup.query(
-      `SELECT pg_sleep_until(confirmation_deadline)
-       FROM ${schema}.pending WHERE booking_id = $1`,
+    // Arm the fixture deadline only after observing the blocked acceptance.
+    const deadline = await setup.query(
+      `WITH armed AS (
+         UPDATE ${schema}.pending
+         SET confirmation_deadline = clock_timestamp() + interval '100 milliseconds'
+         WHERE booking_id = $1
+         RETURNING confirmation_deadline
+       )
+       SELECT pg_sleep_until(confirmation_deadline) FROM armed`,
       [secondBooking],
     );
+    assert.equal(deadline.rowCount, 1);
     assert.equal((await first.query("COMMIT")).command, "COMMIT");
     assert.equal(await competingWrite, 0);
 
