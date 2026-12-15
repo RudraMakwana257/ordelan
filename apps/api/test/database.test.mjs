@@ -182,6 +182,63 @@ test(
   },
 );
 
+test(
+  "SIGTERM releases the API's established PostgreSQL readiness connection",
+  { timeout: 15_000 },
+  async (t) => {
+    assert.equal(process.env.PGHOST, "127.0.0.1");
+    assert.equal(process.env.PGDATABASE, "ordelan_local");
+    assert.equal(process.env.PGUSER, "ordelan_probe");
+    const port = Number(process.env.PGPORT);
+    assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
+
+    const observer = new Client({
+      connectionTimeoutMillis: 1000,
+      statement_timeout: 1000,
+    });
+    t.after(() => observer.end());
+    await observer.connect();
+    const applicationName = `probe-shutdown-${randomUUID()}`;
+    const readProbeSessions = async () => {
+      const { rows } = await observer.query(
+        `SELECT pid, state FROM pg_stat_activity
+         WHERE datname = current_database() AND usename = current_user
+           AND application_name = $1`,
+        [applicationName],
+      );
+      return rows;
+    };
+
+    const api = await startApiProcess(t, { PGAPPNAME: applicationName });
+    const ready = await globalThis.fetch(`${api.url}/health/ready`, {
+      signal: t.signal,
+    });
+    assert.equal(ready.status, 200);
+    assert.deepEqual(await ready.json(), { status: "ok" });
+    const sessions = await readProbeSessions();
+    assert.equal(sessions.length, 1);
+    assert.notEqual(sessions[0].pid, observer.processID);
+    assert.equal(sessions[0].state, "idle");
+
+    const shutdown = await api.terminate();
+    assert.equal(shutdown.signal, "SIGTERM");
+    assert.equal(shutdown.code, null);
+    assert.deepEqual(JSON.parse(shutdown.poolClosed), {
+      event: "database_probe_pool_closed",
+      signal: "SIGTERM",
+    });
+
+    // PostgreSQL can remove the backend from its activity view just after
+    // the API closes the connection, so wait for that observation.
+    let remaining = await readProbeSessions();
+    for (let attempt = 0; remaining.length && attempt < 100; attempt += 1) {
+      await delay(20, undefined, { signal: t.signal });
+      remaining = await readProbeSessions();
+    }
+    assert.deepEqual(remaining, []);
+  },
+);
+
 test("local GiST exclusion protects reservations and atomic quote extensions", async () => {
   assert.equal(process.env.PGHOST, "127.0.0.1");
   const port = Number(process.env.PGPORT);
