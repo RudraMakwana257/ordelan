@@ -1,3 +1,6 @@
+import { createInstance } from "i18next";
+import ICU from "i18next-icu";
+
 export const languages = [
   { id: "en", label: "English" },
   { id: "hi", label: "हिन्दी" },
@@ -24,9 +27,9 @@ interface CatalogueCopy {
 }
 
 // Offline design fixtures, not an approved catalogue, quote, or availability source.
-export const sampleService = { priceINR: 600 } as const;
+export const sampleService = { priceINR: 600, durationMinutes: 30 } as const;
 
-export const catalogueCopy: Record<CatalogueLocale, CatalogueCopy> = {
+export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
   en: {
     language: "Preview language",
     preview: "DEVELOPMENT PREVIEW",
@@ -37,7 +40,7 @@ export const catalogueCopy: Record<CatalogueLocale, CatalogueCopy> = {
     included: "What’s included",
     scope: "Adjust one existing cabinet hinge.",
     parts: "Parts are not included.",
-    duration: "30 min",
+    duration: "{minutes, number} min",
     estimate: "Example price",
     unavailable: "This is a preview. You can’t book a visit here.",
   },
@@ -51,7 +54,7 @@ export const catalogueCopy: Record<CatalogueLocale, CatalogueCopy> = {
     included: "क्या शामिल है",
     scope: "कैबिनेट के एक मौजूदा कब्ज़े को ठीक करना।",
     parts: "पुर्ज़े शामिल नहीं हैं।",
-    duration: "30 मिनट",
+    duration: "{minutes, number} मिनट",
     estimate: "उदाहरण की कीमत",
     unavailable: "यह प्रीव्यू है। यहाँ से विज़िट बुक नहीं कर सकते।",
   },
@@ -65,7 +68,7 @@ export const catalogueCopy: Record<CatalogueLocale, CatalogueCopy> = {
     included: "શું સામેલ છે",
     scope: "કબાટનું એક હાલનું મિજાગરું ગોઠવવું.",
     parts: "પાર્ટ્સ સામેલ નથી.",
-    duration: "30 મિનિટ",
+    duration: "{minutes, number} મિનિટ",
     estimate: "ઉદાહરણની કિંમત",
     unavailable: "આ પૂર્વદર્શન છે. અહીંથી મુલાકાત બુક કરી શકાતી નથી.",
   },
@@ -79,7 +82,7 @@ export const catalogueCopy: Record<CatalogueLocale, CatalogueCopy> = {
     included: "Kya shaamil hai",
     scope: "Cabinet ka ek maujooda hinge adjust karna.",
     parts: "Parts shaamil nahi hain.",
-    duration: "30 min",
+    duration: "{minutes, number} min",
     estimate: "Example price",
     unavailable: "Yeh preview hai. Yahan se visit book nahi kar sakte.",
   },
@@ -93,8 +96,31 @@ export const catalogueCopy: Record<CatalogueLocale, CatalogueCopy> = {
     included: "Shu saamel chhe",
     scope: "Cabinet nu ek haal nu hinge adjust karvu.",
     parts: "Parts saamel nathi.",
-    duration: "30 min",
+    duration: "{minutes, number} min",
     estimate: "Example price",
     unavailable: "Aa preview chhe. Ahithi visit book nathi kari shakati.",
   },
 };
+
+const catalogueI18n = createInstance();
+// Bundled messages resolve synchronously; the development preview works offline.
+void catalogueI18n.use(ICU).init({
+  resources: Object.fromEntries(
+    Object.entries(catalogueMessages).map(([locale, preview]) => [
+      locale,
+      { catalogue: { preview } },
+    ]),
+  ),
+  lng: "en",
+  fallbackLng: "en",
+  load: "currentOnly",
+  ns: ["catalogue"],
+  defaultNS: "catalogue",
+  initAsync: false,
+});
+
+export function getCatalogueTranslation(locale: CatalogueLocale) {
+  const translate = catalogueI18n.getFixedT(locale, "catalogue", "preview");
+  return (key: keyof CatalogueCopy) =>
+    translate(key, { minutes: sampleService.durationMinutes });
+}

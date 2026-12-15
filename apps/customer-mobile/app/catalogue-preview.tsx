@@ -14,8 +14,12 @@ import {
 } from "react-native";
 import type { HostInstance } from "react-native";
 import hingePhoto from "../assets/hinge-preview.jpg";
-import { catalogueCopy, languages, sampleService } from "./catalogue-copy";
-import type { CatalogueLocale } from "./catalogue-copy";
+import {
+  getCatalogueTranslation,
+  languages,
+  sampleService,
+} from "@ordelan/ui-mobile/catalogue-copy";
+import type { CatalogueLocale } from "@ordelan/ui-mobile/catalogue-copy";
 
 const colors = {
   canvas: "#faf6ee",
@@ -43,7 +47,7 @@ export function CataloguePreview() {
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const heading = useRef<HostInstance>(null);
   const moveFocus = useRef(false);
-  const t = catalogueCopy[locale];
+  const t = getCatalogueTranslation(locale);
   const price = new Intl.NumberFormat(numberLocale[locale], {
     style: "currency",
     currency: "INR",
@@ -75,7 +79,7 @@ export function CataloguePreview() {
       <View style={styles.header}>
         <Text style={styles.brand}>Ordelan</Text>
         <Text accessibilityLanguage={locale} style={styles.badge}>
-          {t.preview}
+          {t("preview")}
         </Text>
       </View>
       {detail ? (
@@ -85,12 +89,12 @@ export function CataloguePreview() {
           onPress={() => navigate(false)}
           style={styles.back}
         >
-          <Text style={styles.link}>{t.back}</Text>
+          <Text style={styles.link}>{t("back")}</Text>
         </Pressable>
       ) : (
         <View style={styles.localePanel}>
           <Text accessibilityLanguage={locale} style={styles.caption}>
-            {t.language}
+            {t("language")}
           </Text>
           <View style={styles.options}>
             {languages.map(({ id, label }) => (
@@ -122,25 +126,25 @@ export function CataloguePreview() {
         }}
         style={styles.heading}
       >
-        {detail ? t.service : t.heading}
+        {detail ? t("service") : t("heading")}
       </Text>
       <View style={styles.card}>
         <Image accessible={false} source={hingePhoto} style={styles.photo} />
         <View style={styles.cardContent}>
           {!detail && (
             <Text accessibilityLanguage={locale} style={styles.service}>
-              {t.service}
+              {t("service")}
             </Text>
           )}
           <Text accessibilityLanguage={locale} style={styles.caption}>
-            {t.estimate}
+            {t("estimate")}
           </Text>
           <View style={styles.priceLine}>
             <Text accessibilityLanguage={locale} style={styles.price}>
               {price}
             </Text>
             <Text accessibilityLanguage={locale} style={styles.description}>
-              {t.duration}
+              {t("duration")}
             </Text>
           </View>
           {detail ? (
@@ -150,13 +154,13 @@ export function CataloguePreview() {
                 accessibilityLanguage={locale}
                 style={styles.service}
               >
-                {t.included}
+                {t("included")}
               </Text>
               <Text accessibilityLanguage={locale} style={styles.description}>
-                {t.scope}
+                {t("scope")}
               </Text>
               <Text accessibilityLanguage={locale} style={styles.description}>
-                {t.parts}
+                {t("parts")}
               </Text>
             </>
           ) : (
@@ -169,13 +173,13 @@ export function CataloguePreview() {
                 pressed && styles.pressed,
               ]}
             >
-              <Text style={styles.primaryLabel}>{t.view}</Text>
+              <Text style={styles.primaryLabel}>{t("view")}</Text>
             </Pressable>
           )}
         </View>
       </View>
       <Text accessibilityLanguage={locale} style={styles.notice}>
-        {t.unavailable}
+        {t("unavailable")}
       </Text>
       <SafetyHelp storage={AsyncStorage} />
     </ScrollView>
