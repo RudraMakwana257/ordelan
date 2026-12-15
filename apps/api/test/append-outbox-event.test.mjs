@@ -92,6 +92,36 @@ test("outbox rejects blank or non-string event types before SQL", async (t) => {
   assert.equal(JSON.parse(query.mock.calls[0].arguments[1][3]).type, type);
 });
 
+test("outbox rejects data that would not be stored as a JSON object", async (t) => {
+  const query = t.mock.fn(async () => {});
+  for (const data of [
+    undefined,
+    null,
+    "text",
+    12,
+    [],
+    new Date("2026-01-01T00:00:00Z"),
+    { toJSON: () => ["not an object"] },
+  ]) {
+    await assert.rejects(
+      appendOutboxEvent(
+        { query },
+        { ...fixture, payload: { ...fixture.payload, data } },
+      ),
+      {
+        name: "TypeError",
+        message: "Outbox payload data must serialize to a JSON object",
+      },
+    );
+  }
+  await appendOutboxEvent(
+    { query },
+    { ...fixture, payload: { ...fixture.payload, data: {} } },
+  );
+  assert.equal(query.mock.callCount(), 1);
+  assert.deepEqual(JSON.parse(query.mock.calls[0].arguments[1][3]).data, {});
+});
+
 test("outbox accepts the positive bigint bounds without rounding", async (t) => {
   const query = t.mock.fn(async () => {});
   for (const sequence of [1n, 9_223_372_036_854_775_807n]) {

@@ -611,6 +611,16 @@ async function checkOutbox(admin, migrator, runtime, probe, runtimeUrl) {
         message: "Outbox payload type must be a nonblank string",
       },
     );
+    await assert.rejects(
+      append(runtime, correctedEventId, aggregate, 2n, {
+        ...envelope,
+        data: ["synthetic"],
+      }),
+      {
+        name: "TypeError",
+        message: "Outbox payload data must serialize to a JSON object",
+      },
+    );
     await append(runtime, correctedEventId, aggregate, 2n);
     assert.deepEqual((await state()).rows, [{ label: "committed" }]);
     assert.deepEqual((await events()).rows, committed);
