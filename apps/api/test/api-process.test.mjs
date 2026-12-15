@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { Agent, get } from "node:http";
 import process from "node:process";
 import test from "node:test";
 import { URL, fileURLToPath } from "node:url";
@@ -41,3 +43,36 @@ test("the API rejects invalid local ports before startup", () => {
     assert.doesNotMatch(result.stdout, /api\.started/);
   }
 });
+
+test(
+  "the API closes its readiness pool and keep-alive socket on SIGTERM",
+  { timeout: 15_000 },
+  async (t) => {
+    const api = await startApiProcess(t);
+    const agent = new Agent({ keepAlive: true });
+    t.after(() => agent.destroy());
+    const url = `${api.url}/health/live`;
+    const responseRequest = get(url, { agent, signal: t.signal });
+    const [response] = await once(responseRequest, "response");
+    const socket = response.socket;
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.headers.connection, "keep-alive");
+    const responseEnded = once(response, "end");
+    response.resume();
+    await responseEnded;
+    assert.equal(socket.destroyed, false);
+
+    const disconnected = once(socket, "close", { signal: t.signal });
+    const [shutdown] = await Promise.all([api.terminate(), disconnected]);
+    assert.equal(shutdown.code, null);
+    assert.equal(shutdown.signal, "SIGTERM");
+    assert.deepEqual(JSON.parse(shutdown.poolClosed), {
+      event: "database_probe_pool_closed",
+      signal: "SIGTERM",
+    });
+    await assert.rejects(
+      globalThis.fetch(url, { signal: t.signal }),
+      (error) => error.cause?.code === "ECONNREFUSED",
+    );
+  },
+);

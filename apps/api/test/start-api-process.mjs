@@ -12,7 +12,9 @@ export async function startApiProcess(t, overrides = {}) {
     env: { ...process.env, ...overrides, ORDELAN_API_PORT: "0" },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  const closed = new Promise((resolve) => child.once("close", resolve));
+  const closed = new Promise((resolve) =>
+    child.once("close", (code, signal) => resolve({ code, signal })),
+  );
   async function close() {
     if (child.exitCode === null && child.signalCode === null)
       child.kill("SIGKILL");
@@ -24,6 +26,12 @@ export async function startApiProcess(t, overrides = {}) {
     stderr += data;
   });
   const output = createInterface({ input: child.stdout });
+  let poolClosed;
+  output.on("line", (line) => {
+    if (line.startsWith('{"event":"database_probe_pool_closed",')) {
+      poolClosed = line;
+    }
+  });
   t.after(() => output.close());
   const lines = on(output, "line", { signal: t.signal, close: ["close"] });
   await once(child, "spawn");
@@ -31,7 +39,15 @@ export async function startApiProcess(t, overrides = {}) {
     if (line.startsWith('{"event":"api.started",')) {
       const { url } = JSON.parse(line);
       assert.match(url, /^http:\/\/127\.0\.0\.1:[1-9]\d*$/);
-      return { url, close };
+      return {
+        url,
+        close,
+        async terminate() {
+          assert.equal(child.kill("SIGTERM"), true);
+          const status = await closed;
+          return { ...status, poolClosed };
+        },
+      };
     }
   }
   throw new Error(

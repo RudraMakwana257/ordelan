@@ -74,8 +74,13 @@ export class DatabaseProbe implements OnApplicationShutdown {
     }
   }
 
-  async onApplicationShutdown() {
+  async onApplicationShutdown(signal?: string) {
     await this.pool.end();
+    if (signal) {
+      console.info(
+        JSON.stringify({ event: "database_probe_pool_closed", signal }),
+      );
+    }
   }
 }
 
