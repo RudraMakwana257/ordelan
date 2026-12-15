@@ -192,6 +192,20 @@ async function main() {
       }),
       { logger: false, abortOnError: false },
     );
+    app
+      .getHttpAdapter()
+      .getInstance()
+      .addHook("onResponse", async (request, reply) => {
+        const route =
+          request.url === "/v1/quotes"
+            ? "quote"
+            : request.url === "/v1/bookings"
+              ? "request"
+              : /^\/v1\/bookings\/[a-f0-9-]{36}$/i.test(request.url)
+                ? "read"
+                : null;
+        if (route) console.log(`fixture-http: ${route} ${reply.statusCode}`);
+      });
     await app.listen(0, "127.0.0.1");
     const address = app.getHttpServer().address();
     if (address?.address !== "127.0.0.1" || !address.port)

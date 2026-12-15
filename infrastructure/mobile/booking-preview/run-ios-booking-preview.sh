@@ -25,6 +25,9 @@ cleanup() {
   "$PG_BIN/pg_ctl" -D "$d/db" -m fast -w stop >/dev/null 2>&1 || true
   cp "$d/app-package.json" "$root/apps/customer-mobile/package.json" 2>/dev/null || true
   rm -f "$root/apps/customer-mobile/app/native-booking-fixture.local.tsx" "$root/apps/api/scripts/isolated-booking-host.mjs"
+  if [[ -f "$d/host.log" ]]; then
+    grep -E '^fixture-http: (quote|request|read) [0-9]{3}$' "$d/host.log" || true
+  fi
   rm -rf "$d" "$root/apps/customer-mobile/ios"
 }
 trap cleanup EXIT

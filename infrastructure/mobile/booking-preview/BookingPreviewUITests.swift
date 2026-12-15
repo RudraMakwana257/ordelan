@@ -46,7 +46,12 @@ final class BookingPreviewUITests: XCTestCase {
     func testRequestCommitsButAppShowsUncertainty() {
         openService()
         tapVisible(bookingAction("load-quote"), named: "Get a test quote")
-        XCTAssertTrue(app.staticTexts["Review your test quote"].waitForExistence(timeout: 15))
+        let reviewReady = app.staticTexts["Review your test quote"].waitForExistence(timeout: 15)
+        let transport = app.staticTexts.matching(identifier: "isolated-booking-transport").firstMatch
+        let state = transport.exists ? transport.label : "missing"
+        let safeState = state.range(of: "^(not-started|waiting|network-error|HTTP [0-9]{1,3}( endpoint-mismatch)?|missing)$", options: .regularExpression) == nil ? "unexpected" : state
+        let quoteUnavailable = app.staticTexts["No quote is available right now. Try again."].exists
+        XCTAssertTrue(reviewReady, "Quote review missing; transport=\(safeState), quoteUnavailable=\(quoteUnavailable)")
         XCTAssertTrue(app.staticTexts["Visit time"].exists)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "₹")).firstMatch.exists)
         tapVisible(bookingAction("send"), named: "Send test request")

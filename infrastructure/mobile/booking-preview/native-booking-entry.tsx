@@ -9,10 +9,11 @@ import { createStagingBookingClient } from "./staging-booking-client";
 
 const sessionKey = "ordelan:ci:one-time-booking-session";
 
-function readConnection(
+async function readConnection(
   raw: string,
   reportRead: (bookingId: string) => void,
-): IsolatedBookingConnection {
+  reportTransport: (state: string) => void,
+): Promise<IsolatedBookingConnection> {
   // This file is provided by the isolated runner from app-private data,
   // never from source, public environment variables, or a deep link.
   const payload: unknown = JSON.parse(raw);
@@ -42,11 +43,33 @@ function readConnection(
     "loseFirstResponse" in payload && payload.loseFirstResponse === true;
   const lostKey = `ordelan:ci:lost-response:${encodeURIComponent(scope)}`;
 
+  // Reserve a generation before display; re-injection preserves this counter.
+  // The booking recovery record, not this allocator, owns any retry key.
+  const counterKey = `ordelan:ci:key-generation:${encodeURIComponent(scope)}`;
+  const generation =
+    Number((await AsyncStorage.getItem(counterKey)) ?? "0") + 1;
+  if (!Number.isSafeInteger(generation) || generation < 1)
+    throw new Error("Invalid fixture request generation");
+  await AsyncStorage.setItem(counterKey, String(generation));
+  let intent = 0;
+
   const api = createStagingBookingClient({
     origin,
     getAccessToken: async () => bearer,
     async fetchRequest(url, init) {
-      const response = await globalThis.fetch(url, init);
+      reportTransport("waiting");
+      let response: Response;
+      try {
+        response = await globalThis.fetch(url, init);
+      } catch (error) {
+        reportTransport("network-error");
+        throw error;
+      }
+      const moved =
+        response.redirected || (response.url && response.url !== url);
+      reportTransport(
+        `HTTP ${response.status}${moved ? " endpoint-mismatch" : ""}`,
+      );
       if (
         shouldLoseFirstPostResponse &&
         typeof url === "string" &&
@@ -67,7 +90,7 @@ function readConnection(
       serviceId: payload.fixture.serviceId,
       slotId: payload.fixture.slotId,
     },
-    newRequestKey: () => key,
+    newRequestKey: () => `${key}-${generation}-${++intent}`,
     client: {
       ...api,
       async read(id) {
@@ -83,6 +106,7 @@ function NativeBookingFixture() {
   const [connection, setConnection] = useState<IsolatedBookingConnection>();
   const [failed, setFailed] = useState(false);
   const [completedRead, setCompletedRead] = useState<string>();
+  const [transport, setTransport] = useState("not-started");
   useEffect(() => {
     if (!__DEV__) return;
     let active = true;
@@ -90,9 +114,15 @@ function NativeBookingFixture() {
       const raw = await AsyncStorage.getItem(sessionKey);
       if (raw === null) throw new Error("Local test session not provisioned");
       await AsyncStorage.removeItem(sessionKey);
-      const localConnection = readConnection(raw, (id) => {
-        if (active) setCompletedRead(id);
-      });
+      const localConnection = await readConnection(
+        raw,
+        (id) => {
+          if (active) setCompletedRead(id);
+        },
+        (state) => {
+          if (active) setTransport(state);
+        },
+      );
       if (active) setConnection(localConnection);
     })().catch(() => {
       if (active) setFailed(true);
@@ -105,6 +135,7 @@ function NativeBookingFixture() {
     return (
       <View style={{ flex: 1 }}>
         <CataloguePreview bookingConnection={connection} />
+        <Text testID="isolated-booking-transport">{transport}</Text>
         {completedRead && (
           <Text testID="isolated-booking-read-completed">
             {`Read complete: ${completedRead}`}
