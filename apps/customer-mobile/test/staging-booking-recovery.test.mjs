@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   createBookingRecovery,
+  preferredReopenId,
   sendRecoverableBooking,
 } from "../app/staging-booking-recovery.ts";
 import {
@@ -116,4 +117,69 @@ test("if writing the receipt fails after the server responds, retain the origina
     /disk denied/,
   );
   assert.deepEqual(await recovery.load(), { kind: "pending", attempt });
+});
+
+test("same-scope mounts cannot replace or clear an unacknowledged attempt", async () => {
+  const storage = deviceStorage();
+  const first = createBookingRecovery(storage, "issuer:api:customer-1");
+  const second = createBookingRecovery(storage, "issuer:api:customer-1");
+  const other = {
+    key: "competing-key",
+    quote: { ...attempt.quote, version: 2 },
+  };
+  let start;
+  let fail;
+  const entered = new Promise((resolve) => {
+    start = resolve;
+  });
+  const response = new Promise((_resolve, reject) => {
+    fail = reject;
+  });
+  const sending = sendRecoverableBooking(
+    first,
+    attempt,
+    () => {
+      start();
+      return response;
+    },
+    notDefinitive,
+  );
+  const firstCheck = assert.rejects(sending, /committed response lost/);
+  await entered;
+  const secondCheck = assert.rejects(
+    sendRecoverableBooking(
+      second,
+      other,
+      () => assert.fail("different attempt reached the server"),
+      () => true,
+    ),
+    /Another request or receipt/,
+  );
+  fail(new Error("committed response lost"));
+  await Promise.all([firstCheck, secondCheck]);
+  assert.deepEqual(await second.load(), { kind: "pending", attempt });
+  await sendRecoverableBooking(
+    second,
+    attempt,
+    async () => booking,
+    notDefinitive,
+  );
+  await assert.rejects(
+    sendRecoverableBooking(
+      first,
+      other,
+      () => assert.fail("receipt overwritten"),
+      () => true,
+    ),
+    /Another request or receipt/,
+  );
+  assert.deepEqual(await first.load(), {
+    kind: "receipt",
+    bookingId: booking.id,
+  });
+});
+
+test("an explicit reopen ID wins over a stored settled receipt", () => {
+  assert.equal(preferredReopenId("EXPLICIT-ID", booking.id), "explicit-id");
+  assert.equal(preferredReopenId(undefined, booking.id), booking.id);
 });

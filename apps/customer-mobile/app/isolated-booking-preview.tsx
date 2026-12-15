@@ -14,7 +14,9 @@ import { initialBookingFlow, reduceBookingFlow } from "./staging-booking-flow";
 import type { BookingEvent, BookingFlow } from "./staging-booking-flow";
 import { StagingBookingPanel } from "./staging-booking-panel";
 import {
+  BookingRecoveryOccupied,
   createBookingRecovery,
+  preferredReopenId,
   sendRecoverableBooking,
 } from "./staging-booking-recovery";
 
@@ -48,10 +50,9 @@ export function IsolatedBookingPreview({
     "loading",
   );
   const [reload, setReload] = useState(0);
-  const [receiptId, setReceiptId] = useState<string | undefined>(
-    connection.reopenBookingId,
-  );
+  const [receiptId, setReceiptId] = useState<string | undefined>(undefined);
   const t = getCatalogueTranslation(locale);
+  const idleReopenId = preferredReopenId(connection.reopenBookingId, receiptId);
 
   useEffect(() => {
     let active = true;
@@ -66,8 +67,8 @@ export function IsolatedBookingPreview({
           });
           current.current = next;
           setFlow(next);
-        } else if (saved?.kind === "receipt") {
-          setReceiptId(saved.bookingId);
+        } else {
+          setReceiptId(saved?.kind === "receipt" ? saved.bookingId : undefined);
         }
         setRestore("ready");
       })
@@ -129,6 +130,13 @@ export function IsolatedBookingPreview({
           booking,
         });
       } catch (error) {
+        if (error instanceof BookingRecoveryOccupied) {
+          current.current = initialBookingFlow;
+          setFlow(initialBookingFlow);
+          setRestore("loading");
+          setReload((n) => n + 1);
+          return;
+        }
         transition({
           type:
             error instanceof StagingBookingRejected
@@ -144,7 +152,7 @@ export function IsolatedBookingPreview({
           : previous.phase === "read-unavailable"
             ? previous.bookingId
             : previous.phase === "idle"
-              ? receiptId
+              ? idleReopenId
               : undefined;
       if (!selectedId) return;
       const bookingId = selectedId.toLowerCase();
@@ -188,7 +196,7 @@ export function IsolatedBookingPreview({
       <StagingBookingPanel
         locale={locale}
         flow={flow}
-        hasReceipt={!!receiptId}
+        hasReceipt={!!idleReopenId}
         onAction={(action) => {
           void perform(action);
         }}
