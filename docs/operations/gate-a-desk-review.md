@@ -42,7 +42,7 @@ Use Home as the provisional catalogue entry for the tiny test catalogue because 
 
   ```bash
   tools=$(mktemp -d)
-  npm install --prefix "$tools" --no-audit --no-fund --ignore-scripts \
+  npm install --cache "$tools/cache" --prefix "$tools" --no-audit --no-fund --ignore-scripts \
     @sparticuz/chromium@143.0.4 playwright@1.58.2
   node docs/design/gate-a-browser-audit.mjs "$tools"
   ```
