@@ -601,6 +601,16 @@ async function checkOutbox(admin, migrator, runtime, probe, runtimeUrl) {
         message: "Outbox payload version must be a positive integer",
       },
     );
+    await assert.rejects(
+      append(runtime, correctedEventId, aggregate, 2n, {
+        ...envelope,
+        type: "   ",
+      }),
+      {
+        name: "TypeError",
+        message: "Outbox payload type must be a nonblank string",
+      },
+    );
     await append(runtime, correctedEventId, aggregate, 2n);
     assert.deepEqual((await state()).rows, [{ label: "committed" }]);
     assert.deepEqual((await events()).rows, committed);

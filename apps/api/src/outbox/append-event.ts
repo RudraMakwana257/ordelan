@@ -45,6 +45,12 @@ export async function appendOutboxEvent(
     throw new RangeError("Outbox payload version must be a positive integer");
   }
 
+  // PostgreSQL btrim(value) removes ordinary spaces by default.
+  const { type } = event.payload;
+  if (typeof type !== "string" || !/[^ ]/.test(type)) {
+    throw new TypeError("Outbox payload type must be a nonblank string");
+  }
+
   const payload = JSON.stringify(event.payload, (_key, value: unknown) => {
     // JSON.stringify would otherwise silently replace these numbers with null.
     if (typeof value === "number" && !Number.isFinite(value)) {
