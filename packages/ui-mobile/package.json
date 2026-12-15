@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/safety-help.tsx"
+    ".": "./src/safety-help.tsx",
+    "./catalogue-copy": "./src/catalogue-copy.ts"
   },
   "scripts": {
     "lint": "eslint .",
