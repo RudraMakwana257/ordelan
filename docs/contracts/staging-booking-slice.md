@@ -80,6 +80,8 @@ Error JSON is `{ "error": { "code": string, "message": string, "requestId": stri
 | `409`       | `IDEMPOTENCY_CONFLICT` | Same actor and operation reused the key with a different body.           |
 | `503`       | `SERVICE_UNAVAILABLE`  | Identity or storage state cannot be determined.                          |
 
+At the HTTP boundary, an oversized POST body or unsupported media type can be rejected before route authentication or business validation. Preserve the transport status, `413` or `415` respectively, and use the same `INVALID_REQUEST` code and request ID envelope. These are not booking outcomes, and no application command runs for either response.
+
 Start with only owner-scoped read and quote/request transitions, not generic booking edits. Register routes only in the approved isolated composition behind the authoritative identity adapter. The default local entry remains unchanged until configuration and grants are reviewed. No production auth flag, real identity, provider work or staging deployment is implied.
 
 ## Persistence and handoff

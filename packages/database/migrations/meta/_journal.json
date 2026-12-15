@@ -29,6 +29,13 @@
       "when": 1796774400000,
       "tag": "0003_consumed_events",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797359400000,
+      "tag": "0004_staging_booking_slice",
+      "breakpoints": true
     }
   ]
 }

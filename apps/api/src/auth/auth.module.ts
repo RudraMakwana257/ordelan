@@ -27,7 +27,7 @@ const requiredRole = Symbol("required application role");
 
 interface AuthRequest {
   readonly id: string;
-  readonly headers: { readonly authorization?: string | string[] };
+  readonly headers: Readonly<Record<string, string | string[] | undefined>>;
   actor?: { readonly userId: string };
 }
 
