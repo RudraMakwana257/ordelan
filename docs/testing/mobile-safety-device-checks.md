@@ -62,18 +62,34 @@ and CocoaPods. Start with a fresh checkout at the recorded source revision.
 Generate the iOS workspace without changing the tracked app configuration:
 
 ```bash
-pnpm install --frozen-lockfile
+(
+  if ! pnpm install --frozen-lockfile; then
+    printf '%s\n' 'Workspace dependency install failed; neither iPhone workspace was prepared.' >&2
+    exit 1
+  fi
 
-prepare_ios_workspace() (
-  cd "apps/$1" || exit 1
-  pnpm exec expo prebuild --platform ios --no-install || exit 1
-  cd ios || exit 1
-  pod install
+  prepare_ios_workspace() (
+    cd "apps/$1" || exit 1
+    pnpm exec expo prebuild --platform ios --no-install || exit 1
+    cd ios || exit 1
+    pod install
+  )
+
+  status=0
+  for app in customer-mobile partner-mobile; do
+    if prepare_ios_workspace "$app"; then
+      printf '%s\n' "$app: workspace prepared"
+    else
+      printf '%s\n' "$app: workspace preparation failed; do not open it" >&2
+      status=1
+    fi
+  done
+  exit "$status"
 )
-
-prepare_ios_workspace customer-mobile
-prepare_ios_workspace partner-mobile
 ```
+
+Continue only with an app explicitly reported as prepared. Use a new worktree
+before retrying an app that stopped with a partially generated workspace.
 
 Open `apps/customer-mobile/ios/Ordelan.xcworkspace` for Customer or
 `apps/partner-mobile/ios/OrdelanPartner.xcworkspace` for Partner. In Xcode, select
