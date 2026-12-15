@@ -246,6 +246,20 @@
         "Aapne job accept kar li hai. Address ke liye job details dekhein.",
         "Tame job accept kari lidhi chhe. Address mate job ni details juo.",
       ],
+      jobDetails: [
+        "Job details",
+        "काम की जानकारी",
+        "કામની વિગતો",
+        "Job details",
+        "Job ni details",
+      ],
+      sampleAddress: [
+        "Sample address: Demo Building, Test Lane. This is not a real visit address.",
+        "नमूना पता: डेमो बिल्डिंग, टेस्ट लेन। यह किसी असली विज़िट का पता नहीं है।",
+        "નમૂનાનું સરનામું: ડેમો બિલ્ડિંગ, ટેસ્ટ લેન. આ સાચી મુલાકાતનું સરનામું નથી.",
+        "Sample address: Demo Building, Test Lane. Yeh asli visit ka address nahi hai.",
+        "Sample address: Demo Building, Test Lane. Aa khari mulaqat nu sarnamu nathi.",
+      ],
       extra: [
         "Also adjust the handle · +{extraPrice} · +{extraMinutes} min. Proposed total · {proposedTotal} · {proposedMinutes} min. Waiting for your approval.",
         "हैंडल भी ठीक करना · +{extraPrice} · +{extraMinutes} मिनट। प्रस्तावित कुल · {proposedTotal} · {proposedMinutes} मिनट। आपकी मंज़ूरी बाकी है।",
@@ -460,7 +474,8 @@
         messages: ["offer"],
         actions: [["accept", "jobAccepted"], ["afterExpiry", "jobExpired"]],
       },
-      jobAccepted: { title: "jobOffer", messages: ["accepted"], tone: "success", actions: [["urgentSafety", "urgentSafety"]] },
+      jobAccepted: { title: "jobOffer", messages: ["accepted"], tone: "success", actions: [["jobDetails", "jobDetails"], ["urgentSafety", "urgentSafety"]] },
+      jobDetails: { title: "jobDetails", messages: ["sampleAddress"], actions: [["urgentSafety", "urgentSafety"]] },
       jobExpired: { title: "jobOffer", messages: ["expired"], tone: "notice" },
       proposal: {
         title: "extraTitle",

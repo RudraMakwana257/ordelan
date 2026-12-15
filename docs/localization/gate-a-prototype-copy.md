@@ -54,6 +54,8 @@ These are study examples. The two deadlines happen to show the same time and bel
 | Accept action | Accept job | काम स्वीकार करें | કામ સ્વીકારો | Job accept karein | Job accept karo |
 | Offer expired | Offer expired. You can no longer accept this job. | ऑफ़र खत्म हो गया। अब आप यह काम स्वीकार नहीं कर सकते। | ઑફર પૂરી થઈ ગઈ. હવે તમે આ કામ સ્વીકારી શકતા નથી. | Offer khatam ho gaya. Ab aap ye job accept nahi kar sakte. | Offer puro thai gayo. Have tame aa job accept kari shakta nathi. |
 | Accepted | Job accepted. View job details for the address. | आपने काम स्वीकार कर लिया है। पते के लिए काम की जानकारी देखें। | તમે કામ સ્વીકારી લીધું છે. સરનામા માટે કામની વિગતો જુઓ. | Aapne job accept kar li hai. Address ke liye job details dekhein. | Tame job accept kari lidhi chhe. Address mate job ni details juo. |
+| Job details | Job details | काम की जानकारी | કામની વિગતો | Job details | Job ni details |
+| Sample address | Sample address: Demo Building, Test Lane. This is not a real visit address. | नमूना पता: डेमो बिल्डिंग, टेस्ट लेन। यह किसी असली विज़िट का पता नहीं है। | નમૂનાનું સરનામું: ડેમો બિલ્ડિંગ, ટેસ્ટ લેન. આ સાચી મુલાકાતનું સરનામું નથી. | Sample address: Demo Building, Test Lane. Yeh asli visit ka address nahi hai. | Sample address: Demo Building, Test Lane. Aa khari mulaqat nu sarnamu nathi. |
 
 **Example render (synthetic)**
 
