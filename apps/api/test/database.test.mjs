@@ -350,6 +350,10 @@ test("local migration and runtime roles have isolated privileges", async (t) => 
       () => checkSharedAdmission(admin, migrator, runtime, runtimeUrl),
     );
     await t.test(
+      "a dispatch lease takeover fences a waiting stale offer write",
+      () => checkDispatchLeaseFence(admin, migrator, runtime, runtimeUrl),
+    );
+    await t.test(
       "consumer receipt and local projection commit together under duplicate delivery",
       () =>
         checkConsumerDeduplication(
@@ -849,6 +853,106 @@ async function waitForTransactionBlock(admin, contenderPid, writerPid) {
     await delay(20);
   }
   assert.fail("The competing transaction never blocked on the writer");
+}
+
+async function checkDispatchLeaseFence(admin, setup, first, runtimeUrl) {
+  const schema = `fixture_dispatch_${randomUUID().replaceAll("-", "")}`;
+  const dispatch = `${schema}.dispatch`;
+  const booking = randomUUID();
+  const second = new Client({
+    connectionString: runtimeUrl,
+    connectionTimeoutMillis: 2000,
+    statement_timeout: 8000,
+  });
+  const expiredLease = { generation: 1, token: 1, owner: "synthetic-earlier" };
+  const nextOwner = "synthetic-replacement";
+
+  // This fixture row stands in for the booking guard and lease state.
+  async function openOffer(client, { generation, token, owner }) {
+    const guard = await client.query(
+      `SELECT id FROM ${dispatch} WHERE id = $1 FOR UPDATE`,
+      [booking],
+    );
+    assert.equal(guard.rowCount, 1);
+    const result = await client.query(
+      `UPDATE ${dispatch} SET offer_open = true
+       WHERE id = $1 AND generation = $2 AND token = $3 AND owner = $4
+         AND lease_until > clock_timestamp() AND NOT offer_open`,
+      [booking, generation, token, owner],
+    );
+    return result.rowCount;
+  }
+
+  await setup.query(`CREATE SCHEMA ${schema}`);
+  let waitingOffer;
+  try {
+    await setup.query(`
+      CREATE TABLE ${dispatch} (
+        id uuid PRIMARY KEY, generation integer NOT NULL, token integer NOT NULL,
+        owner text NOT NULL, lease_until timestamptz NOT NULL,
+        offer_open boolean NOT NULL DEFAULT false
+      );
+      GRANT USAGE ON SCHEMA ${schema} TO ordelan_runtime;
+      GRANT SELECT ON ${dispatch} TO ordelan_runtime;
+      GRANT UPDATE (token, owner, lease_until, offer_open)
+        ON ${dispatch} TO ordelan_runtime;
+    `);
+    await setup.query(
+      `INSERT INTO ${dispatch} (id, generation, token, owner, lease_until)
+       VALUES ($1, $2, $3, $4, clock_timestamp() - interval '1 minute')`,
+      [
+        booking,
+        expiredLease.generation,
+        expiredLease.token,
+        expiredLease.owner,
+      ],
+    );
+    await second.connect();
+
+    await first.query("BEGIN");
+    assert.equal(await openOffer(first, expiredLease), 0);
+    const {
+      rows: [newLease],
+    } = await first.query(
+      `UPDATE ${dispatch}
+       SET token = token + 1, owner = $2, lease_until = clock_timestamp() + interval '1 hour'
+       WHERE id = $1 AND lease_until <= clock_timestamp()
+       RETURNING generation, token, owner`,
+      [booking, nextOwner],
+    );
+    assert.deepEqual(newLease, { generation: 1, token: 2, owner: nextOwner });
+
+    await second.query("BEGIN");
+    waitingOffer = openOffer(second, expiredLease);
+    void waitingOffer.catch(() => {});
+    await waitForTransactionBlock(admin, second.processID, first.processID);
+    assert.equal((await first.query("COMMIT")).command, "COMMIT");
+    assert.equal(await waitingOffer, 0);
+
+    // The live owner still needs both the current generation and token.
+    assert.equal(await openOffer(second, { ...newLease, generation: 0 }), 0);
+    assert.equal(await openOffer(second, { ...newLease, token: 1 }), 0);
+    assert.equal(await openOffer(second, newLease), 1);
+    assert.equal((await second.query("COMMIT")).command, "COMMIT");
+    const { rows } = await setup.query(
+      `SELECT generation, token, owner, offer_open FROM ${dispatch} WHERE id = $1`,
+      [booking],
+    );
+    assert.deepEqual(rows, [{ ...newLease, offer_open: true }]);
+  } finally {
+    try {
+      await first.query("ROLLBACK");
+    } finally {
+      try {
+        await Promise.allSettled([waitingOffer]);
+        await second.end();
+      } finally {
+        await setup.query(
+          `DROP TABLE IF EXISTS ${dispatch}; DROP SCHEMA ${schema}`,
+        );
+      }
+    }
+  }
 }
 
 async function checkConsumerDeduplication(
