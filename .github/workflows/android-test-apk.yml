@@ -161,25 +161,6 @@ jobs:
             "${adb[@]}" shell input tap "$x" "$y"
           }
 
-          tap_control 'Urgent safety help'
-          tap_control 'हिन्दी'
-          find_control 'सुरक्षा के लिए तुरंत मदद' visible
-          "${adb[@]}" shell input keyevent KEYCODE_BACK
-          find_control 'सुरक्षा के लिए तुरंत मदद' tap >/dev/null
-
-          "${adb[@]}" shell am force-stop "$APP_ID"
-          timeout 30 "${adb[@]}" shell am start -W -n "$APP_ID/.MainActivity"
-          find_control 'सुरक्षा के लिए तुरंत मदद' tap >/dev/null
-          echo "Verified offline Safety Help access, Android Back, and language persistence for $APP_ID"
-
-          # Exercise the same saved language at the emulator's largest font setting.
-          "${adb[@]}" shell settings put system font_scale 2.0
-          [[ $( "${adb[@]}" shell settings get system font_scale ) == 2.0 ]]
-          "${adb[@]}" shell am force-stop "$APP_ID"
-          timeout 30 "${adb[@]}" shell am start -W -n "$APP_ID/.MainActivity"
-          tap_control 'सुरक्षा के लिए तुरंत मदद'
-          find_control 'सुरक्षा के लिए तुरंत मदद' visible
-
           display=$( "${adb[@]}" shell wm size | awk '/size:/ { size = $NF } END { print size }' )
           [[ "$display" =~ ^([1-9][0-9]*)x([1-9][0-9]*)$ ]]
           width=${BASH_REMATCH[1]}
@@ -195,9 +176,48 @@ jobs:
                   "$((width / 2))" "$((height / 3))" 350
               fi
             done
-            printf 'Missing large-text %s control for %s: %s\n' "$action" "$APP_ID" "$label" >&2
+            printf 'Missing scrollable %s control for %s: %s\n' "$action" "$APP_ID" "$label" >&2
             return 1
           }
+
+          verify_locale_choice() {
+            local previous=$1 choice=$2 next=$3 point x y
+            tap_control "$previous"
+            point=$(scroll_to_control "$choice" tap)
+            read -r x y <<< "$point"
+            "${adb[@]}" shell input tap "$x" "$y"
+            "${adb[@]}" shell input keyevent KEYCODE_BACK
+            find_control "$next" tap >/dev/null
+          }
+
+          verify_locale_choice 'Urgent safety help' 'Hinglish' 'Safety ke liye turant madad'
+          verify_locale_choice 'Safety ke liye turant madad' 'Gujlish' 'Safety mate tatkalik madad'
+          verify_locale_choice 'Safety mate tatkalik madad' 'ગુજરાતી' 'સલામતી માટે તાત્કાલિક મદદ'
+
+          "${adb[@]}" shell am force-stop "$APP_ID"
+          timeout 30 "${adb[@]}" shell am start -W -n "$APP_ID/.MainActivity"
+          find_control 'સલામતી માટે તાત્કાલિક મદદ' tap >/dev/null
+          echo "Verified offline Gujarati Safety Help survives a force-stop for $APP_ID"
+
+          verify_locale_choice 'સલામતી માટે તાત્કાલિક મદદ' 'English' 'Urgent safety help'
+          tap_control 'Urgent safety help'
+          tap_control 'हिन्दी'
+          find_control 'सुरक्षा के लिए तुरंत मदद' visible
+          "${adb[@]}" shell input keyevent KEYCODE_BACK
+          find_control 'सुरक्षा के लिए तुरंत मदद' tap >/dev/null
+
+          "${adb[@]}" shell am force-stop "$APP_ID"
+          timeout 30 "${adb[@]}" shell am start -W -n "$APP_ID/.MainActivity"
+          find_control 'सुरक्षा के लिए तुरंत मदद' tap >/dev/null
+          echo "Verified all five offline Safety Help languages, Android Back, and Hindi restart persistence for $APP_ID"
+
+          # Exercise the same saved language at the emulator's largest font setting.
+          "${adb[@]}" shell settings put system font_scale 2.0
+          [[ $( "${adb[@]}" shell settings get system font_scale ) == 2.0 ]]
+          "${adb[@]}" shell am force-stop "$APP_ID"
+          timeout 30 "${adb[@]}" shell am start -W -n "$APP_ID/.MainActivity"
+          tap_control 'सुरक्षा के लिए तुरंत मदद'
+          find_control 'सुरक्षा के लिए तुरंत मदद' visible
 
           scroll_to_control 'जानकारी की भाषा' visible
           point=$(scroll_to_control 'वापस' tap)
