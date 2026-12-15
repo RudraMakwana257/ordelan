@@ -5,6 +5,11 @@ on:
     paths:
       - ".github/workflows/android-test-apk.yml"
       - "infrastructure/mobile/build-android-test-apk.sh"
+      - ".node-version"
+      - ".npmrc"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
       - "apps/customer-mobile/**"
       - "apps/partner-mobile/**"
       - "packages/ui-mobile/package.json"
