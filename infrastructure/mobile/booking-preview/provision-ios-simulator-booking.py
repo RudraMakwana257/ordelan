@@ -1,0 +1,56 @@
+"""Prepare app-private storage only inside a disposable Ordelan simulator."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+from urllib.parse import urlsplit
+
+SESSION_KEY = "ordelan:ci:one-time-booking-session"
+PERSISTENCE_FOLDER = "RCTAsyncLocalStorage_V1"
+BOOKING_TEST_BUNDLE = "in.ordelan.local.customer"
+
+
+def provision(fixture_path: Path, container: Path) -> None:
+    if not container.is_dir():
+        raise ValueError("Expected an installed simulator app data container")
+    if str(container.resolve()).find("/CoreSimulator/Devices/") == -1:
+        raise ValueError("Refusing to write outside a disposable simulator container")
+    if fixture_path.stat().st_mode & 0o077:
+        raise ValueError("Test session file must not be shared")
+    fixture = json.loads(fixture_path.read_text())
+    origin = urlsplit(fixture["origin"])
+    if origin.scheme != "https" or origin.hostname != "127.0.0.1" or not origin.port:
+        raise ValueError("Test session origin is not loopback HTTPS")
+    if origin.username or origin.password or origin.path not in ("", "/") or origin.query or origin.fragment:
+        raise ValueError("Invalid loopback fixture origin")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", fixture["bearer"]):
+        raise ValueError("Required a short-lived signed test session")
+    fixture["loseFirstResponse"] = True
+    seed = json.dumps(fixture, separators=(",", ":"))
+    if len(seed) > 1024 or not seed.isascii():
+        raise ValueError("Test session must fit an inline AsyncStorage value")
+    folder = (container / "Library" / "Application Support" /
+              BOOKING_TEST_BUNDLE / PERSISTENCE_FOLDER)
+    folder.mkdir(parents=True, exist_ok=True)
+    manifest = folder / "manifest.json"
+    values = json.loads(manifest.read_text()) if manifest.exists() else {}
+    if not isinstance(values, dict):
+        raise ValueError("Existing test storage is not an AsyncStorage manifest")
+    values[SESSION_KEY] = seed
+    fd, pending = tempfile.mkstemp(dir=folder, prefix=".booking-fixture.")
+    try:
+        with os.fdopen(fd, "w") as output:
+            json.dump(values, output, separators=(",", ":"))
+        os.replace(pending, manifest)
+    finally:
+        Path(pending).unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("private_session", type=Path)
+    parser.add_argument("disposable_simulator_container", type=Path)
+    args = parser.parse_args()
+    provision(args.private_session, args.disposable_simulator_container)

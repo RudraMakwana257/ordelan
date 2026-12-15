@@ -1,0 +1,103 @@
+// Temporary Expo entry for the isolated native runner only. Not the app entry.
+import { registerRootComponent } from "expo";
+import { useEffect, useState } from "react";
+import { ScrollView, Text } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { CataloguePreview } from "./catalogue-preview";
+import type { IsolatedBookingConnection } from "./isolated-booking-preview";
+import { createStagingBookingClient } from "./staging-booking-client";
+
+const sessionKey = "ordelan:ci:one-time-booking-session";
+
+function readConnection(raw: string): IsolatedBookingConnection {
+  // This file is provided by the isolated runner from app-private data,
+  // never from source, public environment variables, or a deep link.
+  const payload: unknown = JSON.parse(raw);
+  if (typeof payload !== "object" || !payload)
+    throw new Error("No test session");
+  if (
+    !("origin" in payload) ||
+    typeof payload.origin !== "string" ||
+    !("bearer" in payload) ||
+    typeof payload.bearer !== "string" ||
+    !("scope" in payload) ||
+    typeof payload.scope !== "string" ||
+    !("key" in payload) ||
+    typeof payload.key !== "string" ||
+    !("fixture" in payload) ||
+    typeof payload.fixture !== "object" ||
+    !payload.fixture ||
+    !("serviceId" in payload.fixture) ||
+    typeof payload.fixture.serviceId !== "string" ||
+    !("slotId" in payload.fixture) ||
+    typeof payload.fixture.slotId !== "string"
+  ) {
+    throw new Error("Invalid test session");
+  }
+  const { origin, bearer, scope, key } = payload;
+  const shouldLoseFirstPostResponse =
+    "loseFirstResponse" in payload && payload.loseFirstResponse === true;
+  const lostKey = `ordelan:ci:lost-response:${encodeURIComponent(scope)}`;
+
+  return {
+    scope,
+    fixture: {
+      serviceId: payload.fixture.serviceId,
+      slotId: payload.fixture.slotId,
+    },
+    newRequestKey: () => key,
+    client: createStagingBookingClient({
+      origin,
+      getAccessToken: async () => bearer,
+      async fetchRequest(url, init) {
+        const response = await globalThis.fetch(url, init);
+        if (
+          shouldLoseFirstPostResponse &&
+          typeof url === "string" &&
+          new URL(url).pathname === "/v1/bookings" &&
+          init?.method === "POST" &&
+          response.status === 201 &&
+          (await AsyncStorage.getItem(lostKey)) === null
+        ) {
+          await AsyncStorage.setItem(lostKey, "1");
+          throw new Error("Isolated fixture dropped the committed response");
+        }
+        return response;
+      },
+    }),
+  };
+}
+
+function NativeBookingFixture() {
+  const [connection, setConnection] = useState<IsolatedBookingConnection>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!__DEV__) return;
+    let active = true;
+    void (async () => {
+      const raw = await AsyncStorage.getItem(sessionKey);
+      if (raw === null) throw new Error("Local test session not provisioned");
+      await AsyncStorage.removeItem(sessionKey);
+      const localConnection = readConnection(raw);
+      if (active) setConnection(localConnection);
+    })().catch(() => {
+      if (active) setFailed(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  if (__DEV__ && connection)
+    return <CataloguePreview bookingConnection={connection} />;
+  return (
+    <ScrollView>
+      <Text>
+        {failed || !__DEV__
+          ? "Test session unavailable"
+          : "Preparing isolated booking test"}
+      </Text>
+    </ScrollView>
+  );
+}
+
+registerRootComponent(NativeBookingFixture);
