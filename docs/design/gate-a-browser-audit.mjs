@@ -25,8 +25,79 @@ try {
   await checkInspection();
   await checkPartnerReturn();
   await checkReportSafety();
+  await checkExtraWorkConflict();
 } finally {
   await browser.close();
+}
+
+async function checkExtraWorkConflict() {
+  let requests = 0;
+  let cases = 0;
+  for (const width of [320, 390]) {
+    const context = await browser.newContext({
+      viewport: { width, height: 640 },
+      offline: true,
+    });
+    try {
+      await context.route(/^https?:/, async (route) => {
+        requests++;
+        await route.abort();
+      });
+      const page = await context.newPage();
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      const screen = page.locator("#screen");
+      const messages = screen.locator(":scope > p");
+      const buttons = screen.getByRole("button");
+      const text = (key) => page.evaluate((key) => translation(key), key);
+      async function firstAction(key) {
+        assert.deepEqual(await buttons.allTextContents(), [await text(key)]);
+        await page.keyboard.press("Tab");
+        assert.equal(
+          await buttons.first().evaluate((el) => el === document.activeElement),
+          true,
+        );
+        await page.keyboard.press("Enter");
+      }
+
+      for (const locale of ["en", "hi", "gu", "hi-Latn", "gu-Latn"]) {
+        await page.goto(pathToFileURL(file).href);
+        await page.evaluate(() => {
+          document.documentElement.style.fontSize = "200%";
+        });
+        await page.locator("#locale").selectOption(locale);
+        await screen
+          .getByRole("button", { name: await text("extraTitle"), exact: true })
+          .focus();
+        await page.keyboard.press("Enter");
+        assert.deepEqual(await messages.allTextContents(), [
+          await text("extra"),
+        ]);
+
+        await firstAction("checkTime");
+        assert.deepEqual(await messages.allTextContents(), [
+          await text("conflict"),
+        ]);
+        await firstAction("askSupport");
+        assert.equal(
+          await screen.getByRole("heading").textContent(),
+          await text("support"),
+        );
+        assert.deepEqual(await messages.allTextContents(), [
+          await text("separateVisit"),
+        ]);
+        assert.equal(await buttons.count(), 0);
+        cases++;
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  }
+  assert.equal(requests, 0);
+  console.log(
+    `Passed ${cases} extra-work conflict keyboard paths; zero HTTP requests`,
+  );
 }
 
 async function checkReflow() {
