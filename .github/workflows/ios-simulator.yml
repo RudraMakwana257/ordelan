@@ -92,7 +92,7 @@ jobs:
           xcodebuild -workspace "$SCHEME.xcworkspace" -scheme SafetyHelpUITests \
             -configuration Release -sdk iphonesimulator -destination "id=$device" \
             -derivedDataPath "$output" -jobs 2 -parallel-testing-enabled NO \
-            -only-testing:SafetyHelpUITests/SafetyHelpUITests/testBundledSafetyHelpOpensAndBackReturnsToTrigger \
+            -only-testing:SafetyHelpUITests/SafetyHelpUITests/testBundledSafetyHelpBackAndHindiPersistence \
             CODE_SIGNING_ALLOWED=NO test | tee "$RUNNER_TEMP/ordelan-ui-tests.log"
-          grep -Eq 'Test Case .*testBundledSafetyHelpOpensAndBackReturnsToTrigger.*passed' \
+          grep -Eq 'Test Case .*testBundledSafetyHelpBackAndHindiPersistence.*passed' \
             "$RUNNER_TEMP/ordelan-ui-tests.log"
