@@ -1,7 +1,7 @@
 // Temporary Expo entry for the isolated native runner only. Not the app entry.
 import { registerRootComponent } from "expo";
 import { useEffect, useState } from "react";
-import { ScrollView, Text } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { CataloguePreview } from "./catalogue-preview";
 import type { IsolatedBookingConnection } from "./isolated-booking-preview";
@@ -9,7 +9,10 @@ import { createStagingBookingClient } from "./staging-booking-client";
 
 const sessionKey = "ordelan:ci:one-time-booking-session";
 
-function readConnection(raw: string): IsolatedBookingConnection {
+function readConnection(
+  raw: string,
+  reportRead: (bookingId: string) => void,
+): IsolatedBookingConnection {
   // This file is provided by the isolated runner from app-private data,
   // never from source, public environment variables, or a deep link.
   const payload: unknown = JSON.parse(raw);
@@ -39,6 +42,25 @@ function readConnection(raw: string): IsolatedBookingConnection {
     "loseFirstResponse" in payload && payload.loseFirstResponse === true;
   const lostKey = `ordelan:ci:lost-response:${encodeURIComponent(scope)}`;
 
+  const api = createStagingBookingClient({
+    origin,
+    getAccessToken: async () => bearer,
+    async fetchRequest(url, init) {
+      const response = await globalThis.fetch(url, init);
+      if (
+        shouldLoseFirstPostResponse &&
+        typeof url === "string" &&
+        new URL(url).pathname === "/v1/bookings" &&
+        init?.method === "POST" &&
+        response.status === 201 &&
+        (await AsyncStorage.getItem(lostKey)) === null
+      ) {
+        await AsyncStorage.setItem(lostKey, "1");
+        throw new Error("Isolated fixture dropped the committed response");
+      }
+      return response;
+    },
+  });
   return {
     scope,
     fixture: {
@@ -46,31 +68,21 @@ function readConnection(raw: string): IsolatedBookingConnection {
       slotId: payload.fixture.slotId,
     },
     newRequestKey: () => key,
-    client: createStagingBookingClient({
-      origin,
-      getAccessToken: async () => bearer,
-      async fetchRequest(url, init) {
-        const response = await globalThis.fetch(url, init);
-        if (
-          shouldLoseFirstPostResponse &&
-          typeof url === "string" &&
-          new URL(url).pathname === "/v1/bookings" &&
-          init?.method === "POST" &&
-          response.status === 201 &&
-          (await AsyncStorage.getItem(lostKey)) === null
-        ) {
-          await AsyncStorage.setItem(lostKey, "1");
-          throw new Error("Isolated fixture dropped the committed response");
-        }
-        return response;
+    client: {
+      ...api,
+      async read(id) {
+        const booking = await api.read(id);
+        if (booking.id === id) reportRead(booking.id);
+        return booking;
       },
-    }),
+    },
   };
 }
 
 function NativeBookingFixture() {
   const [connection, setConnection] = useState<IsolatedBookingConnection>();
   const [failed, setFailed] = useState(false);
+  const [completedRead, setCompletedRead] = useState<string>();
   useEffect(() => {
     if (!__DEV__) return;
     let active = true;
@@ -78,7 +90,9 @@ function NativeBookingFixture() {
       const raw = await AsyncStorage.getItem(sessionKey);
       if (raw === null) throw new Error("Local test session not provisioned");
       await AsyncStorage.removeItem(sessionKey);
-      const localConnection = readConnection(raw);
+      const localConnection = readConnection(raw, (id) => {
+        if (active) setCompletedRead(id);
+      });
       if (active) setConnection(localConnection);
     })().catch(() => {
       if (active) setFailed(true);
@@ -88,7 +102,16 @@ function NativeBookingFixture() {
     };
   }, []);
   if (__DEV__ && connection)
-    return <CataloguePreview bookingConnection={connection} />;
+    return (
+      <View style={{ flex: 1 }}>
+        <CataloguePreview bookingConnection={connection} />
+        {completedRead && (
+          <Text testID="isolated-booking-read-completed">
+            {`Read complete: ${completedRead}`}
+          </Text>
+        )}
+      </View>
+    );
   return (
     <ScrollView>
       <Text>

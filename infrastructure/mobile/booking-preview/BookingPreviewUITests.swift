@@ -4,7 +4,6 @@ final class BookingPreviewUITests: XCTestCase {
     private let app = XCUIApplication()
     private let receipt = "Test request received"
     private let notConfirmed = "Your visit is not confirmed."
-    private let retry = "Retry same request"
     private let uuid = "[A-Fa-f0-9]{8}(-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}"
 
     override func setUp() {
@@ -12,43 +11,65 @@ final class BookingPreviewUITests: XCTestCase {
         app.launch()
     }
 
-    private func tapVisible(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
-        let target = app.buttons[label]
-        for _ in 0..<8 {
+    private func bookingAction(_ action: String) -> XCUIElement {
+        app.buttons.matching(identifier: "isolated-booking-action-\(action)").firstMatch
+    }
+
+    private func tapVisible(_ target: XCUIElement, named label: String, file: StaticString = #filePath, line: UInt = #line) {
+        let scroll = app.scrollViews.firstMatch
+        // Short drags don't skip the booking card between the service and Safety Help.
+        for step in 0...16 {
             if target.exists && target.isHittable {
+                XCTAssertEqual(target.label, label, file: file, line: line)
                 target.tap()
                 return
             }
-            app.scrollViews.firstMatch.swipeUp()
+            if step == 16 { break }
+            let fromY = step < 8 ? 0.76 : 0.31
+            let toY = step < 8 ? 0.46 : 0.62
+            scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: fromY))
+                .press(forDuration: 0.05, thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: toY)))
         }
-        XCTFail("Missing reachable button: \(label)", file: file, line: line)
+        let detail = app.buttons["Back to catalogue"].exists
+        let panel = app.staticTexts["Request a test visit"].exists
+        let unavailable = app.buttons["We couldn’t check the request. Try again."].exists
+        XCTFail("Missing reachable button: \(label); detail=\(detail), bookingPanel=\(panel), storageUnavailable=\(unavailable)", file: file, line: line)
+    }
+
+    private func openService() {
+        XCTAssertTrue(app.staticTexts["Cabinet hinge repair"].waitForExistence(timeout: 45))
+        tapVisible(app.buttons["View service"], named: "View service")
+        XCTAssertTrue(app.buttons["Back to catalogue"].waitForExistence(timeout: 10), "Service did not open")
+        XCTAssertFalse(app.buttons["View service"].exists)
     }
 
     func testRequestCommitsButAppShowsUncertainty() {
-        XCTAssertTrue(app.staticTexts["Cabinet hinge repair"].waitForExistence(timeout: 30))
-        tapVisible("View service")
-        tapVisible("Get a test quote")
+        openService()
+        tapVisible(bookingAction("load-quote"), named: "Get a test quote")
         XCTAssertTrue(app.staticTexts["Review your test quote"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["Visit time"].exists)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "₹")).firstMatch.exists)
-        tapVisible("Send test request")
-        XCTAssertTrue(app.buttons[retry].waitForExistence(timeout: 15))
+        tapVisible(bookingAction("send"), named: "Send test request")
+        XCTAssertTrue(bookingAction("retry-send").waitForExistence(timeout: 15))
         XCTAssertFalse(app.staticTexts[receipt].exists)
         app.terminate()
     }
 
     func testRelaunchRecoversThePendingRequestAndReopensSameID() {
-        XCTAssertTrue(app.staticTexts["Cabinet hinge repair"].waitForExistence(timeout: 30))
-        tapVisible("View service")
-        XCTAssertTrue(app.buttons[retry].waitForExistence(timeout: 15))
-        XCTAssertFalse(app.buttons["Get a test quote"].exists)
-        tapVisible(retry)
+        openService()
+        XCTAssertTrue(bookingAction("retry-send").waitForExistence(timeout: 15))
+        XCTAssertFalse(bookingAction("load-quote").exists)
+        tapVisible(bookingAction("retry-send"), named: "Retry same request")
         XCTAssertTrue(app.staticTexts[receipt].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts[notConfirmed].exists)
         let id = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", uuid)).firstMatch
         XCTAssertTrue(id.exists)
         let initialBookingID = id.label
-        tapVisible("Check request status")
+        let freshRead = app.staticTexts.matching(identifier: "isolated-booking-read-completed").firstMatch
+        XCTAssertFalse(freshRead.exists)
+        tapVisible(bookingAction("reopen"), named: "Check request status")
+        XCTAssertTrue(freshRead.waitForExistence(timeout: 15), "No successful status read after the tap")
+        XCTAssertEqual(freshRead.label, "Read complete: " + initialBookingID)
         XCTAssertTrue(app.staticTexts[initialBookingID].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts[receipt].exists)
         XCTAssertTrue(app.staticTexts[notConfirmed].exists)

@@ -154,7 +154,9 @@ export function StagingBookingPanel({
       )}
       {action && (
         <Pressable
+          testID={`isolated-booking-action-${action[0]}`}
           accessibilityRole="button"
+          accessibilityLabel={action[1]}
           accessibilityLanguage={locale}
           onPress={() => onAction(action[0])}
           style={({ pressed }) => [styles.button, pressed && styles.pressed]}

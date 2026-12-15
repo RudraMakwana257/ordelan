@@ -187,7 +187,7 @@ async function main() {
       SimulatorBookingFixture,
       new FastifyAdapter({
         https: { key, cert },
-        genReqId: () => randomUUID,
+        genReqId: () => randomUUID(),
         requestIdHeader: false,
       }),
       { logger: false, abortOnError: false },
