@@ -564,22 +564,34 @@ async function checkOutbox(admin, migrator, runtime, probe, runtimeUrl) {
     assert.deepEqual((await state()).rows, [{ label: "committed" }]);
     assert.deepEqual((await events()).rows, committed);
 
-    // Correcting an invalid sequence can recover the same transaction.
+    // Correcting invalid event inputs can recover the same transaction.
     const correctedEventId = randomUUID();
     await runtime.query("BEGIN");
     await runtime.query(
       "UPDATE ordelan.t02_grant_fixture SET label = $1 WHERE id = $2",
-      ["corrected sequence", aggregate],
+      ["corrected outbox event", aggregate],
     );
     await assert.rejects(append(runtime, correctedEventId, aggregate, 0n), {
       name: "RangeError",
       message: "Outbox sequence must fit a positive PostgreSQL bigint",
     });
+    await assert.rejects(
+      append(runtime, correctedEventId, aggregate, 2n, {
+        ...envelope,
+        version: 1.5,
+      }),
+      {
+        name: "RangeError",
+        message: "Outbox payload version must be a positive integer",
+      },
+    );
     await append(runtime, correctedEventId, aggregate, 2n);
     assert.deepEqual((await state()).rows, [{ label: "committed" }]);
     assert.deepEqual((await events()).rows, committed);
     assert.equal((await runtime.query("COMMIT")).command, "COMMIT");
-    assert.deepEqual((await state()).rows, [{ label: "corrected sequence" }]);
+    assert.deepEqual((await state()).rows, [
+      { label: "corrected outbox event" },
+    ]);
     const afterCorrection = [
       ...committed,
       { event_id: correctedEventId, sequence: "2" },
