@@ -8,12 +8,14 @@ export class MigrationHistoryMismatchError extends Error {
 }
 
 export async function assertLocalMigrationIdentity(client) {
-  const identity = await client.query(
-    "SELECT session_user AS role, current_database() AS database",
+  const { rows } = await client.query(
+    "SELECT session_user AS login, current_user AS role, current_database() AS database",
   );
+  const [identity] = rows;
   if (
-    identity.rows[0]?.role !== "ordelan_migrator" ||
-    identity.rows[0]?.database !== "ordelan_local"
+    identity?.login !== "ordelan_migrator" ||
+    identity.role !== "ordelan_migrator" ||
+    identity.database !== "ordelan_local"
   ) {
     throw new Error(
       "Migration connection must use ordelan_migrator on ordelan_local",
