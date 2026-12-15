@@ -170,11 +170,11 @@
         "Check karva mate visit · {inspectionFee}. Repair ni jarur padse to eno quote alag malse.",
       ],
       request: [
-        "Request {requestedTime}",
-        "{requestedTime} का समय माँगें",
-        "{requestedTime} નો સમય માગો",
-        "{requestedTime} ka slot request karein",
-        "{requestedTime} no slot request karo",
+        "Request hinge repair at {requestedTime}",
+        "कैबिनेट का कब्ज़ा ठीक कराने के लिए {requestedTime} का समय माँगें",
+        "કબાટનો મિજાગરો ગોઠવવા માટે {requestedTime} નો સમય માગો",
+        "Cabinet ka hinge theek karne ke liye {requestedTime} ka slot request karein",
+        "Kabat no hinge gothavva mate {requestedTime} no slot request karo",
       ],
       pending: [
         "Requested time · {requestedTime}. Confirmation pending. Confirmation deadline · {confirmationDeadline}.",
@@ -432,11 +432,11 @@
       },
       requestPending: {
         title: "booking",
-        messages: ["pending"],
+        messages: ["pending", "fixed"],
         tone: "notice",
         actions: [["checkBooking", "requestConfirmed"], ["afterDeadline", "requestClosed"]],
       },
-      requestConfirmed: { title: "booking", messages: ["confirmed"], tone: "success", actions: [["urgentSafety", "urgentSafety"]] },
+      requestConfirmed: { title: "booking", messages: ["confirmed", "fixed"], tone: "success", actions: [["urgentSafety", "urgentSafety"]] },
       requestClosed: {
         title: "booking",
         messages: ["closed"],
