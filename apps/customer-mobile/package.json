@@ -6,9 +6,11 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "build": "expo export --platform android --platform ios",
-    "dev": "expo start --localhost --port 8081"
+    "dev": "expo start --localhost --port 8081",
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
+    "@ordelan/api-client": "workspace:*",
     "@ordelan/ui-mobile": "workspace:*",
     "@react-native-async-storage/async-storage": "2.2.0",
     "react": "19.3.0",

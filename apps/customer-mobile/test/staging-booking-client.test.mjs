@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  createStagingBookingClient,
+  StagingBookingRejected,
+} from "../app/staging-booking-client.ts";
+
+const serviceId = "10000000-0000-4000-8000-000000000001";
+const slotId = "20000000-0000-4000-8000-000000000001";
+const quoteId = "30000000-0000-4000-8000-000000000001";
+const bookingId = "40000000-0000-4000-8000-000000000001";
+const token = "signed.test.session";
+const origin = "https://localhost:55435";
+const visit = {
+  serviceId,
+  version: 1,
+  startAt: "2030-01-02T04:30:00Z",
+  endAt: "2030-01-02T05:00:00Z",
+  pricePaise: "60000",
+  currency: "INR",
+};
+const quote = { ...visit, id: quoteId, expiresAt: "2030-01-02T02:05:00Z" };
+const booking = {
+  ...visit,
+  id: bookingId,
+  status: "REQUESTED",
+  confirmationDeadline: "2030-01-02T03:30:00Z",
+};
+
+function mockClient(...replies) {
+  const calls = [];
+  const client = createStagingBookingClient({
+    origin,
+    getAccessToken: async () => token,
+    async fetchRequest(url, init) {
+      calls.push({ url, ...init });
+      const next = replies.shift();
+      if (next instanceof Error) throw next;
+      assert.ok(next);
+      return globalThis.Response.json(next.body, { status: next.status });
+    },
+  });
+  return { client, calls };
+}
+
+test("quote, same-key retry and reopen use the isolated routes and authoritative projection", async () => {
+  const lost = new Error("Response timeout");
+  const { client, calls } = mockClient(
+    { status: 201, body: quote },
+    lost,
+    { status: 201, body: booking },
+    { status: 200, body: booking },
+  );
+  assert.deepEqual(await client.quote({ serviceId, slotId }), quote);
+  const input = { quoteId, quoteVersion: 1 };
+  await assert.rejects(client.send(input, "stable-key"), lost);
+  assert.deepEqual(await client.send(input, "stable-key"), booking);
+  assert.deepEqual(await client.read(bookingId), booking);
+  assert.deepEqual(
+    calls.map(({ url }) => url),
+    [
+      origin + "/v1/quotes",
+      origin + "/v1/bookings",
+      origin + "/v1/bookings",
+      origin + "/v1/bookings/" + bookingId,
+    ],
+  );
+  assert.ok(
+    calls.every(
+      ({ headers, redirect, credentials }) =>
+        headers.Authorization === "Bearer " + token &&
+        redirect === "error" &&
+        credentials === "omit",
+    ),
+  );
+  assert.equal(calls[1].headers["Idempotency-Key"], "stable-key");
+  assert.deepEqual(calls[1].headers, calls[2].headers);
+  assert.equal(calls[1].body, calls[2].body);
+});
+
+test("fails closed on untrusted origins, missing sessions, and invalid responses", async () => {
+  const params = {
+    getAccessToken: async () => null,
+    fetchRequest: async () => assert.fail("Must not contact the network"),
+  };
+  for (const invalid of [
+    "http://localhost:40",
+    "https://unrelated.invalid",
+    "https://localhost/path",
+    "https://name:secret@localhost",
+  ]) {
+    assert.throws(
+      () => createStagingBookingClient({ ...params, origin: invalid }),
+      /local HTTPS/,
+    );
+  }
+  await assert.rejects(
+    createStagingBookingClient({ ...params, origin }).quote({
+      serviceId,
+      slotId,
+    }),
+    /session/,
+  );
+  const { client } = mockClient(
+    { status: 201, body: { ...booking, status: "ASSIGNED" } },
+    { status: 200, body: { ...booking, id: quoteId } },
+    { status: 201, body: { ...quote, pricePaise: "9999999999999999999" } },
+  );
+  await assert.rejects(
+    client.send({ quoteId, quoteVersion: 1 }, "same"),
+    /Invalid requested booking/,
+  );
+  await assert.rejects(client.read(bookingId), /did not match/);
+  await assert.rejects(
+    client.quote({ serviceId, slotId }),
+    /Invalid test booking response/,
+  );
+});
+
+test("an authorized capacity decision can stop retrying, unlike an ambiguous failure", async () => {
+  const { client } = mockClient(
+    {
+      status: 409,
+      body: { error: { code: "ADMISSION_FULL", requestId: "one" } },
+    },
+    {
+      status: 503,
+      body: { error: { code: "SERVICE_UNAVAILABLE", requestId: "two" } },
+    },
+    { status: 409, body: { error: { code: "ADMISSION_FULL" } } },
+  );
+  const input = { quoteId, quoteVersion: 1 };
+  await assert.rejects(client.send(input, "key"), {
+    name: "Error",
+    reason: "ADMISSION_FULL",
+  });
+  for (let i = 0; i < 2; i += 1) {
+    await assert.rejects(
+      client.send(input, "key"),
+      (error) => !(error instanceof StagingBookingRejected),
+    );
+  }
+});
