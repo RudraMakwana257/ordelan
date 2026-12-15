@@ -45,6 +45,37 @@ test("the API rejects invalid local ports before startup", () => {
 });
 
 test(
+  "an occupied API port triggers cleanup and leaves the original listener healthy",
+  { timeout: 15_000 },
+  async (t) => {
+    const api = await startApiProcess(t);
+    const port = Number(new URL(api.url).port);
+    const result = spawnSync(process.execPath, [entry], {
+      env: { ...process.env, ORDELAN_API_PORT: String(port) },
+      encoding: "utf8",
+      timeout: 5_000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, result.stderr);
+    const { stderr, stdout } = result;
+    assert.match(stderr, /EADDRINUSE/);
+    assert.ok(
+      stderr
+        .split("\n")
+        .includes(JSON.stringify({ event: "api.listen_failed", port })),
+      stderr,
+    );
+    assert.doesNotMatch(stdout, /api\.started/);
+
+    const live = await globalThis.fetch(`${api.url}/health/live`, {
+      signal: t.signal,
+    });
+    assert.equal(live.status, 200);
+    assert.deepEqual(await live.json(), { status: "ok" });
+  },
+);
+
+test(
   "the API closes its readiness pool and keep-alive socket on SIGTERM",
   { timeout: 15_000 },
   async (t) => {
