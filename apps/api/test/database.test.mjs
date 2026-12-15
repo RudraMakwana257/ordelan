@@ -354,6 +354,10 @@ test("local migration and runtime roles have isolated privileges", async (t) => 
       () => checkDispatchLeaseFence(admin, migrator, runtime, runtimeUrl),
     );
     await t.test(
+      "different bookings share one partner's exclusive offer capacity across slots",
+      () => checkPartnerOfferCapacity(admin, migrator, runtime, runtimeUrl),
+    );
+    await t.test(
       "request retries replay a committed result and can recover a rolled-back claim",
       () => checkRequestIdempotency(admin, migrator, runtime, runtimeUrl),
     );
@@ -953,6 +957,136 @@ async function checkDispatchLeaseFence(admin, setup, first, runtimeUrl) {
       } finally {
         await setup.query(
           `DROP TABLE IF EXISTS ${dispatch}; DROP SCHEMA ${schema}`,
+        );
+      }
+    }
+  }
+}
+
+async function checkPartnerOfferCapacity(admin, setup, first, runtimeUrl) {
+  const schema = `fixture_offers_${randomUUID().replaceAll("-", "")}`;
+  const guards = `${schema}.partner_guards`;
+  const holds = `${schema}.offer_holds`;
+  const partner = randomUUID();
+  const otherPartner = randomUUID();
+  const firstBooking = randomUUID();
+  const nextBooking = randomUUID();
+  const independentBooking = randomUUID();
+  const second = new Client({
+    connectionString: runtimeUrl,
+    connectionTimeoutMillis: 2000,
+    statement_timeout: 8000,
+  });
+
+  async function lockPartner(client, partnerId) {
+    const { rows } = await client.query(
+      `SELECT capacity FROM ${guards} WHERE partner_id = $1 FOR UPDATE`,
+      [partnerId],
+    );
+    assert.equal(rows.length, 1);
+    return rows[0].capacity;
+  }
+
+  // Synthetic capacity primitive. The hold count spans slots for a partner.
+  async function openHold(client, partnerId, booking, slot) {
+    const capacity = await lockPartner(client, partnerId);
+    const result = await client.query(
+      `INSERT INTO ${holds} (booking_id, partner_id, slot)
+       SELECT $1, $2, $3 WHERE (
+         SELECT count(*) FROM ${holds} WHERE partner_id = $2 AND released_by IS NULL
+       ) < $4`,
+      [booking, partnerId, slot, capacity],
+    );
+    return result.rowCount;
+  }
+
+  await setup.query(`CREATE SCHEMA ${schema}`);
+  let waitingHold;
+  try {
+    await setup.query(`
+      CREATE TABLE ${guards} (partner_id uuid PRIMARY KEY, capacity integer NOT NULL);
+      CREATE TABLE ${holds} (
+        booking_id uuid PRIMARY KEY, partner_id uuid NOT NULL REFERENCES ${guards} (partner_id),
+        slot time NOT NULL, released_by text
+      );
+      GRANT USAGE ON SCHEMA ${schema} TO ordelan_runtime;
+      GRANT SELECT, UPDATE (partner_id) ON ${guards} TO ordelan_runtime;
+      GRANT SELECT, INSERT, UPDATE (released_by) ON ${holds} TO ordelan_runtime;
+    `);
+    await setup.query(`INSERT INTO ${guards} VALUES ($1, 1), ($2, 1)`, [
+      partner,
+      otherPartner,
+    ]);
+    await second.connect();
+    await first.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    assert.equal(await openHold(first, partner, firstBooking, "10:00"), 1);
+    await second.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    waitingHold = openHold(second, partner, nextBooking, "11:00");
+    void waitingHold.catch(() => {});
+    await waitForTransactionBlock(admin, second.processID, first.processID);
+    assert.equal((await first.query("COMMIT")).command, "COMMIT");
+    assert.equal(await waitingHold, 0);
+    assert.equal(
+      await openHold(second, otherPartner, independentBooking, "11:00"),
+      1,
+    );
+    assert.equal((await second.query("COMMIT")).command, "COMMIT");
+
+    await first.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    await lockPartner(first, partner);
+    const release = await first.query(
+      `UPDATE ${holds} SET released_by = 'declined'
+       WHERE booking_id = $1 AND partner_id = $2 AND released_by IS NULL`,
+      [firstBooking, partner],
+    );
+    assert.equal(release.rowCount, 1);
+    assert.equal((await first.query("COMMIT")).command, "COMMIT");
+    await second.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    assert.equal(await openHold(second, partner, nextBooking, "11:00"), 1);
+    assert.equal((await second.query("COMMIT")).command, "COMMIT");
+
+    const { rows } = await setup.query(
+      `SELECT booking_id, partner_id, slot::text, released_by FROM ${holds}
+       ORDER BY slot, partner_id`,
+    );
+    const expected = [
+      {
+        booking_id: firstBooking,
+        partner_id: partner,
+        slot: "10:00:00",
+        released_by: "declined",
+      },
+      {
+        booking_id: nextBooking,
+        partner_id: partner,
+        slot: "11:00:00",
+        released_by: null,
+      },
+      {
+        booking_id: independentBooking,
+        partner_id: otherPartner,
+        slot: "11:00:00",
+        released_by: null,
+      },
+    ];
+    assert.deepEqual(
+      rows,
+      expected.sort(
+        (a, b) =>
+          a.slot.localeCompare(b.slot) ||
+          a.partner_id.localeCompare(b.partner_id),
+      ),
+    );
+  } finally {
+    try {
+      await first.query("ROLLBACK");
+    } finally {
+      try {
+        await Promise.allSettled([waitingHold]);
+        await second.end();
+      } finally {
+        await setup.query(
+          `DROP TABLE IF EXISTS ${holds}, ${guards}; DROP SCHEMA ${schema}`,
         );
       }
     }
