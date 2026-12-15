@@ -50,6 +50,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm format:check
       - run: pnpm test
+      - name: Check the Gate A prototype copy
+        run: node --test docs/design/gate-a-copy.test.mjs
       - run: pnpm build
       - name: Exercise worker process health
         run: pnpm --filter @ordelan/worker exec node --test test/health.test.mjs
