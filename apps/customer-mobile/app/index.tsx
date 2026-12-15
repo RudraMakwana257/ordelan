@@ -3,8 +3,13 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { registerRootComponent } from "expo";
 import { ScrollView, StyleSheet, Text } from "react-native";
 import config from "../app.json";
+import { CataloguePreview } from "./catalogue-preview";
 
 function App() {
+  if (__DEV__ && process.env.EXPO_PUBLIC_ORDELAN_CATALOGUE_PREVIEW === "1") {
+    return <CataloguePreview />;
+  }
+
   return (
     <ScrollView contentContainerStyle={styles.screen} style={styles.background}>
       <Text accessibilityRole="header" style={styles.heading}>
