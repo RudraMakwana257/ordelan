@@ -144,6 +144,7 @@
       "basePrice": "₹600",
       "baseMinutes": "30",
       "inspectionFee": "₹250",
+      "inspectionMinutes": "30",
       "requestedTime": "10:00",
       "confirmationDeadline": "09:00",
       "estimatedNet": "₹500",
@@ -168,6 +169,27 @@
         "તપાસ માટેની મુલાકાત · {inspectionFee}. સમારકામની જરૂર પડશે તો તેનો ભાવ અલગથી જણાવાશે.",
         "Jaanch ki visit · {inspectionFee}. Repair ki zaroorat hui to uska quote alag milega.",
         "Check karva mate visit · {inspectionFee}. Repair ni jarur padse to eno quote alag malse.",
+      ],
+      inspectionDetails: [
+        "Inspection details",
+        "जाँच की जानकारी",
+        "તપાસની વિગતો",
+        "Jaanch ki jaankari",
+        "Tapas ni vigato",
+      ],
+      inspectionScope: [
+        "The visit takes up to {inspectionMinutes} minutes. The fee covers checking the problem and explaining the next step. Repair and materials are separate.",
+        "विज़िट में {inspectionMinutes} मिनट तक लग सकते हैं। शुल्क में समस्या की जाँच और अगला कदम समझाना शामिल है। मरम्मत और सामान अलग हैं।",
+        "મુલાકાતમાં {inspectionMinutes} મિનિટ સુધી લાગી શકે છે. ફીમાં સમસ્યાની તપાસ અને આગળનું પગલું સમજાવવાનું સામેલ છે. સમારકામ અને સામગ્રી અલગ છે.",
+        "Visit mein {inspectionMinutes} minute tak lag sakte hain. Fee mein problem ki jaanch aur agla step samjhana shamil hai. Repair aur materials alag hain.",
+        "Mulakat ma {inspectionMinutes} minute sudhi lagi shake chhe. Fee ma samasya ni tapas ane aagal nu paglu samjavvanu samel chhe. Repair ane samagri alag chhe.",
+      ],
+      backToCatalogue: [
+        "Back to carpenter services",
+        "बढ़ई की सेवाओं पर वापस जाएँ",
+        "સુથારની સેવાઓ પર પાછા જાઓ",
+        "Carpenter ki services par wapas jaayein",
+        "Suthar ni services par pachha jao",
       ],
       request: [
         "Request hinge repair at {requestedTime}",
@@ -442,7 +464,12 @@
       catalogue: {
         title: "carpenter",
         messages: ["fixed", "inspection"],
-        actions: [["request", "requestPending"]],
+        actions: [["request", "requestPending"], ["inspectionDetails", "inspectionDetails"]],
+      },
+      inspectionDetails: {
+        title: "inspectionDetails",
+        messages: ["inspection", "inspectionScope"],
+        actions: [["backToCatalogue", "catalogue", "inspectionDetails"]],
       },
       requestPending: {
         title: "booking",
@@ -554,13 +581,10 @@
       return form;
     }
 
-    function actionButton(key, destination) {
+    function actionButton(key, destination, focusTarget) {
       const button = element("button", key);
       button.type = "button";
-      button.addEventListener("click", () => {
-        const focusTarget = key === "returnToWalkthrough" ? "urgentSafety" : "heading";
-        navigate(destination, focusTarget);
-      });
+      button.addEventListener("click", () => navigate(destination, focusTarget));
       return button;
     }
 
@@ -579,7 +603,7 @@
 
     function render(focusTarget) {
       const { title, messages = [], actions = [], tone = "" } = steps[current];
-      const screenActions = current === "urgentSafety" ? [["returnToWalkthrough", returnFromSafety]] : actions;
+      const screenActions = current === "urgentSafety" ? [["returnToWalkthrough", returnFromSafety, "urgentSafety"]] : actions;
       document.documentElement.lang = picker.value;
       document.title = translation("hub");
       document.querySelector("#locale-label").textContent = translation("language");
@@ -605,8 +629,8 @@
       if (screenActions.length) {
         const group = document.createElement("div");
         group.className = "actions";
-        for (const [key, destination] of screenActions) {
-          const button = actionButton(key, destination);
+        for (const [key, destination, nextFocus] of screenActions) {
+          const button = actionButton(key, destination, nextFocus);
           if (key === focusTarget) actionToFocus = button;
           if (group.childElementCount === 0 && current !== "hub" && destination !== "urgentSafety") button.className = "primary";
           group.append(button);

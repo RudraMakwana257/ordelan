@@ -50,6 +50,9 @@ const expectedScenarios = {
   1: {
     fixed: "Fixed repair",
     inspection: "Inspection option",
+    inspectionDetails: "Inspection details",
+    inspectionScope: "Inspection scope",
+    backToCatalogue: "Return from inspection",
     request: "Send request",
     pending: "Pending",
     confirmed: "Confirmed",

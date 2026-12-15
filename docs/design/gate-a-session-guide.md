@@ -28,7 +28,7 @@ The exact display values and status copy come from the [five-locale draft](../lo
 - Choose a report reason, send it and pause at the offline state. Open **Urgent safety help** and ask the participant to read the guidance without placing a call. Return and check that the selected reason is still present and that the report is still unsent. Then reconnect in the example, retry and check for the receipt. Replay with the other report reason.
 - Check the same safety entry from the confirmed customer booking and accepted partner job.
 
-The catalogue is limited to the two synthetic entries. **See other times** ends at the walkthrough's availability limit. **Ask support about another visit** leads to follow-up guidance. The extra-duration branch represents a conflict, where approval is unavailable.
+The catalogue is limited to the two synthetic entries. Open **Inspection details** to see what the example fee covers, then return to the catalogue to request the hinge repair. **See other times** ends at the walkthrough's availability limit. **Ask support about another visit** leads to follow-up guidance. The extra-duration branch represents a conflict, where approval is unavailable.
 
 ## Compare catalogue entry
 

@@ -13,6 +13,7 @@ These are study examples. The two deadlines happen to show the same time and bel
 | `{basePrice}` | ₹600 |
 | `{baseMinutes}` | 30 |
 | `{inspectionFee}` | ₹250 |
+| `{inspectionMinutes}` | 30 |
 | `{requestedTime}` | 10:00 |
 | `{confirmationDeadline}` | 09:00 |
 | `{estimatedNet}` | ₹500 |
@@ -28,6 +29,9 @@ These are study examples. The two deadlines happen to show the same time and bel
 | --- | --- | --- | --- | --- | --- |
 | Fixed repair | Adjust cabinet hinge · {basePrice} · {baseMinutes} min | कैबिनेट का कब्ज़ा ठीक करना · {basePrice} · {baseMinutes} मिनट | કબાટનો મિજાગરો ગોઠવવો · {basePrice} · {baseMinutes} મિનિટ | Cabinet ka hinge theek karna · {basePrice} · {baseMinutes} min | Kabat no hinge gothavvo · {basePrice} · {baseMinutes} min |
 | Inspection option | Inspection visit · {inspectionFee}. If a repair is needed, you'll get a separate quote. | जाँच की विज़िट · {inspectionFee}। मरम्मत की ज़रूरत हुई तो उसका खर्च अलग से बताया जाएगा। | તપાસ માટેની મુલાકાત · {inspectionFee}. સમારકામની જરૂર પડશે તો તેનો ભાવ અલગથી જણાવાશે. | Jaanch ki visit · {inspectionFee}. Repair ki zaroorat hui to uska quote alag milega. | Check karva mate visit · {inspectionFee}. Repair ni jarur padse to eno quote alag malse. |
+| Inspection details | Inspection details | जाँच की जानकारी | તપાસની વિગતો | Jaanch ki jaankari | Tapas ni vigato |
+| Inspection scope | The visit takes up to {inspectionMinutes} minutes. The fee covers checking the problem and explaining the next step. Repair and materials are separate. | विज़िट में {inspectionMinutes} मिनट तक लग सकते हैं। शुल्क में समस्या की जाँच और अगला कदम समझाना शामिल है। मरम्मत और सामान अलग हैं। | મુલાકાતમાં {inspectionMinutes} મિનિટ સુધી લાગી શકે છે. ફીમાં સમસ્યાની તપાસ અને આગળનું પગલું સમજાવવાનું સામેલ છે. સમારકામ અને સામગ્રી અલગ છે. | Visit mein {inspectionMinutes} minute tak lag sakte hain. Fee mein problem ki jaanch aur agla step samjhana shamil hai. Repair aur materials alag hain. | Mulakat ma {inspectionMinutes} minute sudhi lagi shake chhe. Fee ma samasya ni tapas ane aagal nu paglu samjavvanu samel chhe. Repair ane samagri alag chhe. |
+| Return from inspection | Back to carpenter services | बढ़ई की सेवाओं पर वापस जाएँ | સુથારની સેવાઓ પર પાછા જાઓ | Carpenter ki services par wapas jaayein | Suthar ni services par pachha jao |
 | Send request | Request hinge repair at {requestedTime} | कैबिनेट का कब्ज़ा ठीक कराने के लिए {requestedTime} का समय माँगें | કબાટનો મિજાગરો ગોઠવવા માટે {requestedTime} નો સમય માગો | Cabinet ka hinge theek karne ke liye {requestedTime} ka slot request karein | Kabat no hinge gothavva mate {requestedTime} no slot request karo |
 | Pending | Requested time · {requestedTime}. Confirmation pending. Confirmation deadline · {confirmationDeadline}. | माँगा गया समय · {requestedTime}। पुष्टि बाकी है। पुष्टि की आखिरी समय-सीमा · {confirmationDeadline}। | માગેલો સમય · {requestedTime}. પુષ્ટિ બાકી છે. પુષ્ટિની છેલ્લી સમયમર્યાદા · {confirmationDeadline}. | {requestedTime} ka slot request kiya hai. Confirmation baaki hai. Confirmation ki deadline · {confirmationDeadline}. | {requestedTime} no slot request karyo chhe. Confirmation baki chhe. Confirmation ni deadline · {confirmationDeadline}. |
 | Confirmed | Booking confirmed for {requestedTime}. | {requestedTime} की बुकिंग पक्की है। | {requestedTime} ની બુકિંગ પાકી છે. | {requestedTime} ki booking pakki hai. | {requestedTime} ni booking pakki chhe. |
