@@ -55,6 +55,7 @@ export function CataloguePreview({
   const heading = useRef<HostInstance>(null);
   const moveFocus = useRef(false);
   const t = getCatalogueTranslation(locale);
+  const bookingDetail = detail && __DEV__ && !!bookingConnection;
   const price = new Intl.NumberFormat(numberLocale[locale], {
     style: "currency",
     currency: "INR",
@@ -80,7 +81,10 @@ export function CataloguePreview({
     <ScrollView
       ref={scroll}
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[
+        styles.content,
+        bookingDetail && styles.bookingDetailContent,
+      ]}
       style={styles.screen}
     >
       <View style={styles.header}>
@@ -131,25 +135,31 @@ export function CataloguePreview({
           scroll.current?.scrollTo({ y: 0, animated: false });
           AccessibilityInfo.sendAccessibilityEvent(heading.current, "focus");
         }}
-        style={styles.heading}
+        style={[styles.heading, bookingDetail && styles.bookingDetailHeading]}
       >
         {detail ? t("service") : t("heading")}
       </Text>
       <View style={styles.card}>
-        <Image accessible={false} source={hingePhoto} style={styles.photo} />
+        {!bookingDetail && (
+          <Image accessible={false} source={hingePhoto} style={styles.photo} />
+        )}
         <View style={styles.cardContent}>
           {!detail && (
             <Text accessibilityLanguage={locale} style={styles.service}>
               {t("service")}
             </Text>
           )}
-          <Text accessibilityLanguage={locale} style={styles.caption}>
-            {t("estimate")}
-          </Text>
-          <View style={styles.priceLine}>
-            <Text accessibilityLanguage={locale} style={styles.price}>
-              {price}
+          {!bookingDetail && (
+            <Text accessibilityLanguage={locale} style={styles.caption}>
+              {t("estimate")}
             </Text>
+          )}
+          <View style={styles.priceLine}>
+            {!bookingDetail && (
+              <Text accessibilityLanguage={locale} style={styles.price}>
+                {price}
+              </Text>
+            )}
             <Text accessibilityLanguage={locale} style={styles.description}>
               {t("duration")}
             </Text>
@@ -213,6 +223,8 @@ const styles = StyleSheet.create({
     paddingBottom: 36,
     gap: 18,
   },
+  bookingDetailContent: { gap: 10, paddingTop: 12 },
+  bookingDetailHeading: { fontSize: 28 },
   header: {
     flexDirection: "row",
     alignItems: "center",
