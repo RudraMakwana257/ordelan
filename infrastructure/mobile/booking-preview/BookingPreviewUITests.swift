@@ -51,9 +51,12 @@ final class BookingPreviewUITests: XCTestCase {
         let state = transport.exists ? transport.label : "missing"
         let safeState = state.range(of: "^(not-started|waiting|network-error|HTTP [0-9]{1,3}( endpoint-mismatch)?|missing)$", options: .regularExpression) == nil ? "unexpected" : state
         let quoteUnavailable = app.staticTexts["No quote is available right now. Try again."].exists
-        XCTAssertTrue(reviewReady, "Quote review missing; transport=\(safeState), quoteUnavailable=\(quoteUnavailable)")
+        let render = app.staticTexts.matching(identifier: "isolated-booking-render-error").firstMatch
+        let renderState = render.exists ? render.label : "none"
+        let safeRenderState = ["type-error", "range-error", "other-error", "none"].contains(renderState) ? renderState : "unexpected"
+        XCTAssertTrue(reviewReady, "Quote review missing; transport=\(safeState), quoteUnavailable=\(quoteUnavailable), render=\(safeRenderState)")
         XCTAssertTrue(app.staticTexts["Visit time"].exists)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "₹")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["₹600.00"].exists, "Show the synthetic server price to exact paise")
         tapVisible(bookingAction("send"), named: "Send test request")
         XCTAssertTrue(bookingAction("retry-send").waitForExistence(timeout: 15))
         XCTAssertFalse(app.staticTexts[receipt].exists)

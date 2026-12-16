@@ -1,6 +1,7 @@
 // Temporary Expo entry for the isolated native runner only. Not the app entry.
 import { registerRootComponent } from "expo";
-import { useEffect, useState } from "react";
+import { Component, useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { ScrollView, Text, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { CataloguePreview } from "./catalogue-preview";
@@ -102,6 +103,34 @@ async function readConnection(
   };
 }
 
+class FixtureRenderBoundary extends Component<
+  { children: ReactNode },
+  { errorKind?: string }
+> {
+  state: { errorKind?: string } = {};
+
+  static getDerivedStateFromError(error: unknown) {
+    // Keep the synthetic transport marker outside this boundary. Never
+    // forward raw exception messages or stack traces from the test fixture.
+    return {
+      errorKind:
+        error instanceof TypeError
+          ? "type-error"
+          : error instanceof RangeError
+            ? "range-error"
+            : "other-error",
+    };
+  }
+
+  render() {
+    return this.state.errorKind ? (
+      <Text testID="isolated-booking-render-error">{this.state.errorKind}</Text>
+    ) : (
+      this.props.children
+    );
+  }
+}
+
 function NativeBookingFixture() {
   const [connection, setConnection] = useState<IsolatedBookingConnection>();
   const [failed, setFailed] = useState(false);
@@ -134,7 +163,9 @@ function NativeBookingFixture() {
   if (__DEV__ && connection)
     return (
       <View style={{ flex: 1 }}>
-        <CataloguePreview bookingConnection={connection} />
+        <FixtureRenderBoundary>
+          <CataloguePreview bookingConnection={connection} />
+        </FixtureRenderBoundary>
         <Text testID="isolated-booking-transport">{transport}</Text>
         {completedRead && (
           <Text testID="isolated-booking-read-completed">
