@@ -64,7 +64,16 @@ final class BookingPreviewUITests: XCTestCase {
     }
 
     func testRelaunchRecoversThePendingRequestAndReopensSameID() {
-        openService()
+        let next = app.buttons.matching(identifier: "catalogue-resume-request").firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 45), "Saved request must be reachable from catalogue")
+        tapVisible(next, named: "Resume test request")
+        let back = app.buttons["Back to catalogue"]
+        let opened = back.waitForExistence(timeout: 15)
+        let catalogueVisible = app.buttons["View service"].exists
+        let shortcutVisible = next.exists
+        XCTAssertTrue(opened, "Saved request did not open; catalogue=\(catalogueVisible), shortcut=\(shortcutVisible)")
+        XCTAssertFalse(catalogueVisible)
+        XCTAssertFalse(shortcutVisible)
         XCTAssertTrue(bookingAction("retry-send").waitForExistence(timeout: 15))
         XCTAssertFalse(bookingAction("load-quote").exists)
         tapVisible(bookingAction("retry-send"), named: "Retry same request")

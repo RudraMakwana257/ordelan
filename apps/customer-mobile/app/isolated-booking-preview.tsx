@@ -37,10 +37,12 @@ export function IsolatedBookingPreview({
   connection,
   locale,
   visible,
+  onResumeAvailable,
 }: {
   connection: IsolatedBookingConnection;
   locale: CatalogueLocale;
   visible: boolean;
+  onResumeAvailable: (scope: string, available: boolean) => void;
 }) {
   const [flow, setFlow] = useState<Flow>(initialBookingFlow);
   const current = useRef<Flow>(initialBookingFlow);
@@ -88,6 +90,18 @@ export function IsolatedBookingPreview({
       active = false;
     };
   }, [reload]);
+
+  const canResume =
+    restore === "unresolved" ||
+    (restore === "ready" &&
+      (receiptId !== undefined ||
+        flow.phase === "send-uncertain" ||
+        flow.phase === "requested" ||
+        flow.phase === "reopening" ||
+        flow.phase === "read-unavailable"));
+  useEffect(() => {
+    onResumeAvailable(connection.scope, canResume);
+  }, [connection.scope, canResume, onResumeAvailable]);
 
   function transition(event: Event) {
     const next = reduceBookingFlow(current.current, event);
