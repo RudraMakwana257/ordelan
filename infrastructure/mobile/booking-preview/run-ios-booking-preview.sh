@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# Private draft: run only in a disposable macOS checkout/runner.
+set -euo pipefail
+umask 077
+test "$(uname -s)" = Darwin
+test "${CI:-}" = true
+test "${GITHUB_ACTIONS:-}" = true
+: "${RUNNER_TEMP:?Use a disposable macOS Actions runner}"
+: "${PG_BIN:?Set the PostgreSQL 17 bin directory}"
+: "${SUPPORT_DIR:?Set the directory with the fixture, Swift, and provisioning files}"
+: "${SOURCE_SHA:?Set the expected checkout SHA}"
+test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+test ! -e apps/customer-mobile/ios
+test ! -e apps/customer-mobile/app/native-booking-fixture.local.tsx
+test ! -e apps/api/scripts/isolated-booking-host.mjs
+d=$(mktemp -d "$RUNNER_TEMP/ordelan-booking.XXXXXXXX")
+root=$PWD
+device=
+metro=
+host=
+fixture_db_ready=false
+report_failed_fixture_counts() {
+  local counts
+  if counts=$(PGCONNECT_TIMEOUT=3 PGOPTIONS='-c statement_timeout=3000 -c default_transaction_read_only=on' \
+    "$PG_BIN/psql" -X -qAt -v ON_ERROR_STOP=1 -F ' ' 2>/dev/null <<'SQL'
+SELECT (SELECT count(*) FROM ordelan.staging_quotes),
+       (SELECT count(*) FROM ordelan.staging_requested_bookings),
+       (SELECT count(*) FROM ordelan.staging_admission_records),
+       (SELECT count(*) FROM ordelan.staging_booking_request_keys),
+       (SELECT count(*) FROM ordelan.outbox_events);
+SQL
+  ) && [[ "$counts" =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]]; then
+    printf 'Discarded fixture counts: quotes=%s bookings=%s admissions=%s claims=%s outbox=%s\n' \
+      "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}" "${BASH_REMATCH[5]}"
+  else
+    printf '%s\n' 'Discarded fixture counts unavailable.'
+  fi
+}
+cleanup() {
+  local status=$?
+  trap - EXIT
+  if [[ -n "$host" ]]; then kill "$host" 2>/dev/null || true; wait "$host" 2>/dev/null || true; fi
+  if [[ -n "$metro" ]]; then kill "$metro" 2>/dev/null || true; wait "$metro" 2>/dev/null || true; fi
+  if [[ -n "$device" ]]; then xcrun simctl shutdown "$device" 2>/dev/null || true; xcrun simctl delete "$device" || true; fi
+  if [[ "$status" -ne 0 && "$fixture_db_ready" = true ]]; then
+    report_failed_fixture_counts || true
+  fi
+  "$PG_BIN/pg_ctl" -D "$d/db" -m fast -w stop >/dev/null 2>&1 || true
+  cp "$d/app-package.json" "$root/apps/customer-mobile/package.json" 2>/dev/null || true
+  rm -f "$root/apps/customer-mobile/app/native-booking-fixture.local.tsx" "$root/apps/api/scripts/isolated-booking-host.mjs"
+  if [[ -f "$d/host.log" ]]; then
+    grep -E '^fixture-http: (quote|request|read) [0-9]{3}$' "$d/host.log" || true
+  fi
+  rm -rf "$d" "$root/apps/customer-mobile/ios" || true
+  exit "$status"
+}
+trap cleanup EXIT
+cp apps/customer-mobile/package.json "$d/app-package.json"
+cp "$SUPPORT_DIR/isolated-booking-host.mjs" apps/api/scripts/
+cp "$SUPPORT_DIR/native-booking-entry.tsx" apps/customer-mobile/app/native-booking-fixture.local.tsx
+node --input-type=module - <<'JS'
+import fs from "node:fs";
+const path = "apps/customer-mobile/package.json";
+const original = JSON.parse(fs.readFileSync(path, "utf8"));
+original.main = "app/native-booking-fixture.local.tsx";
+fs.writeFileSync(path, JSON.stringify(original, null, 2) + "\n");
+JS
+(cd apps/api; pnpm exec tsc)
+(cd apps/customer-mobile; pnpm exec expo prebuild --platform ios --no-install; cd ios; pod install)
+runtime=com.apple.CoreSimulator.SimRuntime.iOS-26-5
+device=$(xcrun simctl create Ordelan-Booking-CI com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")
+xcrun simctl boot "$device"
+xcrun simctl bootstatus "$device" -b
+bundle=in.ordelan.local.customer
+(cd apps/customer-mobile/ios
+  # Reuse the target generator in a disposable generated project only.
+  sed 's/"Release"/"Debug"/g' "$root/infrastructure/mobile/add-ios-safety-help-ui-test.rb" > "$d/add-target.rb"
+  ruby "$d/add-target.rb" Ordelan.xcodeproj Ordelan "$bundle" "$SUPPORT_DIR/BookingPreviewUITests.swift"
+  xcodebuild -workspace Ordelan.xcworkspace -scheme SafetyHelpUITests -configuration Debug \
+    -sdk iphonesimulator -destination "id=$device" -derivedDataPath "$d/build" -jobs 2 \
+    -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO build-for-testing -quiet
+)
+app="$d/build/Build/Products/Debug-iphonesimulator/Ordelan.app"
+test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = "$bundle"
+xcrun simctl install "$device" "$app"
+(cd apps/customer-mobile; exec pnpm exec expo start --localhost --port 8081) >"$d/metro.log" 2>&1 &
+metro=$!
+for _ in $(seq 1 60); do
+  if curl -fsS http://127.0.0.1:8081/status 2>/dev/null | grep -q 'packager-status:running'; then break; fi
+  kill -0 "$metro"
+  sleep 1
+done
+curl -fsS http://127.0.0.1:8081/status | grep -q 'packager-status:running'
+
+# Trust an ephemeral root only on the new simulator. Keep ATS and hostname checks.
+cat > "$d/ca.conf" <<'OPENSSL'
+[req]
+distinguished_name = identity
+x509_extensions = root
+prompt = no
+[identity]
+CN = Ordelan CI Test Root
+[root]
+basicConstraints = critical, CA:TRUE, pathlen:0
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+OPENSSL
+openssl req -new -x509 -newkey rsa:2048 -nodes -days 1 -config "$d/ca.conf" -keyout "$d/ca.key" -out "$d/ca.pem" >/dev/null 2>&1
+openssl req -new -newkey rsa:2048 -nodes -subj /CN=127.0.0.1 -keyout "$d/key.pem" -out "$d/tls.csr" >/dev/null 2>&1
+printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'extendedKeyUsage=serverAuth' 'subjectAltName=IP:127.0.0.1' > "$d/tls.ext"
+openssl x509 -req -in "$d/tls.csr" -CA "$d/ca.pem" -CAkey "$d/ca.key" -CAcreateserial -days 1 -sha256 -extfile "$d/tls.ext" -out "$d/cert.pem" >/dev/null 2>&1
+xcrun simctl keychain "$device" add-root-cert "$d/ca.pem"
+
+export PGHOST=127.0.0.1 PGPORT=54682 PGDATABASE=ordelan_local PGUSER=ordelan_bootstrap
+export PGPASSWORD=synthetic-local-bootstrap
+printf '%s\n' "$PGPASSWORD" > "$d/pgpw"
+"$PG_BIN/initdb" -A scram-sha-256 -U "$PGUSER" --pwfile="$d/pgpw" -D "$d/db" --no-locale --encoding=UTF8 >/dev/null
+"$PG_BIN/pg_ctl" -D "$d/db" -l "$d/postgres.log" -o "-h 127.0.0.1 -p $PGPORT -c unix_socket_directories=" -w start >/dev/null
+"$PG_BIN/psql" -X -v ON_ERROR_STOP=1 -d postgres -c 'CREATE DATABASE ordelan_local' >/dev/null
+"$PG_BIN/psql" -X -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+CREATE ROLE ordelan_probe LOGIN PASSWORD 'synthetic-probe';
+CREATE ROLE ordelan_migrator LOGIN PASSWORD 'synthetic-migrate';
+CREATE ROLE ordelan_runtime LOGIN PASSWORD 'synthetic-runtime';
+REVOKE CONNECT,TEMPORARY ON DATABASE ordelan_local FROM PUBLIC;
+GRANT CONNECT ON DATABASE ordelan_local TO ordelan_probe, ordelan_migrator, ordelan_runtime;
+GRANT CREATE ON DATABASE ordelan_local TO ordelan_migrator;
+CREATE SCHEMA ordelan AUTHORIZATION ordelan_migrator;
+CREATE SCHEMA ordelan_meta AUTHORIZATION ordelan_migrator;
+REVOKE ALL ON SCHEMA ordelan, ordelan_meta FROM PUBLIC;
+GRANT USAGE ON SCHEMA ordelan TO ordelan_runtime;
+SQL
+export DATABASE_MIGRATION_URL="postgresql://ordelan_migrator:synthetic-migrate@127.0.0.1:$PGPORT/ordelan_local"
+export DATABASE_URL="postgresql://ordelan_runtime:synthetic-runtime@127.0.0.1:$PGPORT/ordelan_local"
+node packages/database/src/migrate.mjs
+fixture_db_ready=true
+node apps/api/scripts/isolated-booking-host.mjs --disposable-simulator-fixture "$d" >"$d/host.log" 2>&1 &
+host=$!
+for _ in $(seq 1 100); do
+  [[ ! -f "$d/simulator-session.json" ]] || break
+  kill -0 "$host"
+  sleep .1
+done
+test -f "$d/simulator-session.json"
+provision() {
+  local container
+  container=$(xcrun simctl get_app_container "$device" "$bundle" data)
+  python3 "$SUPPORT_DIR/provision-ios-simulator-booking.py" "$d/simulator-session.json" "$container"
+}
+phase() {
+  local method=$1
+  (cd apps/customer-mobile/ios
+    xcodebuild -workspace Ordelan.xcworkspace -scheme SafetyHelpUITests -configuration Debug \
+      -sdk iphonesimulator -destination "id=$device" -derivedDataPath "$d/build" -jobs 2 \
+      -parallel-testing-enabled NO -only-testing:"SafetyHelpUITests/BookingPreviewUITests/$method" \
+      CODE_SIGNING_ALLOWED=NO test-without-building | tee "$d/$method.log"
+  )
+  grep -Eq "^Test Case .* ${method}]' passed" "$d/$method.log"
+}
+unique_booking_id() {
+  "$PG_BIN/psql" -X -At -v ON_ERROR_STOP=1 <<'SQL'
+SELECT booking.id
+FROM ordelan.staging_requested_bookings booking
+JOIN ordelan.staging_admission_records admission ON admission.booking_id = booking.id
+JOIN ordelan.staging_booking_request_keys claim ON claim.booking_id = booking.id
+WHERE (SELECT count(*) FROM ordelan.staging_requested_bookings) = 1
+  AND (SELECT count(*) FROM ordelan.staging_booking_request_keys) = 1
+  AND (SELECT count(*) FROM ordelan.staging_admission_records) = 1
+  AND (SELECT count(*) FROM ordelan.staging_quotes) = 1
+  AND (SELECT count(*) FROM ordelan.outbox_events) = 1;
+SQL
+}
+provision
+phase testRequestCommitsButAppShowsUncertainty
+original_id=$(unique_booking_id)
+[[ "$original_id" =~ ^[a-f0-9-]{36}$ ]]
+provision
+phase testRelaunchRecoversThePendingRequestAndReopensSameID
+test "$(unique_booking_id)" = "$original_id"
+printf 'Installed Customer quote, committed response loss, relaunch, same-ID replay and status passed at %s\n' "$SOURCE_SHA"

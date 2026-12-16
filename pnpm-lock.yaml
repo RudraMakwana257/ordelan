@@ -262,6 +262,9 @@ importers:
 
   apps/customer-mobile:
     dependencies:
+      '@ordelan/api-client':
+        specifier: workspace:*
+        version: link:../../packages/api-client
       '@ordelan/ui-mobile':
         specifier: workspace:*
         version: link:../../packages/ui-mobile

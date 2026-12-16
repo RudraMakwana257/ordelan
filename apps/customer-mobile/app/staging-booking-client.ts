@@ -1,0 +1,205 @@
+import type { operations } from "@ordelan/api-client/staging-booking";
+
+type QuoteOperation = operations["createStagingQuote"];
+type RequestOperation = operations["createStagingBooking"];
+type ReadOperation = operations["readStagingBooking"];
+export type StagingQuoteInput =
+  QuoteOperation["requestBody"]["content"]["application/json"];
+type BookingInput =
+  RequestOperation["requestBody"]["content"]["application/json"];
+export type StagingQuote =
+  QuoteOperation["responses"][201]["content"]["application/json"];
+export type StagingBooking =
+  ReadOperation["responses"][200]["content"]["application/json"];
+
+export interface StagingBookingClient {
+  quote(input: StagingQuoteInput): Promise<StagingQuote>;
+  send(input: BookingInput, key: string): Promise<StagingBooking>;
+  read(id: string): Promise<StagingBooking>;
+}
+
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const keyPattern = /^[A-Za-z0-9_-]{1,128}$/;
+const definitive = {
+  QUOTE_STALE: 409,
+  SLOT_UNAVAILABLE: 409,
+  ADMISSION_FULL: 409,
+} as const;
+
+export class StagingBookingRejected extends Error {
+  readonly reason: keyof typeof definitive;
+  constructor(reason: keyof typeof definitive) {
+    super(reason);
+    this.reason = reason;
+  }
+}
+
+function isRecord(x: unknown): x is Record<string, unknown> {
+  return !!x && typeof x === "object" && !Array.isArray(x);
+}
+
+function validTime(x: unknown): x is string {
+  return (
+    typeof x === "string" &&
+    /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(x) &&
+    Number.isFinite(Date.parse(x))
+  );
+}
+
+function validPrice(x: unknown): x is string {
+  return (
+    typeof x === "string" &&
+    /^(0|[1-9][0-9]{0,18})$/.test(x) &&
+    BigInt(x) <= 9_223_372_036_854_775_807n
+  );
+}
+
+function parseVisit(x: unknown) {
+  if (
+    !isRecord(x) ||
+    typeof x.id !== "string" ||
+    !uuid.test(x.id) ||
+    typeof x.serviceId !== "string" ||
+    !uuid.test(x.serviceId) ||
+    typeof x.version !== "number" ||
+    !Number.isInteger(x.version) ||
+    x.version < 1 ||
+    x.version > 2_147_483_647 ||
+    x.currency !== "INR" ||
+    !validPrice(x.pricePaise) ||
+    !validTime(x.startAt) ||
+    !validTime(x.endAt) ||
+    Date.parse(x.startAt) >= Date.parse(x.endAt)
+  ) {
+    throw new Error("Invalid test booking response");
+  }
+  return {
+    id: x.id.toLowerCase(),
+    serviceId: x.serviceId.toLowerCase(),
+    version: x.version,
+    currency: x.currency,
+    pricePaise: x.pricePaise,
+    startAt: x.startAt,
+    endAt: x.endAt,
+  } as const;
+}
+
+/** Constructed only by an isolated runner using its own trusted signed session. */
+export function createStagingBookingClient({
+  origin,
+  getAccessToken,
+  fetchRequest,
+}: {
+  origin: string;
+  getAccessToken: () => Promise<string | null>;
+  fetchRequest: typeof fetch;
+}): StagingBookingClient {
+  const base = new URL(origin);
+  if (
+    base.protocol !== "https:" ||
+    base.username ||
+    base.password ||
+    base.pathname !== "/" ||
+    base.search ||
+    base.hash ||
+    !["localhost", "127.0.0.1", "10.0.2.2"].includes(base.hostname)
+  ) {
+    throw new Error(
+      "Booking test API must use an explicitly trusted local HTTPS origin",
+    );
+  }
+
+  async function request(
+    path: string,
+    success: 200 | 201,
+    body?: unknown,
+    key?: string,
+  ): Promise<unknown> {
+    const token = await getAccessToken();
+    if (!token || !/^[-\w]+\.[-\w]+\.[-\w]+$/.test(token))
+      throw new Error("No usable isolated customer session");
+    const url = new URL(path, base).href;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12_000);
+    try {
+      const response = await fetchRequest(url, {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+          ...(key === undefined ? {} : { "Idempotency-Key": key }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: controller.signal,
+        redirect: "error",
+        credentials: "omit",
+      });
+      if (response.redirected || (response.url && response.url !== url))
+        throw new Error("Unexpected test booking endpoint");
+      const data: unknown = await response.json();
+      if (response.status === success) return data;
+      const error =
+        isRecord(data) && isRecord(data.error) ? data.error : undefined;
+      const code = error?.code;
+      if (
+        key &&
+        typeof error?.requestId === "string" &&
+        error.requestId.length > 0 &&
+        (code === "QUOTE_STALE" ||
+          code === "SLOT_UNAVAILABLE" ||
+          code === "ADMISSION_FULL") &&
+        response.status === definitive[code]
+      ) {
+        throw new StagingBookingRejected(code);
+      }
+      throw new Error("Test booking outcome is not available");
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  function parseBooking(data: unknown): StagingBooking {
+    const visit = parseVisit(data);
+    if (
+      !isRecord(data) ||
+      data.status !== "REQUESTED" ||
+      !validTime(data.confirmationDeadline) ||
+      Date.parse(data.confirmationDeadline) >= Date.parse(visit.startAt)
+    )
+      throw new Error("Invalid requested booking");
+    return {
+      ...visit,
+      status: data.status,
+      confirmationDeadline: data.confirmationDeadline,
+    };
+  }
+
+  return {
+    async quote(input) {
+      const data = await request("/v1/quotes", 201, input);
+      const visit = parseVisit(data);
+      if (
+        !isRecord(data) ||
+        !validTime(data.expiresAt) ||
+        visit.serviceId !== input.serviceId.toLowerCase() ||
+        Date.parse(data.expiresAt) >= Date.parse(visit.startAt)
+      )
+        throw new Error("Invalid test quote");
+      return { ...visit, expiresAt: data.expiresAt };
+    },
+    async send(input, key) {
+      if (!keyPattern.test(key)) throw new Error("Invalid test request key");
+      return parseBooking(await request("/v1/bookings", 201, input, key));
+    },
+    async read(id) {
+      if (!uuid.test(id)) throw new Error("Invalid test booking ID");
+      const canonicalId = id.toLowerCase();
+      const booking = parseBooking(
+        await request(`/v1/bookings/${canonicalId}`, 200),
+      );
+      if (booking.id !== canonicalId)
+        throw new Error("Test booking ID did not match");
+      return booking;
+    },
+  };
+}

@@ -21,6 +21,9 @@ import {
 } from "@ordelan/ui-mobile/catalogue-copy";
 import type { CatalogueLocale } from "@ordelan/ui-mobile/catalogue-copy";
 
+import { IsolatedBookingPreview } from "./isolated-booking-preview";
+import type { IsolatedBookingConnection } from "./isolated-booking-preview";
+
 const colors = {
   canvas: "#faf6ee",
   white: "#fffdf7",
@@ -41,7 +44,11 @@ const numberLocale: Record<CatalogueLocale, string> = {
   "gu-Latn": "en-IN",
 };
 
-export function CataloguePreview() {
+export function CataloguePreview({
+  bookingConnection,
+}: {
+  bookingConnection?: IsolatedBookingConnection;
+}) {
   const [locale, setLocale] = useState<CatalogueLocale>("en");
   const [detail, setDetail] = useState(false);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -178,9 +185,18 @@ export function CataloguePreview() {
           )}
         </View>
       </View>
-      <Text accessibilityLanguage={locale} style={styles.notice}>
-        {t("unavailable")}
-      </Text>
+      {__DEV__ && bookingConnection ? (
+        <IsolatedBookingPreview
+          key={bookingConnection.scope}
+          connection={bookingConnection}
+          locale={locale}
+          visible={detail}
+        />
+      ) : (
+        <Text accessibilityLanguage={locale} style={styles.notice}>
+          {t("unavailable")}
+        </Text>
+      )}
       <SafetyHelp storage={AsyncStorage} />
     </ScrollView>
   );
