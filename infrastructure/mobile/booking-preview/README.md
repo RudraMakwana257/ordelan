@@ -24,5 +24,8 @@ test observes the dropped-response failure before termination, which lets the
 app save permission to retry the same key. If the process stops earlier, or the
 app cannot save the outcome, a surviving hold is not permission to send again.
 The screen stops both Retry and fresh booking until the outcome can be checked.
-For a stranded disposable run, inspect its database, then use a freshly seeded
-simulator and database for a new run; do not replay the unresolved request.
+Failed hosted runs are discard-only: do not try to replay or reconcile their
+unresolved requests. If database setup completed, cleanup attempts a read-only
+snapshot of aggregate row counts before destroying the fixture. Use these
+counts to diagnose failure, not to reopen a particular booking or mark the check
+as passed. Start the next run with a newly seeded simulator and database.

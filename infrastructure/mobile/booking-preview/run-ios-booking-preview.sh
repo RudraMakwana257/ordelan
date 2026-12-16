@@ -18,17 +18,41 @@ root=$PWD
 device=
 metro=
 host=
+fixture_db_ready=false
+report_failed_fixture_counts() {
+  local counts
+  if counts=$(PGCONNECT_TIMEOUT=3 PGOPTIONS='-c statement_timeout=3000 -c default_transaction_read_only=on' \
+    "$PG_BIN/psql" -X -qAt -v ON_ERROR_STOP=1 -F ' ' 2>/dev/null <<'SQL'
+SELECT (SELECT count(*) FROM ordelan.staging_quotes),
+       (SELECT count(*) FROM ordelan.staging_requested_bookings),
+       (SELECT count(*) FROM ordelan.staging_admission_records),
+       (SELECT count(*) FROM ordelan.staging_booking_request_keys),
+       (SELECT count(*) FROM ordelan.outbox_events);
+SQL
+  ) && [[ "$counts" =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]]; then
+    printf 'Discarded fixture counts: quotes=%s bookings=%s admissions=%s claims=%s outbox=%s\n' \
+      "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}" "${BASH_REMATCH[5]}"
+  else
+    printf '%s\n' 'Discarded fixture counts unavailable.'
+  fi
+}
 cleanup() {
+  local status=$?
+  trap - EXIT
   if [[ -n "$host" ]]; then kill "$host" 2>/dev/null || true; wait "$host" 2>/dev/null || true; fi
   if [[ -n "$metro" ]]; then kill "$metro" 2>/dev/null || true; wait "$metro" 2>/dev/null || true; fi
   if [[ -n "$device" ]]; then xcrun simctl shutdown "$device" 2>/dev/null || true; xcrun simctl delete "$device" || true; fi
+  if [[ "$status" -ne 0 && "$fixture_db_ready" = true ]]; then
+    report_failed_fixture_counts || true
+  fi
   "$PG_BIN/pg_ctl" -D "$d/db" -m fast -w stop >/dev/null 2>&1 || true
   cp "$d/app-package.json" "$root/apps/customer-mobile/package.json" 2>/dev/null || true
   rm -f "$root/apps/customer-mobile/app/native-booking-fixture.local.tsx" "$root/apps/api/scripts/isolated-booking-host.mjs"
   if [[ -f "$d/host.log" ]]; then
     grep -E '^fixture-http: (quote|request|read) [0-9]{3}$' "$d/host.log" || true
   fi
-  rm -rf "$d" "$root/apps/customer-mobile/ios"
+  rm -rf "$d" "$root/apps/customer-mobile/ios" || true
+  exit "$status"
 }
 trap cleanup EXIT
 cp apps/customer-mobile/package.json "$d/app-package.json"
@@ -108,6 +132,7 @@ SQL
 export DATABASE_MIGRATION_URL="postgresql://ordelan_migrator:synthetic-migrate@127.0.0.1:$PGPORT/ordelan_local"
 export DATABASE_URL="postgresql://ordelan_runtime:synthetic-runtime@127.0.0.1:$PGPORT/ordelan_local"
 node packages/database/src/migrate.mjs
+fixture_db_ready=true
 node apps/api/scripts/isolated-booking-host.mjs --disposable-simulator-fixture "$d" >"$d/host.log" 2>&1 &
 host=$!
 for _ in $(seq 1 100); do
