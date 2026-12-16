@@ -131,6 +131,9 @@ export function StagingBookingPanel({
       </Text>
       {visit && price !== null && (
         <View style={styles.details}>
+          <Text style={styles.timeNote} accessibilityLanguage={locale}>
+            {t("indiaTimeNote")}
+          </Text>
           {detail(
             t("visitTime"),
             formatVisitTime(locale, visit.startAt, true) +
@@ -187,6 +190,7 @@ const styles = StyleSheet.create({
     lineHeight: 23,
   },
   details: { gap: 2, paddingBottom: 3 },
+  timeNote: { color: "#46594c", fontSize: 14, lineHeight: 20 },
   detail: {
     borderBottomColor: "#cad5c8",
     borderBottomWidth: StyleSheet.hairlineWidth,
