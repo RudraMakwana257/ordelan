@@ -30,6 +30,7 @@ interface CatalogueCopy {
   readonly loadingQuote: string;
   readonly reviewQuote: string;
   readonly visitTime: string;
+  readonly indiaTimeNote: string;
   readonly totalPrice: string;
   readonly validUntil: string;
   readonly sendRequest: string;
@@ -59,6 +60,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     loadingQuote: "Getting your test quote…",
     reviewQuote: "Review your test quote",
     visitTime: "Visit time",
+    indiaTimeNote: "All times are in India Standard Time (IST).",
     totalPrice: "Total price",
     validUntil: "Quote valid until",
     sendRequest: "Send test request",
@@ -97,6 +99,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     loadingQuote: "टेस्ट कोटेशन मिल रहा है…",
     reviewQuote: "अपना टेस्ट कोटेशन देखें",
     visitTime: "विज़िट का समय",
+    indiaTimeNote: "सभी समय भारतीय मानक समय (IST) में हैं।",
     totalPrice: "कुल कीमत",
     validUntil: "कोटेशन इस समय तक मान्य है",
     sendRequest: "टेस्ट अनुरोध भेजें",
@@ -135,6 +138,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     loadingQuote: "ટેસ્ટ ભાવપત્રક મેળવી રહ્યા છીએ…",
     reviewQuote: "તમારું ટેસ્ટ ભાવપત્રક તપાસો",
     visitTime: "મુલાકાતનો સમય",
+    indiaTimeNote: "બધા સમય ભારતીય માનક સમય (IST) પ્રમાણે છે.",
     totalPrice: "કુલ કિંમત",
     validUntil: "ભાવપત્રક આ સમય સુધી માન્ય છે",
     sendRequest: "ટેસ્ટ વિનંતી મોકલો",
@@ -173,6 +177,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     loadingQuote: "Test quote le rahe hain…",
     reviewQuote: "Apna test quote dekhein",
     visitTime: "Visit ka time",
+    indiaTimeNote: "Saare times India Standard Time (IST) mein hain.",
     totalPrice: "Kul price",
     validUntil: "Quote is time tak valid hai",
     sendRequest: "Test request bhejein",
@@ -211,6 +216,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     loadingQuote: "Test quote melavi rahya chhiye…",
     reviewQuote: "Tamaro test quote juo",
     visitTime: "Visit no samay",
+    indiaTimeNote: "Badha samay India Standard Time (IST) pramane chhe.",
     totalPrice: "Kul kimat",
     validUntil: "Quote aa samay sudhi valid chhe",
     sendRequest: "Test vinanti moklo",
