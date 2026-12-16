@@ -1,6 +1,6 @@
 import { SafetyHelp } from "@ordelan/ui-mobile";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ComponentRef } from "react";
 import {
   AccessibilityInfo,
@@ -51,6 +51,15 @@ export function CataloguePreview({
 }) {
   const [locale, setLocale] = useState<CatalogueLocale>("en");
   const [detail, setDetail] = useState(false);
+  const [resumeScope, setResumeScope] = useState<string>();
+  const setResumeAvailable = useCallback(
+    (scope: string, available: boolean) => {
+      setResumeScope((current) =>
+        available ? scope : current === scope ? undefined : current,
+      );
+    },
+    [],
+  );
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const heading = useRef<HostInstance>(null);
   const moveFocus = useRef(false);
@@ -139,6 +148,19 @@ export function CataloguePreview({
       >
         {detail ? t("service") : t("heading")}
       </Text>
+      {!detail &&
+        __DEV__ &&
+        bookingConnection &&
+        resumeScope === bookingConnection.scope && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLanguage={locale}
+            onPress={() => navigate(true)}
+            style={({ pressed }) => [styles.resume, pressed && styles.pressed]}
+          >
+            <Text style={styles.link}>{t("resumeTestRequest")}</Text>
+          </Pressable>
+        )}
       <View style={styles.card}>
         {!bookingDetail && (
           <Image accessible={false} source={hingePhoto} style={styles.photo} />
@@ -201,6 +223,7 @@ export function CataloguePreview({
           connection={bookingConnection}
           locale={locale}
           visible={detail}
+          onResumeAvailable={setResumeAvailable}
         />
       ) : (
         <Text accessibilityLanguage={locale} style={styles.notice}>
@@ -285,6 +308,16 @@ const styles = StyleSheet.create({
     marginTop: 6,
     paddingHorizontal: 16,
     paddingVertical: 12,
+  },
+  resume: {
+    backgroundColor: colors.tint,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 12,
+    justifyContent: "center",
+    minHeight: 48,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
   },
   pressed: { opacity: 0.85 },
   primaryLabel: { color: colors.white, fontWeight: "700", fontSize: 16 },

@@ -45,6 +45,7 @@ interface CatalogueCopy {
   readonly bookingId: string;
   readonly confirmBy: string;
   readonly reopenRequest: string;
+  readonly resumeTestRequest: string;
   readonly reopeningRequest: string;
   readonly readUnavailable: string;
 }
@@ -77,6 +78,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     bookingId: "Booking ID",
     confirmBy: "Confirmation deadline",
     reopenRequest: "Check request status",
+    resumeTestRequest: "Resume test request",
     reopeningRequest: "Checking request…",
     readUnavailable: "We couldn’t check the request. Try again.",
     language: "Preview language",
@@ -116,6 +118,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     bookingId: "बुकिंग आईडी",
     confirmBy: "पुष्टि की समय सीमा",
     reopenRequest: "अनुरोध की स्थिति देखें",
+    resumeTestRequest: "टेस्ट अनुरोध फिर खोलें",
     reopeningRequest: "अनुरोध की स्थिति देख रहे हैं…",
     readUnavailable: "अनुरोध की स्थिति नहीं मिल सकी। फिर कोशिश करें।",
     language: "प्रीव्यू की भाषा",
@@ -155,6 +158,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     bookingId: "બુકિંગ આઈડી",
     confirmBy: "પુષ્ટિ કરવાની સમયમર્યાદા",
     reopenRequest: "વિનંતીની સ્થિતિ જુઓ",
+    resumeTestRequest: "ટેસ્ટ વિનંતી ફરી ખોલો",
     reopeningRequest: "વિનંતીની સ્થિતિ તપાસી રહ્યા છીએ…",
     readUnavailable: "વિનંતીની સ્થિતિ જાણી શકાઈ નહીં. ફરી પ્રયાસ કરો.",
     language: "પૂર્વદર્શનની ભાષા",
@@ -194,6 +198,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     bookingId: "Booking ID",
     confirmBy: "Confirmation ki deadline",
     reopenRequest: "Request ka status dekhein",
+    resumeTestRequest: "Test request phir se kholein",
     reopeningRequest: "Request check kar rahe hain…",
     readUnavailable: "Request ka status nahi mila. Phir try karein.",
     language: "Preview ki bhasha",
@@ -233,6 +238,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     bookingId: "Booking ID",
     confirmBy: "Confirmation ni deadline",
     reopenRequest: "Vinanti no status juo",
+    resumeTestRequest: "Test vinanti fari kholo",
     reopeningRequest: "Vinanti no status tapasi rahya chhiye…",
     readUnavailable: "Vinanti no status malyo nathi. Fari try karo.",
     language: "Preview ni bhasha",

@@ -64,7 +64,10 @@ final class BookingPreviewUITests: XCTestCase {
     }
 
     func testRelaunchRecoversThePendingRequestAndReopensSameID() {
-        openService()
+        let next = app.buttons["Resume test request"]
+        XCTAssertTrue(next.waitForExistence(timeout: 45), "Saved request must be reachable from catalogue")
+        tapVisible(next, named: "Resume test request")
+        XCTAssertTrue(app.buttons["Back to catalogue"].waitForExistence(timeout: 10), "Saved request did not open")
         XCTAssertTrue(bookingAction("retry-send").waitForExistence(timeout: 15))
         XCTAssertFalse(bookingAction("load-quote").exists)
         tapVisible(bookingAction("retry-send"), named: "Retry same request")
