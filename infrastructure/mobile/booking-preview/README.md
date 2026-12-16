@@ -18,3 +18,11 @@ storage, consumed by the Debug fixture, and not bundled or logged. The script
 stops the database and API, removes the logs, key, seed, and temporary app
 entry, and deletes the simulator. No app, database or test results are uploaded
 by this workflow. Do not run against a physical device or a shared database.
+
+The preview writes a local hold before every request send. The normal recovery
+test observes the dropped-response failure before termination, which lets the
+app save permission to retry the same key. If the process stops earlier, or the
+app cannot save the outcome, a surviving hold is not permission to send again.
+The screen stops both Retry and fresh booking until the outcome can be checked.
+For a stranded disposable run, inspect its database, then use a freshly seeded
+simulator and database for a new run; do not replay the unresolved request.

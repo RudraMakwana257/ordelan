@@ -37,6 +37,7 @@ interface CatalogueCopy {
   readonly unknownSend: string;
   readonly retryRequest: string;
   readonly requestRejected: string;
+  readonly requestNeedsCheck: string;
   readonly quoteUnavailable: string;
   readonly requested: string;
   readonly notConfirmed: string;
@@ -66,6 +67,8 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
       "We couldn’t tell if your request went through. Retry the same request.",
     retryRequest: "Retry same request",
     requestRejected: "This request couldn’t be saved. Get a fresh quote.",
+    requestNeedsCheck:
+      "This test request needs a status check. It won’t be sent again from this screen.",
     quoteUnavailable: "No quote is available right now. Try again.",
     requested: "Test request received",
     notConfirmed: "Your visit is not confirmed.",
@@ -102,6 +105,8 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
       "पता नहीं चला कि अनुरोध पहुँचा या नहीं। उसी अनुरोध को फिर भेजें।",
     retryRequest: "उसी अनुरोध को फिर भेजें",
     requestRejected: "अनुरोध सेव नहीं हुआ। नया कोटेशन लें।",
+    requestNeedsCheck:
+      "इस टेस्ट अनुरोध की स्थिति जाँचनी होगी। इसे इस स्क्रीन से दोबारा नहीं भेजा जाएगा।",
     quoteUnavailable: "अभी कोटेशन नहीं मिला। फिर कोशिश करें।",
     requested: "टेस्ट अनुरोध मिला",
     notConfirmed: "आपकी विज़िट पक्की नहीं है।",
@@ -138,6 +143,8 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
       "વિનંતી પહોંચી કે નહીં તે જાણી શકાયું નથી. એ જ વિનંતી ફરી મોકલો.",
     retryRequest: "એ જ વિનંતી ફરી મોકલો",
     requestRejected: "વિનંતી સાચવી શકાઈ નહીં. નવું ભાવપત્રક મેળવો.",
+    requestNeedsCheck:
+      "આ ટેસ્ટ વિનંતીની સ્થિતિ તપાસવી પડશે. આ સ્ક્રીન પરથી તે ફરી મોકલાશે નહીં.",
     quoteUnavailable: "અત્યારે ભાવપત્રક મળ્યું નથી. ફરી પ્રયાસ કરો.",
     requested: "ટેસ્ટ વિનંતી મળી",
     notConfirmed: "તમારી મુલાકાત નક્કી થઈ નથી.",
@@ -174,6 +181,8 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
       "Pata nahi chala ki request pahunchi ya nahi. Wahi request dobara bhejein.",
     retryRequest: "Wahi request dobara bhejein",
     requestRejected: "Request save nahi hui. Naya quote lein.",
+    requestNeedsCheck:
+      "Is test request ka status check karna hoga. Is screen se yeh dobara nahi bheji jayegi.",
     quoteUnavailable: "Abhi quote nahi mila. Phir try karein.",
     requested: "Test request mil gayi",
     notConfirmed: "Aapki visit confirm nahi hai.",
@@ -210,6 +219,8 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
       "Vinanti pahochi ke nahi te khabar nathi. Ej vinanti fari moklo.",
     retryRequest: "Ej vinanti fari moklo",
     requestRejected: "Vinanti save nathi thai. Navo quote melavo.",
+    requestNeedsCheck:
+      "Aa test vinanti no status tapasvo padshe. Aa screen parthi te fari moklashe nahi.",
     quoteUnavailable: "Atyare quote malyo nathi. Fari try karo.",
     requested: "Test vinanti mali",
     notConfirmed: "Tamari visit confirm nathi.",

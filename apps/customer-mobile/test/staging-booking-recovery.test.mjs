@@ -44,7 +44,7 @@ test("after response loss and a new preview mount, replay keeps the original key
   const requests = new Map();
   async function syntheticServer(input) {
     if (!requests.has(input.key)) {
-      assert.deepEqual(await original.load(), { kind: "pending", attempt });
+      assert.deepEqual(await original.load(), { kind: "locked", attempt });
       requests.set(input.key, booking);
       creates += 1;
       throw new Error("response lost after commit");
@@ -63,7 +63,7 @@ test("after response loss and a new preview mount, replay keeps the original key
   );
   const remounted = createBookingRecovery(storage, "issuer:api:customer-1");
   const loaded = await remounted.load();
-  assert.equal(loaded.kind, "pending");
+  assert.equal(loaded.kind, "retryable");
   assert.equal(
     await createBookingRecovery(storage, "issuer:api:customer-2").load(),
     null,
@@ -127,7 +127,7 @@ test("if writing the receipt fails after the server responds, retain the origina
     ),
     /disk denied/,
   );
-  assert.deepEqual(await recovery.load(), { kind: "pending", attempt });
+  assert.deepEqual(await recovery.load(), { kind: "retryable", attempt });
 });
 
 test("same-scope mounts cannot replace or clear an unacknowledged attempt", async () => {
@@ -170,7 +170,7 @@ test("same-scope mounts cannot replace or clear an unacknowledged attempt", asyn
   );
   fail(new Error("committed response lost"));
   await Promise.all([firstCheck, secondCheck]);
-  assert.deepEqual(await second.load(), { kind: "pending", attempt });
+  assert.deepEqual(await second.load(), { kind: "retryable", attempt });
   await sendRecoverableBooking(
     second,
     attempt,
@@ -373,4 +373,91 @@ test("rejection retirement never depends on a second storage read", async () => 
     kind: "rejected",
     key: attempt.key,
   });
+});
+
+test("a rejection write failure cannot resurrect a POST after process loss", async () => {
+  const disk = new Map();
+  const freshRuntime = () => ({
+    async getItem(key) {
+      return disk.get(key) ?? null;
+    },
+    async setItem(key, raw) {
+      if (JSON.parse(raw).kind === "rejected") throw new Error("disk denied");
+      disk.set(key, raw);
+    },
+  });
+  const first = createBookingRecovery(freshRuntime(), "scope");
+  await assert.rejects(
+    sendRecoverableBooking(
+      first,
+      attempt,
+      "fresh",
+      async () => {
+        throw new Error("admission full");
+      },
+      () => true,
+    ),
+    BookingRejectionStorageBlocked,
+  );
+
+  const afterExit = createBookingRecovery(freshRuntime(), "scope");
+  assert.deepEqual(await afterExit.load(), { kind: "locked", attempt });
+  for (const [mode, proposed] of [
+    ["retry", attempt],
+    ["fresh", { ...attempt, key: "another" }],
+  ]) {
+    await assert.rejects(
+      sendRecoverableBooking(
+        afterExit,
+        proposed,
+        mode,
+        async () => {
+          assert.fail("an unresolved request reached the server");
+        },
+        notDefinitive,
+      ),
+      /Another request or receipt/,
+    );
+  }
+});
+
+test("an interrupted retry revokes the previously stored retry permission", async () => {
+  const storage = deviceStorage();
+  const first = createBookingRecovery(storage, "scope");
+  await assert.rejects(
+    sendRecoverableBooking(
+      first,
+      attempt,
+      "fresh",
+      async () => {
+        throw new Error("response lost");
+      },
+      notDefinitive,
+    ),
+    /response lost/,
+  );
+  assert.equal((await first.load()).kind, "retryable");
+  await sendRecoverableBooking(
+    first,
+    attempt,
+    "retry",
+    async () => {
+      const reopened = createBookingRecovery({ ...storage }, "scope");
+      assert.deepEqual(await reopened.load(), { kind: "locked", attempt });
+      await assert.rejects(
+        sendRecoverableBooking(
+          reopened,
+          attempt,
+          "retry",
+          async () => {
+            assert.fail("interrupted retry was replayed");
+          },
+          notDefinitive,
+        ),
+        /Another request or receipt/,
+      );
+      return booking;
+    },
+    notDefinitive,
+  );
 });

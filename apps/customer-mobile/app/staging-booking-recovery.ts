@@ -9,7 +9,10 @@ export type RecoverableAttempt = {
 };
 
 export type BookingRecovery =
-  | { readonly kind: "pending"; readonly attempt: RecoverableAttempt }
+  | {
+      readonly kind: "locked" | "retryable";
+      readonly attempt: RecoverableAttempt;
+    }
   | { readonly kind: "rejected"; readonly key: string }
   | { readonly kind: "receipt"; readonly bookingId: string };
 
@@ -35,7 +38,9 @@ function parseRecovery(value: unknown): BookingRecovery {
       return { kind: "receipt", bookingId: value.bookingId.toLowerCase() };
     }
     if (
-      value.kind === "pending" &&
+      (value.kind === "pending" ||
+        value.kind === "locked" ||
+        value.kind === "retryable") &&
       "attempt" in value &&
       typeof value.attempt === "object" &&
       value.attempt !== null &&
@@ -58,7 +63,8 @@ function parseRecovery(value: unknown): BookingRecovery {
         quote.version <= 2_147_483_647
       ) {
         return {
-          kind: "pending",
+          // Legacy pending records never recorded an explicit retry decision.
+          kind: value.kind === "retryable" ? "retryable" : "locked",
           attempt: {
             key: value.attempt.key,
             quote: { id: quote.id.toLowerCase(), version: quote.version },
@@ -110,7 +116,7 @@ function sameAttempt(
   attempt: RecoverableAttempt,
 ) {
   return (
-    current?.kind === "pending" &&
+    current?.kind === "retryable" &&
     current.attempt.key === attempt.key &&
     current.attempt.quote.id === attempt.quote.id.toLowerCase() &&
     current.attempt.quote.version === attempt.quote.version
@@ -184,9 +190,18 @@ export async function sendRecoverableBooking<Booking extends { id: string }>(
         (current.kind !== "rejected" || current.key === attempt.key)
       )
         throw new BookingRecoveryOccupied();
-      // Do not contact the server until a process restart can recover this request.
-      await recovery.save({ kind: "pending", attempt });
     }
+    // Disarm replay before every POST. If the app exits or storage fails before
+    // classifying the outcome, a remount cannot send the attempt or replace it.
+    await recovery.save({ kind: "locked", attempt });
+    const authorizeRetry = async () => {
+      try {
+        await recovery.save({ kind: "retryable", attempt });
+      } catch {
+        // Reload the durable record, without offering an unauthorized Retry.
+        throw new BookingRecoveryOccupied();
+      }
+    };
     let receipt: Booking;
     try {
       receipt = await send(attempt);
@@ -200,13 +215,19 @@ export async function sendRecoverableBooking<Booking extends { id: string }>(
         } catch (storageError) {
           throw new BookingRejectionStorageBlocked(error, storageError);
         }
+      } else {
+        await authorizeRetry();
       }
       throw error;
     }
-    // If a write fails, leave our original pending intent available for replay.
-    if (!sameAttempt(await recovery.load(), attempt))
-      throw new BookingRecoveryOccupied();
-    await recovery.save({ kind: "receipt", bookingId: receipt.id });
+    // A validated success can safely replay the same idempotency key if the
+    // receipt write fails and a retry decision can still be persisted.
+    try {
+      await recovery.save({ kind: "receipt", bookingId: receipt.id });
+    } catch (error) {
+      await authorizeRetry();
+      throw error;
+    }
     return receipt;
   });
 }

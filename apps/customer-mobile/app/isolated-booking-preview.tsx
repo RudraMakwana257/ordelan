@@ -47,9 +47,9 @@ export function IsolatedBookingPreview({
   const recovery = useRef(
     createBookingRecovery(AsyncStorage, connection.scope),
   );
-  const [restore, setRestore] = useState<"loading" | "ready" | "blocked">(
-    "loading",
-  );
+  const [restore, setRestore] = useState<
+    "loading" | "ready" | "blocked" | "unresolved"
+  >("loading");
   const [reload, setReload] = useState(0);
   const [receiptId, setReceiptId] = useState<string | undefined>(undefined);
   const t = getCatalogueTranslation(locale);
@@ -65,7 +65,11 @@ export function IsolatedBookingPreview({
       })
       .then((saved) => {
         if (!active) return;
-        if (saved?.kind === "pending") {
+        if (saved?.kind === "locked") {
+          setRestore("unresolved");
+          return;
+        }
+        if (saved?.kind === "retryable") {
           const next = reduceBookingFlow(current.current, {
             type: "restore-attempt",
             attempt: saved.attempt,
@@ -189,6 +193,10 @@ export function IsolatedBookingPreview({
   if (restore === "loading")
     return (
       <Text accessibilityLiveRegion="polite">{t("reopeningRequest")}</Text>
+    );
+  if (restore === "unresolved")
+    return (
+      <Text accessibilityLiveRegion="polite">{t("requestNeedsCheck")}</Text>
     );
   if (restore === "blocked")
     return (
