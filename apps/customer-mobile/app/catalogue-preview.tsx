@@ -102,6 +102,21 @@ export function CataloguePreview({
           {t("preview")}
         </Text>
       </View>
+      {!detail &&
+        __DEV__ &&
+        bookingConnection &&
+        resumeScope === bookingConnection.scope && (
+          <Pressable
+            testID="catalogue-resume-request"
+            accessibilityRole="button"
+            accessibilityLabel={t("resumeTestRequest")}
+            accessibilityLanguage={locale}
+            onPress={() => navigate(true)}
+            style={({ pressed }) => [styles.resume, pressed && styles.pressed]}
+          >
+            <Text style={styles.link}>{t("resumeTestRequest")}</Text>
+          </Pressable>
+        )}
       {detail ? (
         <Pressable
           accessibilityRole="button"
@@ -148,19 +163,6 @@ export function CataloguePreview({
       >
         {detail ? t("service") : t("heading")}
       </Text>
-      {!detail &&
-        __DEV__ &&
-        bookingConnection &&
-        resumeScope === bookingConnection.scope && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLanguage={locale}
-            onPress={() => navigate(true)}
-            style={({ pressed }) => [styles.resume, pressed && styles.pressed]}
-          >
-            <Text style={styles.link}>{t("resumeTestRequest")}</Text>
-          </Pressable>
-        )}
       <View style={styles.card}>
         {!bookingDetail && (
           <Image accessible={false} source={hingePhoto} style={styles.photo} />
