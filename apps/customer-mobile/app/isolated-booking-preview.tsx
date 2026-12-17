@@ -149,7 +149,7 @@ export function IsolatedBookingPreview({
           (error) => error instanceof StagingBookingRejected,
         );
         transition({
-          type: "requested",
+          type: "send-receipt",
           operation: pending.operation,
           booking,
         });
@@ -193,7 +193,7 @@ export function IsolatedBookingPreview({
         if (booking.id.toLowerCase() !== bookingId)
           throw new Error("Unexpected booking response");
         transition({
-          type: "requested",
+          type: "status-read",
           operation: pending.operation,
           booking,
         });

@@ -37,7 +37,7 @@ test("a request cannot be shown as submitted from a tap or timeout", () => {
   assert.deepEqual(retry.attempt, { quote, key: "one-request" });
   assert.equal(
     reduceBookingFlow(retry, {
-      type: "requested",
+      type: "send-receipt",
       operation: sending.operation,
       booking,
     }),
@@ -45,7 +45,7 @@ test("a request cannot be shown as submitted from a tap or timeout", () => {
   );
   assert.deepEqual(
     reduceBookingFlow(retry, {
-      type: "requested",
+      type: "send-receipt",
       operation: retry.operation,
       booking,
     }),
@@ -61,7 +61,7 @@ test("reopen accepts only the result matching the requested booking ID", () => {
   assert.equal(reopening.phase, "reopening");
   assert.equal(
     reduceBookingFlow(reopening, {
-      type: "requested",
+      type: "status-read",
       operation: reopening.operation,
       booking: { ...booking, id: "other" },
     }),
@@ -82,11 +82,38 @@ test("reopen accepts only the result matching the requested booking ID", () => {
   });
   assert.equal(
     reduceBookingFlow(retry, {
-      type: "requested",
+      type: "status-read",
       operation: retry.operation,
       booking,
     }).phase,
     "requested",
+  );
+});
+
+test("send receipts and status responses cannot complete each other's operation", () => {
+  const sending = reduceBookingFlow(review(), {
+    type: "send",
+    key: "one-request",
+  });
+  const reopening = reduceBookingFlow(initialBookingFlow, {
+    type: "reopen",
+    bookingId: booking.id,
+  });
+  assert.equal(
+    reduceBookingFlow(sending, {
+      type: "status-read",
+      operation: sending.operation,
+      booking,
+    }),
+    sending,
+  );
+  assert.equal(
+    reduceBookingFlow(reopening, {
+      type: "send-receipt",
+      operation: reopening.operation,
+      booking,
+    }),
+    reopening,
   );
 });
 
