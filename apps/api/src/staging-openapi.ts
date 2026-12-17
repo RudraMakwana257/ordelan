@@ -6,6 +6,8 @@ import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { StagingBookingModule } from "./booking/staging-booking.module.js";
 import { StagingBookingPort } from "./booking/staging-booking.port.js";
 
+import { StagingDispatchPort } from "./booking/staging-dispatch.port.js";
+
 function notAvailable(): never {
   throw new Error("OpenAPI generation has no runtime booking services");
 }
@@ -14,6 +16,12 @@ class DocumentationBooking extends StagingBookingPort {
   quote = notAvailable;
   request = notAvailable;
   read = notAvailable;
+}
+
+class DocumentationDispatch extends StagingDispatchPort {
+  offer = notAvailable;
+  list = notAvailable;
+  accept = notAvailable;
 }
 
 @Module({
@@ -25,6 +33,7 @@ class DocumentationBooking extends StagingBookingPort {
         fetchJwks: notAvailable,
       },
       new DocumentationBooking(),
+      new DocumentationDispatch(),
     ),
   ],
 })

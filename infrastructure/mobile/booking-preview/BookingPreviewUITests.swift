@@ -105,4 +105,25 @@ final class BookingPreviewUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts[receipt].exists)
         XCTAssertTrue(app.staticTexts[notConfirmed].exists)
     }
+    func testRelaunchShowsCommittedAssignment() {
+        let next = app.buttons.matching(identifier: "catalogue-resume-request").firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 45))
+        tapVisible(next, named: "Resume test request")
+        let status = bookingAction("reopen")
+        XCTAssertTrue(status.waitForExistence(timeout: 15))
+        let confirmed = app.staticTexts["Test visit confirmed"]
+        XCTAssertFalse(confirmed.exists)
+        XCTAssertFalse(bookingAction("retry-send").exists)
+        let freshRead = app.staticTexts.matching(identifier: "isolated-booking-read-completed").firstMatch
+        XCTAssertFalse(freshRead.exists)
+        tapVisible(status, named: "Check request status")
+        XCTAssertTrue(confirmed.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Confirmed for this test only. No real visit is scheduled."].exists)
+        XCTAssertTrue(freshRead.exists)
+        let id = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", uuid)).firstMatch
+        XCTAssertTrue(id.exists)
+        XCTAssertEqual(freshRead.label, "Read complete: " + id.label)
+        XCTAssertFalse(app.staticTexts[notConfirmed].exists)
+    }
+
 }

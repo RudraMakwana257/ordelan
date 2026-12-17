@@ -3,12 +3,15 @@
  * It deliberately does not own auth, HTTP payload types, or storage.
  */
 type QuotePointer = { readonly id: string; readonly version: number };
-type RequestedPointer = { readonly id: string; readonly status: "REQUESTED" };
+type BookingPointer = {
+  readonly id: string;
+  readonly status: "REQUESTED" | "ASSIGNED";
+};
 type Attempt = { readonly quote: QuotePointer; readonly key: string };
 
 export type BookingFlow<
   Quote extends QuotePointer,
-  Booking extends RequestedPointer,
+  Booking extends BookingPointer,
 > =
   | { readonly phase: "idle"; readonly operation: number }
   | { readonly phase: "loading-quote"; readonly operation: number }
@@ -30,14 +33,14 @@ export type BookingFlow<
       readonly bookingId: string;
     }
   | {
-      readonly phase: "requested";
+      readonly phase: "requested" | "confirmed";
       readonly operation: number;
       readonly booking: Booking;
     };
 
 export type BookingEvent<
   Quote extends QuotePointer,
-  Booking extends RequestedPointer,
+  Booking extends BookingPointer,
 > =
   | { readonly type: "load-quote" }
   | { readonly type: "restore-attempt"; readonly attempt: Attempt }
@@ -66,7 +69,7 @@ export const initialBookingFlow = { phase: "idle", operation: 0 } as const;
 
 export function reduceBookingFlow<
   Quote extends QuotePointer,
-  Booking extends RequestedPointer,
+  Booking extends BookingPointer,
 >(
   state: BookingFlow<Quote, Booking>,
   event: BookingEvent<Quote, Booking>,
@@ -131,12 +134,13 @@ export function reduceBookingFlow<
     case "status-read": {
       const expected =
         event.type === "send-receipt"
-          ? state.phase === "sending"
+          ? state.phase === "sending" && event.booking.status === "REQUESTED"
           : state.phase === "reopening" &&
             state.bookingId === event.booking.id.toLowerCase();
       return expected
         ? {
-            phase: "requested",
+            phase:
+              event.booking.status === "ASSIGNED" ? "confirmed" : "requested",
             operation: state.operation,
             booking: event.booking,
           }

@@ -30,6 +30,7 @@ import {
 import {
   bookingRequest,
   bookingResponse,
+  currentBookingResponse,
   errorResponse,
   isTransportRejection,
   parserErrorMessages,
@@ -40,6 +41,9 @@ import {
   quoteRequest,
   quoteResponse,
 } from "./staging-booking.wire.js";
+
+import { StagingDispatchController } from "./staging-dispatch.controller.js";
+import { StagingDispatchPort } from "./staging-dispatch.port.js";
 
 function stagingCustomer() {
   return applyDecorators(
@@ -134,7 +138,7 @@ class StagingBookingController {
     required: true,
     schema: { type: "string", format: "uuid" },
   })
-  @ApiResponse({ status: 200, schema: bookingResponse })
+  @ApiResponse({ status: 200, schema: currentBookingResponse })
   readStagingBooking(
     @Req() req: AuthRequest,
     @Param("id") rawId: string,
@@ -178,13 +182,19 @@ export class StagingBookingModule {
   static register(
     auth: Parameters<typeof AuthModule.register>[0],
     booking: StagingBookingPort,
+    dispatch?: StagingDispatchPort,
   ): DynamicModule {
     return {
       module: StagingBookingModule,
       imports: [AuthModule.register(auth)],
-      controllers: [StagingBookingController],
+      controllers: dispatch
+        ? [StagingBookingController, StagingDispatchController]
+        : [StagingBookingController],
       providers: [
         { provide: StagingBookingPort, useValue: booking },
+        ...(dispatch
+          ? [{ provide: StagingDispatchPort, useValue: dispatch }]
+          : []),
         { provide: APP_FILTER, useClass: StagingRequestFilter },
       ],
     };

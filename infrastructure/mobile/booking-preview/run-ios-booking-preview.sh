@@ -19,6 +19,10 @@ device=
 metro=
 host=
 fixture_db_ready=false
+fixture_mode=--disposable-simulator-fixture
+if [[ "${ORDELAN_ENABLE_SYNTHETIC_DISPATCH:-}" = yes ]]; then
+  fixture_mode=--disposable-simulator-dispatch-fixture
+fi
 report_failed_fixture_counts() {
   local counts
   if counts=$(PGCONNECT_TIMEOUT=3 PGOPTIONS='-c statement_timeout=3000 -c default_transaction_read_only=on' \
@@ -129,11 +133,14 @@ CREATE SCHEMA ordelan_meta AUTHORIZATION ordelan_migrator;
 REVOKE ALL ON SCHEMA ordelan, ordelan_meta FROM PUBLIC;
 GRANT USAGE ON SCHEMA ordelan TO ordelan_runtime;
 SQL
+if [[ "$fixture_mode" = --disposable-simulator-dispatch-fixture ]]; then
+  "$PG_BIN/psql" -X -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION btree_gist' >/dev/null
+fi
 export DATABASE_MIGRATION_URL="postgresql://ordelan_migrator:synthetic-migrate@127.0.0.1:$PGPORT/ordelan_local"
 export DATABASE_URL="postgresql://ordelan_runtime:synthetic-runtime@127.0.0.1:$PGPORT/ordelan_local"
 node packages/database/src/migrate.mjs
 fixture_db_ready=true
-node apps/api/scripts/isolated-booking-host.mjs --disposable-simulator-fixture "$d" >"$d/host.log" 2>&1 &
+node apps/api/scripts/isolated-booking-host.mjs "$fixture_mode" "$d" >"$d/host.log" 2>&1 &
 host=$!
 for _ in $(seq 1 100); do
   [[ ! -f "$d/simulator-session.json" ]] || break
@@ -177,3 +184,22 @@ provision
 phase testRelaunchRecoversThePendingRequestAndReopensSameID
 test "$(unique_booking_id)" = "$original_id"
 printf 'Installed Customer quote, committed response loss, relaunch, same-ID replay and status passed at %s\n' "$SOURCE_SHA"
+
+if [[ "$fixture_mode" = --disposable-simulator-dispatch-fixture ]]; then
+  NODE_EXTRA_CA_CERTS="$d/ca.pem" node "$SUPPORT_DIR/assign-known-synthetic-booking.mjs"     "$d/dispatch-operator-session.json" "$original_id"
+  provision
+  phase testRelaunchShowsCommittedAssignment
+  assigned_id=$("$PG_BIN/psql" -X -At -v ON_ERROR_STOP=1 <<'SQL'
+SELECT reservation.booking_id
+FROM ordelan.synthetic_dispatch_reservations reservation
+JOIN ordelan.staging_requested_bookings booking ON booking.id = reservation.booking_id
+WHERE (SELECT count(*) FROM ordelan.synthetic_dispatch_offers) = 1
+  AND (SELECT count(*) FROM ordelan.synthetic_dispatch_reservations) = 1
+  AND (SELECT count(*) FROM ordelan.staging_requested_bookings) = 1
+  AND (SELECT count(*) FROM ordelan.staging_admission_records) = 1
+  AND (SELECT count(*) FROM ordelan.outbox_events) = 2;
+SQL
+  )
+  test "$assigned_id" = "$original_id"
+  printf 'Installed Customer read the one committed synthetic assignment at %s\n' "$SOURCE_SHA"
+fi

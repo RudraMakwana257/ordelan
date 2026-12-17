@@ -130,3 +130,45 @@ test("a superseded quote does not overwrite the current view", () => {
     next,
   );
 });
+
+test("confirmation needs a matching fresh status read, never an assigned receipt", () => {
+  const assigned = { ...booking, status: "ASSIGNED" };
+  const sending = reduceBookingFlow(review(), {
+    type: "send",
+    key: "one-request",
+  });
+  assert.equal(
+    reduceBookingFlow(sending, {
+      type: "send-receipt",
+      operation: sending.operation,
+      booking: assigned,
+    }),
+    sending,
+  );
+  const pending = reduceBookingFlow(sending, {
+    type: "send-receipt",
+    operation: sending.operation,
+    booking,
+  });
+  assert.equal(pending.phase, "requested");
+  const reading = reduceBookingFlow(pending, {
+    type: "reopen",
+    bookingId: booking.id,
+  });
+  for (const invalid of [
+    { operation: reading.operation - 1, booking: assigned },
+    { operation: reading.operation, booking: { ...assigned, id: "other" } },
+  ]) {
+    assert.equal(
+      reduceBookingFlow(reading, { type: "status-read", ...invalid }),
+      reading,
+    );
+  }
+  const confirmed = reduceBookingFlow(reading, {
+    type: "status-read",
+    operation: reading.operation,
+    booking: assigned,
+  });
+  assert.equal(confirmed.phase, "confirmed");
+  assert.equal(confirmed.booking.id, booking.id);
+});

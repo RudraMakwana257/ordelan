@@ -13,6 +13,9 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Client, Pool } from "pg";
 import { PostgresStagingBooking } from "../dist/booking/postgres-staging-booking.js";
 import { StagingBookingModule } from "../dist/booking/staging-booking.module.js";
+import { IsolatedBookingDispatchRead } from "../dist/booking/isolated-booking-dispatch-read.js";
+import { IsolatedStagingDispatch } from "../dist/booking/isolated-staging-dispatch.js";
+import { PostgresIsolatedDispatch } from "../dist/booking/postgres-isolated-dispatch.js";
 
 function localDatabase(value, role) {
   if (typeof value !== "string")
@@ -32,7 +35,7 @@ function localDatabase(value, role) {
   return url;
 }
 
-async function seed(connectionString, fixture, userId) {
+async function seed(connectionString, fixture, actorIds, dispatchSql) {
   const setup = new Client({
     connectionString,
     connectionTimeoutMillis: 2000,
@@ -54,10 +57,14 @@ async function seed(connectionString, fixture, userId) {
     `);
     if (check.rows[0]?.clean !== true)
       throw new Error("The host is restricted to an empty disposable database");
+    if (dispatchSql !== null) {
+      await setup.query("SET LOCAL ordelan.synthetic_dispatch_fixture = 'on'");
+      await setup.query(dispatchSql);
+    }
     const guard = randomUUID();
     await setup.query(
-      "INSERT INTO ordelan.users (id, status) VALUES ($1, 'active')",
-      [userId],
+      "INSERT INTO ordelan.users (id, status) SELECT id, 'active' FROM unnest($1::uuid[]) id",
+      [actorIds],
     );
     await setup.query(
       "INSERT INTO ordelan.staging_admission_guards (id, capacity) VALUES ($1, 1)",
@@ -96,8 +103,9 @@ async function seed(connectionString, fixture, userId) {
 
 async function main() {
   const [marker, directory] = process.argv.slice(2);
+  const withDispatch = marker === "--disposable-simulator-dispatch-fixture";
   if (
-    marker !== "--disposable-simulator-fixture" ||
+    (!withDispatch && marker !== "--disposable-simulator-fixture") ||
     !directory ||
     process.argv.length !== 4
   )
@@ -114,7 +122,8 @@ async function main() {
   if (runtimeUrl.port !== migrateUrl.port)
     throw new Error("Fixture database ports differ");
   const readyFile = join(root, "simulator-session.json");
-  const [key, cert, fixtureText] = await Promise.all([
+  const dispatchFile = join(root, "dispatch-operator-session.json");
+  const [key, cert, fixtureText, dispatchSql] = await Promise.all([
     readFile(join(root, "key.pem")),
     readFile(join(root, "cert.pem")),
     readFile(
@@ -124,12 +133,31 @@ async function main() {
       ),
       "utf8",
     ),
+    withDispatch
+      ? readFile(
+          new URL(
+            "../../../infrastructure/mobile/booking-preview/isolated-dispatch-schema.sql",
+            import.meta.url,
+          ),
+          "utf8",
+        )
+      : null,
   ]);
   const fixture = JSON.parse(fixtureText);
-  const userId = randomUUID();
-  const subject = randomUUID();
-  const sessionId = randomUUID();
-  await seed(migrateUrl.href, fixture, userId);
+  const roles = withDispatch ? ["customer", "admin", "partner"] : ["customer"];
+  const actors = roles.map((role) => ({
+    role,
+    userId: randomUUID(),
+    subject: randomUUID(),
+    sessionId: randomUUID(),
+  }));
+  const [{ userId }] = actors;
+  await seed(
+    migrateUrl.href,
+    fixture,
+    actors.map((actor) => actor.userId),
+    dispatchSql,
+  );
   const keys = await generateKeyPair("ES256");
   const jwk = {
     ...(await exportJWK(keys.publicKey)),
@@ -138,19 +166,23 @@ async function main() {
   };
   const issuerBase = "https://ordelan-simulator-fixture.invalid";
   const issuer = issuerBase + "/auth/v1";
-  const bearer = await new SignJWT({
-    iss: issuer,
-    aud: "authenticated",
-    sub: subject,
-    session_id: sessionId,
-    aal: "aal1",
-    role: "authenticated",
-    is_anonymous: false,
-  })
-    .setIssuedAt()
-    .setExpirationTime("20m")
-    .setProtectedHeader({ alg: "ES256", kid: jwk.kid })
-    .sign(keys.privateKey);
+  const tokens = await Promise.all(
+    actors.map(({ subject, sessionId, role }) =>
+      new SignJWT({
+        iss: issuer,
+        aud: "authenticated",
+        sub: subject,
+        session_id: sessionId,
+        aal: role === "admin" ? "aal2" : "aal1",
+        role: "authenticated",
+        is_anonymous: false,
+      })
+        .setIssuedAt()
+        .setExpirationTime("20m")
+        .setProtectedHeader({ alg: "ES256", kid: jwk.kid })
+        .sign(keys.privateKey),
+    ),
+  );
   const pool = new Pool({
     connectionString: runtimeUrl.href,
     connectionTimeoutMillis: 2000,
@@ -159,6 +191,17 @@ async function main() {
   pool.on("error", () =>
     console.error("Synthetic booking database connection failed"),
   );
+  const booking = new PostgresStagingBooking(pool);
+  const store = withDispatch
+    ? new PostgresIsolatedDispatch(pool, userId)
+    : null;
+  const dispatch = store
+    ? new IsolatedStagingDispatch(store, {
+        adminId: actors[1].userId,
+        partnerId: actors[2].userId,
+        slotId: fixture.slotId,
+      })
+    : undefined;
   class SimulatorBookingFixture {}
   Module({
     imports: [
@@ -168,20 +211,27 @@ async function main() {
           fetchJwks: async () => globalThis.Response.json({ keys: [jwk] }),
           trustedState: {
             async lookup(tuple) {
-              return tuple.issuer === issuer &&
-                tuple.subject === subject &&
-                tuple.sessionId === sessionId
-                ? { userId, roles: ["customer"] }
+              if (tuple.issuer !== issuer) return null;
+              const actor = actors.find(
+                ({ subject, sessionId }) =>
+                  tuple.subject === subject && tuple.sessionId === sessionId,
+              );
+              return actor
+                ? { userId: actor.userId, roles: [actor.role] }
                 : null;
             },
           },
         },
-        new PostgresStagingBooking(pool),
+        store
+          ? new IsolatedBookingDispatchRead(booking, store, fixture.slotId)
+          : booking,
+        dispatch,
       ),
     ],
   })(SimulatorBookingFixture);
   let app;
   let wroteSession = false;
+  let wroteDispatchSession = false;
   try {
     app = await NestFactory.create(
       SimulatorBookingFixture,
@@ -214,12 +264,26 @@ async function main() {
       process.once("SIGINT", done);
       process.once("SIGTERM", done);
     });
+    const origin = `https://127.0.0.1:${address.port}`;
+    if (withDispatch) {
+      await writeFile(
+        dispatchFile,
+        JSON.stringify({
+          origin,
+          founder: tokens[1],
+          partner: tokens[2],
+          partnerId: actors[2].userId,
+        }),
+        { flag: "wx", mode: 0o600 },
+      );
+      wroteDispatchSession = true;
+    }
     const pendingSession = join(root, "native-session.pending");
     await writeFile(
       pendingSession,
       JSON.stringify({
-        origin: `https://127.0.0.1:${address.port}`,
-        bearer,
+        origin,
+        bearer: tokens[0],
         scope: `ordelan-simulator:${userId}`,
         key: randomUUID(),
         fixture: { serviceId: fixture.serviceId, slotId: fixture.slotId },
@@ -236,6 +300,7 @@ async function main() {
   } finally {
     try {
       if (wroteSession) await unlink(readyFile);
+      if (wroteDispatchSession) await unlink(dispatchFile);
     } finally {
       try {
         await app?.close();

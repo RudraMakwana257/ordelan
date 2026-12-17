@@ -42,6 +42,8 @@ interface CatalogueCopy {
   readonly quoteUnavailable: string;
   readonly requested: string;
   readonly notConfirmed: string;
+  readonly testVisitConfirmed: string;
+  readonly testConfirmationOnly: string;
   readonly bookingId: string;
   readonly confirmBy: string;
   readonly reopenRequest: string;
@@ -75,6 +77,9 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     quoteUnavailable: "No quote is available right now. Try again.",
     requested: "Test request received",
     notConfirmed: "Your visit is not confirmed.",
+    testVisitConfirmed: "Test visit confirmed",
+    testConfirmationOnly:
+      "Confirmed for this test only. No real visit is scheduled.",
     bookingId: "Booking ID",
     confirmBy: "Confirmation deadline",
     reopenRequest: "Check request status",
@@ -115,6 +120,9 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     quoteUnavailable: "अभी कोटेशन नहीं मिला। फिर कोशिश करें।",
     requested: "टेस्ट अनुरोध मिला",
     notConfirmed: "आपकी विज़िट पक्की नहीं है।",
+    testVisitConfirmed: "टेस्ट विज़िट की पुष्टि हुई",
+    testConfirmationOnly:
+      "यह पुष्टि सिर्फ़ टेस्ट के लिए है। कोई असली विज़िट तय नहीं हुई है।",
     bookingId: "बुकिंग आईडी",
     confirmBy: "पुष्टि की समय सीमा",
     reopenRequest: "अनुरोध की स्थिति देखें",
@@ -155,6 +163,9 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     quoteUnavailable: "અત્યારે ભાવપત્રક મળ્યું નથી. ફરી પ્રયાસ કરો.",
     requested: "ટેસ્ટ વિનંતી મળી",
     notConfirmed: "તમારી મુલાકાત નક્કી થઈ નથી.",
+    testVisitConfirmed: "ટેસ્ટ મુલાકાતની પુષ્ટિ થઈ",
+    testConfirmationOnly:
+      "આ પુષ્ટિ માત્ર ટેસ્ટ માટે છે. કોઈ સાચી મુલાકાત નક્કી થઈ નથી.",
     bookingId: "બુકિંગ આઈડી",
     confirmBy: "પુષ્ટિ કરવાની સમયમર્યાદા",
     reopenRequest: "વિનંતીની સ્થિતિ જુઓ",
@@ -195,6 +206,9 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     quoteUnavailable: "Abhi quote nahi mila. Phir try karein.",
     requested: "Test request mil gayi",
     notConfirmed: "Aapki visit confirm nahi hai.",
+    testVisitConfirmed: "Test visit confirm ho gayi",
+    testConfirmationOnly:
+      "Yeh sirf test ke liye confirm hai. Koi real visit schedule nahi hui.",
     bookingId: "Booking ID",
     confirmBy: "Confirmation ki deadline",
     reopenRequest: "Request ka status dekhein",
@@ -235,6 +249,9 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     quoteUnavailable: "Atyare quote malyo nathi. Fari try karo.",
     requested: "Test vinanti mali",
     notConfirmed: "Tamari visit confirm nathi.",
+    testVisitConfirmed: "Test visit confirm thai",
+    testConfirmationOnly:
+      "Aa confirmation fakt test mate chhe. Koi asli visit nakki nathi thai.",
     bookingId: "Booking ID",
     confirmBy: "Confirmation ni deadline",
     reopenRequest: "Vinanti no status juo",

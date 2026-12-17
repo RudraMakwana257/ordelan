@@ -15,7 +15,7 @@ type Quote = VisitView & {
   readonly expiresAt: string;
 };
 type Booking = VisitView & {
-  readonly status: "REQUESTED";
+  readonly status: "REQUESTED" | "ASSIGNED";
   readonly confirmationDeadline: string;
 };
 type PanelAction = "load-quote" | "send" | "retry-send" | "reopen";
@@ -55,7 +55,7 @@ export function StagingBookingPanel({
   const visit =
     flow.phase === "review"
       ? flow.quote
-      : flow.phase === "requested"
+      : flow.phase === "requested" || flow.phase === "confirmed"
         ? flow.booking
         : null;
   const waiting =
@@ -67,7 +67,9 @@ export function StagingBookingPanel({
       ? t("reviewQuote")
       : flow.phase === "requested"
         ? t("requested")
-        : t("bookingHeading");
+        : flow.phase === "confirmed"
+          ? t("testVisitConfirmed")
+          : t("bookingHeading");
 
   const notice = {
     idle: t("testOnly"),
@@ -80,19 +82,21 @@ export function StagingBookingPanel({
     reopening: t("reopeningRequest"),
     "read-unavailable": t("readUnavailable"),
     requested: t("notConfirmed"),
+    confirmed: t("testConfirmationOnly"),
   }[flow.phase];
 
-  const action: [PanelAction, string] | undefined = waiting
-    ? undefined
-    : flow.phase === "review"
-      ? ["send", t("sendRequest")]
-      : flow.phase === "send-uncertain"
-        ? ["retry-send", t("retryRequest")]
-        : flow.phase === "read-unavailable" ||
-            flow.phase === "requested" ||
-            (flow.phase === "idle" && hasReceipt)
-          ? ["reopen", t("reopenRequest")]
-          : ["load-quote", t("getQuote")];
+  const action: [PanelAction, string] | undefined =
+    waiting || flow.phase === "confirmed"
+      ? undefined
+      : flow.phase === "review"
+        ? ["send", t("sendRequest")]
+        : flow.phase === "send-uncertain"
+          ? ["retry-send", t("retryRequest")]
+          : flow.phase === "read-unavailable" ||
+              flow.phase === "requested" ||
+              (flow.phase === "idle" && hasReceipt)
+            ? ["reopen", t("reopenRequest")]
+            : ["load-quote", t("getQuote")];
 
   const price = visit
     ? formatStagingPrice(presentationLocale[locale], visit.pricePaise)
@@ -114,7 +118,9 @@ export function StagingBookingPanel({
   );
 
   return (
-    <View style={styles.card}>
+    <View
+      style={[styles.card, flow.phase === "confirmed" && styles.confirmedCard]}
+    >
       <Text
         style={styles.heading}
         accessibilityRole="header"
@@ -125,7 +131,10 @@ export function StagingBookingPanel({
       <Text
         accessibilityLiveRegion="polite"
         accessibilityLanguage={locale}
-        style={styles.notice}
+        style={[
+          styles.notice,
+          flow.phase === "confirmed" && styles.confirmedNotice,
+        ]}
       >
         {notice}
       </Text>
@@ -146,7 +155,7 @@ export function StagingBookingPanel({
               t("validUntil"),
               formatVisitTime(locale, flow.quote.expiresAt, true),
             )}
-          {flow.phase === "requested" &&
+          {(flow.phase === "requested" || flow.phase === "confirmed") &&
             detail(t("bookingId"), flow.booking.id, true)}
           {flow.phase === "requested" &&
             detail(
@@ -180,6 +189,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     backgroundColor: "#fffdf7",
   },
+  confirmedCard: { borderColor: "#a2bca8" },
   heading: { color: "#152d22", fontSize: 24, fontWeight: "700" },
   notice: {
     color: "#644313",
@@ -189,6 +199,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     lineHeight: 23,
   },
+  confirmedNotice: { color: "#173b2a", backgroundColor: "#e2eee4" },
   details: { gap: 2, paddingBottom: 3 },
   timeNote: { color: "#46594c", fontSize: 14, lineHeight: 20 },
   detail: {

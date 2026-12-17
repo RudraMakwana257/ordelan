@@ -97,6 +97,7 @@ export function IsolatedBookingPreview({
       (receiptId !== undefined ||
         flow.phase === "send-uncertain" ||
         flow.phase === "requested" ||
+        flow.phase === "confirmed" ||
         flow.phase === "reopening" ||
         flow.phase === "read-unavailable"));
   useEffect(() => {

@@ -9,12 +9,14 @@ type BookingInput =
   RequestOperation["requestBody"]["content"]["application/json"];
 export type StagingQuote =
   QuoteOperation["responses"][201]["content"]["application/json"];
+export type StagingBookingReceipt =
+  RequestOperation["responses"][201]["content"]["application/json"];
 export type StagingBooking =
   ReadOperation["responses"][200]["content"]["application/json"];
 
 export interface StagingBookingClient {
   quote(input: StagingQuoteInput): Promise<StagingQuote>;
-  send(input: BookingInput, key: string): Promise<StagingBooking>;
+  send(input: BookingInput, key: string): Promise<StagingBookingReceipt>;
   read(id: string): Promise<StagingBooking>;
 }
 
@@ -158,15 +160,18 @@ export function createStagingBookingClient({
       clearTimeout(timeout);
     }
   }
-  function parseBooking(data: unknown): StagingBooking {
+  function parseStatus(data: unknown): StagingBooking {
     const visit = parseVisit(data);
     if (
       !isRecord(data) ||
-      data.status !== "REQUESTED" ||
+      !(
+        (data.status === "REQUESTED" && visit.version === 1) ||
+        (data.status === "ASSIGNED" && visit.version === 2)
+      ) ||
       !validTime(data.confirmationDeadline) ||
       Date.parse(data.confirmationDeadline) >= Date.parse(visit.startAt)
     )
-      throw new Error("Invalid requested booking");
+      throw new Error("Invalid test booking status");
     return {
       ...visit,
       status: data.status,
@@ -189,12 +194,16 @@ export function createStagingBookingClient({
     },
     async send(input, key) {
       if (!keyPattern.test(key)) throw new Error("Invalid test request key");
-      return parseBooking(await request("/v1/bookings", 201, input, key));
+      const data = await request("/v1/bookings", 201, input, key);
+      if (!isRecord(data) || data.status !== "REQUESTED" || data.version !== 1)
+        throw new Error("Invalid requested booking");
+      const status = parseStatus(data);
+      return { ...status, status: "REQUESTED" };
     },
     async read(id) {
       if (!uuid.test(id)) throw new Error("Invalid test booking ID");
       const canonicalId = id.toLowerCase();
-      const booking = parseBooking(
+      const booking = parseStatus(
         await request(`/v1/bookings/${canonicalId}`, 200),
       );
       if (booking.id !== canonicalId)
