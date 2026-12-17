@@ -79,4 +79,19 @@ jobs:
           export PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=ordelan_local PGUSER=ordelan_probe
           export PGPASSWORD="$ORDELAN_LOCAL_DB_APP_PASSWORD"
           pnpm test:integration
+      - name: Verify the isolated dispatch contract on a fresh fixture
+        shell: bash
+        run: |
+          export ORDELAN_LOCAL_DB_ADMIN_PASSWORD="$(openssl rand -hex 24)"
+          export ORDELAN_LOCAL_DB_APP_PASSWORD="$(openssl rand -hex 24)"
+          export ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD="$(openssl rand -hex 24)"
+          export ORDELAN_LOCAL_DB_RUNTIME_PASSWORD="$(openssl rand -hex 24)"
+          export ORDELAN_LOCAL_DB_HOST_PORT=55437
+          compose=(docker compose -p ordelan-dispatch-ci -f infrastructure/compose.yml)
+          trap '"${compose[@]}" down -v' EXIT
+          "${compose[@]}" up -d --wait
+          export DATABASE_MIGRATION_URL="postgresql://ordelan_migrator:${ORDELAN_LOCAL_DB_MIGRATOR_PASSWORD}@127.0.0.1:${ORDELAN_LOCAL_DB_HOST_PORT}/ordelan_local"
+          export DATABASE_URL="postgresql://ordelan_runtime:${ORDELAN_LOCAL_DB_RUNTIME_PASSWORD}@127.0.0.1:${ORDELAN_LOCAL_DB_HOST_PORT}/ordelan_local"
+          pnpm db:migrate
+          ORDELAN_RUN_DISPOSABLE_DISPATCH=yes pnpm --filter @ordelan/api test:dispatch:isolated
       - run: pnpm audit --audit-level high

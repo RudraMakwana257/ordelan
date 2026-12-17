@@ -17,6 +17,10 @@ export type RequestedBookingView = Visit & {
   confirmationDeadline: string;
 };
 
+export type CurrentBookingView =
+  | RequestedBookingView
+  | (Omit<RequestedBookingView, "status"> & { status: "ASSIGNED" });
+
 export const bookingErrors = {
   INVALID_REQUEST: [400, "Invalid booking request"],
   UNAUTHENTICATED: [401, "Authentication required"],
@@ -46,5 +50,5 @@ export abstract class StagingBookingPort {
   abstract read(
     customerId: string,
     bookingId: string,
-  ): Promise<RequestedBookingView>;
+  ): Promise<CurrentBookingView>;
 }

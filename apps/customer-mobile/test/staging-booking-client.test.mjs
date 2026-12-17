@@ -141,3 +141,20 @@ test("an authorized capacity decision can stop retrying, unlike an ambiguous fai
     );
   }
 });
+
+test("only the same-ID current status read can return the exact assigned version", async () => {
+  const assigned = { ...booking, status: "ASSIGNED", version: 2 };
+  const { client } = mockClient(
+    { status: 201, body: assigned },
+    { status: 200, body: { ...assigned, version: 1 } },
+    { status: 200, body: { ...assigned, id: quoteId } },
+    { status: 200, body: assigned },
+  );
+  await assert.rejects(
+    client.send({ quoteId, quoteVersion: 1 }, "same"),
+    /Invalid requested booking/,
+  );
+  await assert.rejects(client.read(bookingId), /Invalid test booking status/);
+  await assert.rejects(client.read(bookingId), /did not match/);
+  assert.deepEqual(await client.read(bookingId), assigned);
+});

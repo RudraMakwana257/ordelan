@@ -54,6 +54,17 @@ test("generated health contract matches the live API routes and success payloads
       payload: {},
     });
     assert.equal(stagingRoute.statusCode, 404);
+    for (const [method, url] of [
+      [
+        "POST",
+        "/v1/admin/bookings/11111111-1111-1111-1111-111111111111/offers",
+      ],
+      ["GET", "/v1/partners/me/offers"],
+      ["POST", "/v1/offers/11111111-1111-1111-1111-111111111111/accept"],
+    ]) {
+      const unregistered = await adapter.getInstance().inject({ method, url });
+      assert.equal(unregistered.statusCode, 404);
+    }
     assert.equal(live.statusCode, 200);
     assert.deepEqual(live.json(), { status: "ok" });
     assert.equal(ready.statusCode, 503);

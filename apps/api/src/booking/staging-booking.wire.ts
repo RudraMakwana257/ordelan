@@ -59,7 +59,10 @@ export const bookingResponse = object({
   confirmationDeadline: utc,
 });
 
-export function errorResponse(status: number) {
+export function errorResponse(
+  status: number,
+  errors: Record<string, readonly [number, string]> = bookingErrors,
+) {
   const nonempty = { type: "string", minLength: 1 };
   return object({
     error: object({
@@ -67,7 +70,7 @@ export function errorResponse(status: number) {
         ...nonempty,
         enum: isTransportRejection(status)
           ? ["INVALID_REQUEST"]
-          : Object.entries(bookingErrors)
+          : Object.entries(errors)
               .filter(([, [httpStatus]]) => httpStatus === status)
               .map(([code]) => code),
       },
@@ -118,5 +121,78 @@ export function parseBooking(body: unknown, rawKey: unknown) {
   return {
     key: rawKey,
     input: { quoteId: parseId(fields.quoteId), quoteVersion },
+  };
+}
+
+// The dispatch shapes are used only by the isolated synthetic composition.
+// Keep the historical POST receipt's REQUESTED schema separate.
+export const currentBookingResponse = object({
+  ...visit,
+  status: { type: "string", enum: ["REQUESTED", "ASSIGNED"] },
+  confirmationDeadline: utc,
+});
+export const createOfferRequest = object({
+  partnerId: uuid,
+  bookingVersion: version,
+});
+export const acceptOfferRequest = object({ offerVersion: version });
+const offerIdentity = { id: uuid, bookingId: uuid, version };
+const openOffer = {
+  ...offerIdentity,
+  status: { type: "string", enum: ["OPEN"] },
+  expiresAt: utc,
+};
+export const createdOfferResponse = object({ ...openOffer, partnerId: uuid });
+export const partnerOffersResponse = object({
+  offers: {
+    type: "array",
+    maxItems: 1,
+    items: object({ ...openOffer, serviceId: uuid, startAt: utc, endAt: utc }),
+  },
+});
+export const acceptedOfferResponse = object({
+  ...offerIdentity,
+  status: { type: "string", enum: ["ACCEPTED"] },
+  acceptedAt: utc,
+});
+
+function parseDispatchKey(raw: unknown) {
+  if (typeof raw !== "string" || !keyPattern.test(raw))
+    throw new BookingFailure("INVALID_REQUEST");
+  return raw;
+}
+function parseDispatchVersion(raw: unknown) {
+  if (
+    typeof raw !== "number" ||
+    !Number.isInteger(raw) ||
+    raw < version.minimum ||
+    raw > version.maximum
+  )
+    throw new BookingFailure("INVALID_REQUEST");
+  return raw;
+}
+export function parseCreateOffer(
+  bookingId: unknown,
+  body: unknown,
+  rawKey: unknown,
+) {
+  const fields = record(body, createOfferRequest);
+  return {
+    bookingId: parseId(bookingId),
+    partnerId: parseId(fields.partnerId),
+    bookingVersion: parseDispatchVersion(fields.bookingVersion),
+    key: parseDispatchKey(rawKey),
+  };
+}
+export function parseAcceptOffer(
+  offerId: unknown,
+  body: unknown,
+  rawKey: unknown,
+) {
+  const fields = record(body, acceptOfferRequest);
+  return {
+    offerId: parseId(offerId),
+    offerVersion: parseDispatchVersion(fields.offerVersion),
+    key: parseDispatchKey(rawKey),
   };
 }

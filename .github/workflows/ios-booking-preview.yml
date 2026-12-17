@@ -28,6 +28,7 @@ jobs:
     env:
       CI: "true"
       EXPO_OFFLINE: "1"
+      ORDELAN_ENABLE_SYNTHETIC_DISPATCH: "yes"
       EXPO_NO_TELEMETRY: "1"
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
       SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
