@@ -77,7 +77,21 @@ final class BookingPreviewUITests: XCTestCase {
         XCTAssertTrue(bookingAction("retry-send").waitForExistence(timeout: 15))
         XCTAssertFalse(bookingAction("load-quote").exists)
         tapVisible(bookingAction("retry-send"), named: "Retry same request")
-        XCTAssertTrue(app.staticTexts[receipt].waitForExistence(timeout: 15))
+        let receiptVisible = app.staticTexts[receipt].waitForExistence(timeout: 15)
+        if !receiptVisible {
+            let replay = app.staticTexts.matching(identifier: "isolated-booking-replay").firstMatch
+            let replayState = replay.exists ? replay.label : "missing"
+            let allowedReplay = ["not-started", "fetch-started", "fetch-rejected", "fetch-returned", "response-dropped", "missing"]
+            let transport = app.staticTexts.matching(identifier: "isolated-booking-transport").firstMatch
+            let state = transport.exists ? transport.label : "missing"
+            let safeState = state.range(of: "^(not-started|waiting|network-error|HTTP [0-9]{1,3}( endpoint-mismatch)?|missing)$", options: .regularExpression) == nil ? "unexpected" : state
+            let retryVisible = bookingAction("retry-send").exists
+            let rejected = app.staticTexts["This request couldn’t be saved. Get a fresh quote."].exists
+            let render = app.staticTexts.matching(identifier: "isolated-booking-render-error").firstMatch
+            let renderState = render.exists ? render.label : "none"
+            let safeRender = ["type-error", "range-error", "other-error", "none"].contains(renderState) ? renderState : "unexpected"
+            XCTFail("Receipt missing after retry; replay=\(allowedReplay.contains(replayState) ? replayState : "unexpected"), transport=\(safeState), retry=\(retryVisible), rejected=\(rejected), render=\(safeRender)")
+        }
         XCTAssertTrue(app.staticTexts[notConfirmed].exists)
         let id = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", uuid)).firstMatch
         XCTAssertTrue(id.exists)
