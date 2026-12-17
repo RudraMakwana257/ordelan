@@ -79,7 +79,9 @@ export class PostgresStagingBooking extends StagingBookingPort {
   ): Promise<RequestedBookingView> {
     const db = await this.connectRuntime();
     try {
-      return await this.ownerRead(db, customerId, bookingId);
+      return requested(
+        await this.loadOwnedRequestSnapshot(db, customerId, bookingId),
+      );
     } finally {
       db.release();
     }
@@ -125,14 +127,18 @@ export class PostgresStagingBooking extends StagingBookingPort {
     }
   }
 
-  private async ownerRead(db: Pool | PoolClient, customer: string, id: string) {
+  private async loadOwnedRequestSnapshot(
+    db: PoolClient,
+    customer: string,
+    id: string,
+  ): Promise<BookingRow> {
     const result = await db.query<BookingRow>(
       `SELECT id, version, service_id, start_at, end_at, price_paise, confirmation_deadline
        FROM ordelan.staging_requested_bookings WHERE id = $1 AND customer_id = $2`,
       [id, customer],
     );
     if (!result.rows[0]) throw new BookingFailure("NOT_FOUND");
-    return requested(result.rows[0]);
+    return result.rows[0];
   }
 
   private async persist(
@@ -159,7 +165,9 @@ export class PostgresStagingBooking extends StagingBookingPort {
         throw new BookingFailure("IDEMPOTENCY_CONFLICT");
       // This slice only inserts immutable requested snapshots. Future mutable
       // states must keep replaying this original create projection.
-      return this.ownerRead(db, customer, saved.booking_id);
+      return requested(
+        await this.loadOwnedRequestSnapshot(db, customer, saved.booking_id),
+      );
     }
 
     const candidate = await db.query<{

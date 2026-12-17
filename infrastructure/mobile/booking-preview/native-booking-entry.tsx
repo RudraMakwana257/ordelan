@@ -14,6 +14,7 @@ async function readConnection(
   raw: string,
   reportRead: (bookingId: string) => void,
   reportTransport: (state: string) => void,
+  reportReplay: (state: string) => void,
 ): Promise<IsolatedBookingConnection> {
   // This file is provided by the isolated runner from app-private data,
   // never from source, public environment variables, or a deep link.
@@ -58,14 +59,21 @@ async function readConnection(
     origin,
     getAccessToken: async () => bearer,
     async fetchRequest(url, init) {
+      const isRequestPost =
+        typeof url === "string" &&
+        new URL(url).pathname === "/v1/bookings" &&
+        init?.method === "POST";
+      if (isRequestPost) reportReplay("fetch-started");
       reportTransport("waiting");
       let response: Response;
       try {
         response = await globalThis.fetch(url, init);
       } catch (error) {
+        if (isRequestPost) reportReplay("fetch-rejected");
         reportTransport("network-error");
         throw error;
       }
+      if (isRequestPost) reportReplay("fetch-returned");
       const moved =
         response.redirected || (response.url && response.url !== url);
       reportTransport(
@@ -73,13 +81,12 @@ async function readConnection(
       );
       if (
         shouldLoseFirstPostResponse &&
-        typeof url === "string" &&
-        new URL(url).pathname === "/v1/bookings" &&
-        init?.method === "POST" &&
+        isRequestPost &&
         response.status === 201 &&
         (await AsyncStorage.getItem(lostKey)) === null
       ) {
         await AsyncStorage.setItem(lostKey, "1");
+        reportReplay("response-dropped");
         throw new Error("Isolated fixture dropped the committed response");
       }
       return response;
@@ -136,6 +143,7 @@ function NativeBookingFixture() {
   const [failed, setFailed] = useState(false);
   const [completedRead, setCompletedRead] = useState<string>();
   const [transport, setTransport] = useState("not-started");
+  const [replay, setReplay] = useState("not-started");
   useEffect(() => {
     if (!__DEV__) return;
     let active = true;
@@ -150,6 +158,9 @@ function NativeBookingFixture() {
         },
         (state) => {
           if (active) setTransport(state);
+        },
+        (state) => {
+          if (active) setReplay(state);
         },
       );
       if (active) setConnection(localConnection);
@@ -166,7 +177,10 @@ function NativeBookingFixture() {
         <FixtureRenderBoundary>
           <CataloguePreview bookingConnection={connection} />
         </FixtureRenderBoundary>
-        <Text testID="isolated-booking-transport">{transport}</Text>
+        <View style={{ flexDirection: "row" }}>
+          <Text testID="isolated-booking-transport">{transport}</Text>
+          <Text testID="isolated-booking-replay">{replay}</Text>
+        </View>
         {completedRead && (
           <Text testID="isolated-booking-read-completed">
             {`Read complete: ${completedRead}`}

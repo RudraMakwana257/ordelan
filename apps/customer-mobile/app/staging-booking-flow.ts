@@ -55,7 +55,7 @@ export type BookingEvent<
   | { readonly type: "retry-send" }
   | { readonly type: "reopen"; readonly bookingId: string }
   | {
-      readonly type: "requested";
+      readonly type: "send-receipt" | "status-read";
       readonly operation: number;
       readonly booking: Booking;
     }
@@ -127,19 +127,21 @@ export function reduceBookingFlow<
         ? { phase: "reopening", operation: next, bookingId }
         : state;
     }
-    case "requested":
-      if (
-        state.phase === "sending" ||
-        (state.phase === "reopening" &&
-          state.bookingId === event.booking.id.toLowerCase())
-      ) {
-        return {
-          phase: "requested",
-          operation: state.operation,
-          booking: event.booking,
-        };
-      }
-      return state;
+    case "send-receipt":
+    case "status-read": {
+      const expected =
+        event.type === "send-receipt"
+          ? state.phase === "sending"
+          : state.phase === "reopening" &&
+            state.bookingId === event.booking.id.toLowerCase();
+      return expected
+        ? {
+            phase: "requested",
+            operation: state.operation,
+            booking: event.booking,
+          }
+        : state;
+    }
     case "read-unavailable":
       return state.phase === "reopening"
         ? { ...state, phase: "read-unavailable" }
