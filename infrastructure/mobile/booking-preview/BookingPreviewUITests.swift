@@ -30,21 +30,37 @@ final class BookingPreviewUITests: XCTestCase {
             scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: fromY))
                 .press(forDuration: 0.05, thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: toY)))
         }
-        let detail = app.buttons["Back to catalogue"].exists
+        let detail = app.buttons["catalogue-back"].exists
         let panel = app.staticTexts["Request a test visit"].exists
         let unavailable = app.buttons["We couldn’t check the request. Try again."].exists
         XCTFail("Missing reachable button: \(label); detail=\(detail), bookingPanel=\(panel), storageUnavailable=\(unavailable)", file: file, line: line)
     }
 
-    private func openService() {
-        XCTAssertTrue(app.staticTexts["Cabinet hinge repair"].waitForExistence(timeout: 45))
-        tapVisible(app.buttons["View service"], named: "View service")
-        XCTAssertTrue(app.buttons["Back to catalogue"].waitForExistence(timeout: 10), "Service did not open")
-        XCTAssertFalse(app.buttons["View service"].exists)
+    private func openDetail(from source: XCUIElement, named label: String) {
+        let detail = app.staticTexts["catalogue-service-heading"]
+        let back = app.buttons["catalogue-back"]
+        tapVisible(source, named: label)
+
+        // A settling scroll can consume the first tap. Retry only this
+        // navigation gesture, while the catalogue still owns the control.
+        if !detail.waitForExistence(timeout: 5), !back.exists, source.exists, source.isHittable {
+            XCTAssertEqual(source.label, label)
+            source.tap()
+        }
+
+        let opened = detail.waitForExistence(timeout: 10)
+        XCTAssertTrue(opened, "Service detail did not open from \(label); sourceVisible=\(source.exists), backVisible=\(back.exists)")
+        XCTAssertEqual(detail.label, "Cabinet hinge repair")
+        XCTAssertTrue(back.exists)
+        XCTAssertEqual(back.label, "Back to catalogue")
+        XCTAssertFalse(source.exists)
+        XCTAssertFalse(app.staticTexts["catalogue-heading"].exists)
     }
 
     func testRequestCommitsButAppShowsUncertainty() {
-        openService()
+        XCTAssertTrue(app.staticTexts["catalogue-heading"].waitForExistence(timeout: 45))
+        let service = app.buttons["catalogue-view-service"]
+        openDetail(from: service, named: "View service")
         tapVisible(bookingAction("load-quote"), named: "Get a test quote")
         let reviewReady = app.staticTexts["Review your test quote"].waitForExistence(timeout: 15)
         let transport = app.staticTexts.matching(identifier: "isolated-booking-transport").firstMatch
@@ -66,14 +82,7 @@ final class BookingPreviewUITests: XCTestCase {
     func testRelaunchRecoversThePendingRequestAndReopensSameID() {
         let next = app.buttons.matching(identifier: "catalogue-resume-request").firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 45), "Saved request must be reachable from catalogue")
-        tapVisible(next, named: "Resume test request")
-        let back = app.buttons["Back to catalogue"]
-        let opened = back.waitForExistence(timeout: 15)
-        let catalogueVisible = app.buttons["View service"].exists
-        let shortcutVisible = next.exists
-        XCTAssertTrue(opened, "Saved request did not open; catalogue=\(catalogueVisible), shortcut=\(shortcutVisible)")
-        XCTAssertFalse(catalogueVisible)
-        XCTAssertFalse(shortcutVisible)
+        openDetail(from: next, named: "Resume test request")
         XCTAssertTrue(bookingAction("retry-send").waitForExistence(timeout: 15))
         XCTAssertFalse(bookingAction("load-quote").exists)
         tapVisible(bookingAction("retry-send"), named: "Retry same request")
@@ -108,7 +117,7 @@ final class BookingPreviewUITests: XCTestCase {
     func testRelaunchShowsCommittedAssignment() {
         let next = app.buttons.matching(identifier: "catalogue-resume-request").firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 45))
-        tapVisible(next, named: "Resume test request")
+        openDetail(from: next, named: "Resume test request")
         let status = bookingAction("reopen")
         XCTAssertTrue(status.waitForExistence(timeout: 15))
         let confirmed = app.staticTexts["Test visit confirmed"]
