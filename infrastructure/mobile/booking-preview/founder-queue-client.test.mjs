@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createFounderQueueClient } from "./founder-queue-client.mjs";
+
+const bookingId = "10000000-0000-4000-8000-000000000001";
+const partnerId = "20000000-0000-4000-8000-000000000001";
+const offerId = "30000000-0000-4000-8000-000000000001";
+const fixture = {
+  origin: "https://127.0.0.1:12345",
+  founder: "synthetic.signed.fixture",
+  partnerId,
+};
+const booking = {
+  bookingId,
+  bookingVersion: 1,
+  confirmationDeadline: "2030-01-01T03:30:00.000Z",
+  startAt: "2030-01-01T04:30:00.000Z",
+  endAt: "2030-01-01T05:00:00.000Z",
+};
+const receipt = {
+  id: offerId,
+  bookingId,
+  partnerId,
+  status: "OPEN",
+  version: 1,
+  expiresAt: booking.confirmationDeadline,
+};
+
+test("only explicit selection can offer the listed booking, with a stable retry key", async () => {
+  const calls = [];
+  const client = createFounderQueueClient(fixture, async (url, init) => {
+    calls.push([url, init]);
+    if (init.method === "GET")
+      return globalThis.Response.json({ requests: [booking] });
+    return globalThis.Response.json(
+      calls.length === 2 ? { ...receipt, bookingId: offerId } : receipt,
+      { status: 201 },
+    );
+  });
+
+  await assert.rejects(client.offer(bookingId), /Select a pending/);
+  assert.deepEqual(await client.list(), [booking]);
+  assert.equal(calls.length, 1);
+  await assert.rejects(client.offer(bookingId), /not verified/);
+  assert.deepEqual(await client.offer(bookingId), { offerId, bookingId });
+  for (const [url, init] of calls.slice(1)) {
+    assert.equal(
+      url,
+      fixture.origin + "/v1/admin/bookings/" + bookingId + "/offers",
+    );
+    assert.deepEqual(JSON.parse(init.body), { bookingVersion: 1, partnerId });
+  }
+  assert.equal(
+    calls[1][1].headers["Idempotency-Key"],
+    calls[2][1].headers["Idempotency-Key"],
+  );
+  await assert.rejects(client.offer(bookingId), /Select a pending/);
+});
+
+test("verified conflict is distinct from an unverified response", async () => {
+  const { FounderOfferUnavailable } =
+    await import("./founder-queue-client.mjs");
+  const client = createFounderQueueClient(fixture, async (_url, init) =>
+    init.method === "GET"
+      ? globalThis.Response.json({ requests: [booking] })
+      : globalThis.Response.json(
+          { error: { code: "BOOKING_CONFLICT" } },
+          { status: 409 },
+        ),
+  );
+  await client.list();
+  await assert.rejects(client.offer(bookingId), FounderOfferUnavailable);
+});

@@ -42,11 +42,26 @@ function isRecord(x: unknown): x is Record<string, unknown> {
 }
 
 function validTime(x: unknown): x is string {
+  if (typeof x !== "string") return false;
+  const utc = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z$/.exec(x);
+  if (!utc) return false;
+
+  // Date can normalize impossible dates and hour 24 to another day.
+  const date = new Date(x);
   return (
-    typeof x === "string" &&
-    /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(x) &&
-    Number.isFinite(Date.parse(x))
+    Number.isFinite(date.getTime()) &&
+    date.toISOString().startsWith(utc[1] + ".")
   );
+}
+
+function precedes(left: string, right: string): boolean {
+  // Both inputs are validated UTC timestamps. Date would truncate their
+  // fractional seconds to millisecond precision.
+  const [leftSecond = "", leftFraction = ""] = left.slice(0, -1).split(".");
+  const [rightSecond = "", rightFraction = ""] = right.slice(0, -1).split(".");
+  if (leftSecond !== rightSecond) return leftSecond < rightSecond;
+  const width = Math.max(leftFraction.length, rightFraction.length);
+  return leftFraction.padEnd(width, "0") < rightFraction.padEnd(width, "0");
 }
 
 function validPrice(x: unknown): x is string {
@@ -72,7 +87,7 @@ function parseVisit(x: unknown) {
     !validPrice(x.pricePaise) ||
     !validTime(x.startAt) ||
     !validTime(x.endAt) ||
-    Date.parse(x.startAt) >= Date.parse(x.endAt)
+    !precedes(x.startAt, x.endAt)
   ) {
     throw new Error("Invalid test booking response");
   }
@@ -181,7 +196,7 @@ export function createStagingBookingClient({
         (data.status === "ASSIGNED" && visit.version === 2)
       ) ||
       !validTime(data.confirmationDeadline) ||
-      Date.parse(data.confirmationDeadline) >= Date.parse(visit.startAt)
+      !precedes(data.confirmationDeadline, visit.startAt)
     )
       throw new Error("Invalid test booking status");
     return {
@@ -199,7 +214,7 @@ export function createStagingBookingClient({
         !isRecord(data) ||
         !validTime(data.expiresAt) ||
         visit.serviceId !== input.serviceId.toLowerCase() ||
-        Date.parse(data.expiresAt) >= Date.parse(visit.startAt)
+        !precedes(data.expiresAt, visit.startAt)
       )
         throw new Error("Invalid test quote");
       return { ...visit, expiresAt: data.expiresAt };
