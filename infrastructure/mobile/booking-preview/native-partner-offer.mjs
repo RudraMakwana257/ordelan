@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import process from "node:process";
 import { URL } from "node:url";
+import { createFounderOfferJournal } from "./founder-offer-journal.mjs";
 import { createFounderQueueClient } from "./founder-queue-client.mjs";
 
 const [phase, operatorPath, customerPath, bookingId, output] =
@@ -52,10 +53,19 @@ if (phase === "prepare") {
   assert.equal(current.status, "REQUESTED");
   assert.equal(current.version, 1);
   const queue = createFounderQueueClient(operator);
-  const [request, ...others] = await queue.list();
+  const journal = createFounderOfferJournal(
+    output + ".founder-offer.json",
+    operator,
+  );
+  const saved = await journal.read();
+  const candidates = saved
+    ? [queue.restoreSelection(saved)]
+    : await queue.list();
+  const [request, ...others] = candidates;
   assert.equal(others.length, 0);
   assert.equal(request?.bookingId, bookingId);
   assert.equal(request.bookingVersion, current.version);
+  if (!saved) await journal.save(request);
   const created = await queue.offer(request.bookingId);
   assert.equal(created.bookingId, bookingId);
   assert.deepEqual(await queue.list(), []);

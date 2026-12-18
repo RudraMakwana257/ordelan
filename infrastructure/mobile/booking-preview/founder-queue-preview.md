@@ -12,12 +12,18 @@ in the fixture directory, start the loopback-only web preview:
 NODE_EXTRA_CA_CERTS="$FIXTURE_DIR/ca.pem" node infrastructure/mobile/booking-preview/run-founder-queue-preview.mjs "$FIXTURE_DIR/dispatch-operator-session.json"
 ```
 
-Open the printed loopback address on the same machine. The signed founder token
-stays in the preview server, not in browser HTML. Select a pending request and
+Run this command in a private terminal on the same trusted machine; the runner
+refuses a redirected terminal or a shared fixture directory. Open the printed
+loopback address and enter the separately printed username and one-run access
+code when prompted. The signed founder token stays in the preview server, not
+in browser HTML. Select a pending request and
 press **Send test offer** to use the existing intended-Partner dispatch route.
 The browser never supplies the Partner ID, version, or retry key. If the result
-is uncertain, retry the same request; a verified cutoff or availability conflict
-instead prompts a refresh. Sending an offer does not confirm the booking. The
+is uncertain, retry the same request. The preview remembers the selected booking
+and version in a private file inside the same disposable fixture, so restarting
+it does not turn an uncertain result into a blank list. No offer is sent on
+restart: the authenticated founder must press retry. A verified cutoff or
+availability conflict instead prompts a refresh. Sending an offer does not confirm the booking. The
 Customer confirmation still requires an accepted offer and committed reservation.
 
 For focused code checks:

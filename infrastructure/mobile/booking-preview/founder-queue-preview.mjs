@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { FounderOfferUnavailable } from "./founder-queue-client.mjs";
 
@@ -76,14 +76,20 @@ async function readForm(request) {
 }
 
 /** Loopback-only server. The client owns the signed founder token, not HTML. */
-export async function startFounderQueuePreview(client) {
+export async function startFounderQueuePreview(client, journal) {
   let origin;
-  let listed = [];
-  let pending = null;
+  const existing = await journal.read();
+  const resumed = existing ? client.restoreSelection(existing) : null;
+  let listed = resumed ? [resumed] : [];
+  let pending = resumed?.bookingId ?? null;
   let busy = false;
   const nonce = randomUUID();
+  const accessCode = randomBytes(32).toString("base64url");
+  const credential = Buffer.from(
+    "Basic " + Buffer.from("founder:" + accessCode).toString("base64"),
+  );
   const server = createServer((request, response) => {
-    const send = (status, body) => {
+    const send = (status, body, headers = {}) => {
       response.writeHead(status, {
         "Cache-Control": "no-store",
         "Content-Type": "text/html; charset=utf-8",
@@ -91,12 +97,28 @@ export async function startFounderQueuePreview(client) {
           "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
         "Referrer-Policy": "no-referrer",
         "X-Content-Type-Options": "nosniff",
+        ...headers,
       });
       response.end(body);
     };
     void (async () => {
       if (request.headers.host !== new URL(origin).host) {
         send(403, "Unexpected preview host.");
+        return;
+      }
+      const authorization = Buffer.from(request.headers.authorization ?? "");
+      if (
+        authorization.length !== credential.length ||
+        !timingSafeEqual(authorization, credential)
+      ) {
+        send(
+          401,
+          "Use the credentials printed by the private preview runner.",
+          {
+            "WWW-Authenticate":
+              'Basic realm="Ordelan test founder", charset="UTF-8"',
+          },
+        );
         return;
       }
       if (busy) {
@@ -157,20 +179,26 @@ export async function startFounderQueuePreview(client) {
       try {
         const form = await readForm(request);
         const id = form.get("bookingId");
+        const selected = listed.find((row) => row.bookingId === id);
         if (
           form.size !== 2 ||
           form.get("nonce") !== nonce ||
           !id ||
           !uuid.test(id) ||
           (pending && pending !== id) ||
-          !listed.some((row) => row.bookingId === id)
+          !selected
         ) {
           send(403, "Select a pending request from the local preview.");
           return;
         }
-        pending = id;
+        if (!pending) {
+          await journal.save(selected);
+          pending = id;
+        }
         try {
+          client.restoreSelection(selected);
           await client.offer(id);
+          await journal.clear();
           pending = null;
           listed = listed.filter((row) => row.bookingId !== id);
           send(
@@ -179,6 +207,7 @@ export async function startFounderQueuePreview(client) {
           );
         } catch (error) {
           if (error instanceof FounderOfferUnavailable) {
+            await journal.clear();
             pending = null;
             listed = listed.filter((row) => row.bookingId !== id);
             send(
@@ -207,5 +236,5 @@ export async function startFounderQueuePreview(client) {
     server.listen(0, "127.0.0.1", resolve);
   });
   origin = "http://127.0.0.1:" + server.address().port;
-  return { server, origin };
+  return { server, origin, accessCode };
 }

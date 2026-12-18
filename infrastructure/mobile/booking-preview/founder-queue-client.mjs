@@ -7,6 +7,29 @@ const time = (value) =>
   Number.isFinite(Date.parse(value)) &&
   new Date(value).toISOString() === value;
 
+function queueItem(row) {
+  if (
+    !row ||
+    typeof row.bookingId !== "string" ||
+    !uuid.test(row.bookingId) ||
+    !Number.isSafeInteger(row.bookingVersion) ||
+    row.bookingVersion < 1 ||
+    !time(row.startAt) ||
+    !time(row.endAt) ||
+    !time(row.confirmationDeadline) ||
+    row.confirmationDeadline >= row.startAt ||
+    row.startAt >= row.endAt
+  )
+    throw new Error("Invalid synthetic booking");
+  return {
+    bookingId: row.bookingId,
+    bookingVersion: row.bookingVersion,
+    startAt: row.startAt,
+    endAt: row.endAt,
+    confirmationDeadline: row.confirmationDeadline,
+  };
+}
+
 export class FounderOfferUnavailable extends Error {}
 
 export function createFounderQueueClient(
@@ -69,27 +92,10 @@ export function createFounderQueueClient(
       throw new Error("Invalid pending requests");
     const parsed = new Map();
     for (const row of rows) {
-      if (
-        !row ||
-        typeof row.bookingId !== "string" ||
-        !uuid.test(row.bookingId) ||
-        parsed.has(row.bookingId) ||
-        !Number.isSafeInteger(row.bookingVersion) ||
-        row.bookingVersion < 1 ||
-        !time(row.startAt) ||
-        !time(row.endAt) ||
-        !time(row.confirmationDeadline) ||
-        row.confirmationDeadline >= row.startAt ||
-        row.startAt >= row.endAt
-      )
-        throw new Error("Invalid synthetic booking");
-      parsed.set(row.bookingId, {
-        bookingId: row.bookingId,
-        bookingVersion: row.bookingVersion,
-        startAt: row.startAt,
-        endAt: row.endAt,
-        confirmationDeadline: row.confirmationDeadline,
-      });
+      const selected = queueItem(row);
+      if (parsed.has(selected.bookingId))
+        throw new Error("Duplicate synthetic booking");
+      parsed.set(selected.bookingId, selected);
     }
     if (revision !== current)
       throw new Error("Queue has already been refreshed");
@@ -124,5 +130,12 @@ export function createFounderQueueClient(
     return { offerId: reply.id, bookingId };
   }
 
-  return { list, offer };
+  // Only the private runner's journal may restore a prior explicit selection.
+  function restoreSelection(saved) {
+    const selected = queueItem(saved);
+    displayed.set(selected.bookingId, selected);
+    return { ...selected };
+  }
+
+  return { list, offer, restoreSelection };
 }
