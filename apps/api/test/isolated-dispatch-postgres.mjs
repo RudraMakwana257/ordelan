@@ -31,7 +31,7 @@ function disposable(value, expectedRole) {
   return url;
 }
 
-test("disposable PostgreSQL commits only one acceptance and preserves the original receipt", async (t) => {
+test("disposable PostgreSQL commits one acceptance and releases only its pending admission", async (t) => {
   assert.equal(process.env.ORDELAN_RUN_DISPOSABLE_DISPATCH, "yes");
   const migratorUrl = disposable(
     process.env.DATABASE_MIGRATION_URL,
@@ -65,6 +65,7 @@ test("disposable PostgreSQL commits only one acceptance and preserves the origin
     ),
   );
   const { serviceId, slotId } = fixture;
+  const nextSlotId = randomUUID();
   const [customerId, adminId, partnerId, otherId, guardId] = Array.from(
     { length: 5 },
     () => randomUUID(),
@@ -76,6 +77,12 @@ test("disposable PostgreSQL commits only one acceptance and preserves the origin
       "ordelan:isolated-booking-simulator-host",
     ]);
     await setup.query("SET LOCAL ordelan.synthetic_dispatch_fixture = 'on'");
+    const baseline = await setup.query(
+      `SELECT has_table_privilege(
+         'ordelan_runtime', 'ordelan.staging_admission_records', 'DELETE'
+       ) AS can_release`,
+    );
+    assert.equal(baseline.rows[0].can_release, false);
     await setup.query(schema);
     await setup.query(
       "INSERT INTO ordelan.users (id, status) SELECT i, 'active' FROM unnest($1::uuid[]) AS i",
@@ -91,6 +98,14 @@ test("disposable PostgreSQL commits only one acceptance and preserves the origin
        VALUES ($1, $2, $3, now() + interval '60 min', now() + interval '90 min',
                now() + interval '30 min', $4, 300)`,
       [slotId, serviceId, guardId, fixture.pricePaise],
+    );
+    await setup.query(
+      `INSERT INTO ordelan.staging_visit_slots
+         (id, service_id, guard_id, start_at, end_at, confirmation_deadline, price_paise, quote_ttl_seconds)
+       SELECT $1, service_id, guard_id, start_at + interval '60 min',
+              end_at + interval '60 min', confirmation_deadline, price_paise, quote_ttl_seconds
+       FROM ordelan.staging_visit_slots WHERE id = $2`,
+      [nextSlotId, slotId],
     );
     await setup.query("COMMIT");
   } catch (error) {
@@ -284,6 +299,13 @@ test("disposable PostgreSQL commits only one acceptance and preserves the origin
   assert.equal(receipt.status, "REQUESTED");
   assert.equal(receipt.version, 1);
   const bookingId = receipt.id;
+  const nextQuote = await mobile.quote({ serviceId, slotId: nextSlotId });
+  const nextInput = { quoteId: nextQuote.id, quoteVersion: nextQuote.version };
+  const nextKey = "next-customer-request";
+  assert.equal(
+    (await call(0, "POST", "/v1/bookings", 409, nextInput, nextKey)).error.code,
+    "ADMISSION_FULL",
+  );
   const offerInput = {
     bookingId,
     partnerId,
@@ -346,8 +368,17 @@ test("disposable PostgreSQL commits only one acceptance and preserves the origin
   await assert.rejects(dispatch.accept(partnerId, accept), { code: "23505" });
   const rollback = await setup.query(`SELECT
     (SELECT count(*)::int FROM ordelan.synthetic_dispatch_reservations) AS reservations,
-    (SELECT count(*)::int FROM ordelan.synthetic_dispatch_commands WHERE operation = 'accept') AS accepts`);
-  assert.deepEqual(rollback.rows[0], { reservations: 0, accepts: 0 });
+    (SELECT count(*)::int FROM ordelan.synthetic_dispatch_commands WHERE operation = 'accept') AS accepts,
+    (SELECT count(*)::int FROM ordelan.staging_admission_records) AS admissions`);
+  assert.deepEqual(rollback.rows[0], {
+    reservations: 0,
+    accepts: 0,
+    admissions: 1,
+  });
+  assert.equal(
+    (await call(0, "POST", "/v1/bookings", 409, nextInput, nextKey)).error.code,
+    "ADMISSION_FULL",
+  );
   assert.equal((await dispatch.list(partnerId)).offers.length, 1);
   assert.deepEqual(await call(0, "GET", ownerUrl, 200), receipt);
   await setup.query(
@@ -381,6 +412,11 @@ test("disposable PostgreSQL commits only one acceptance and preserves the origin
     // A separate owned read sees only the historical REQUESTED snapshot while
     // the reservation, journal and event have been written but not committed.
     assert.deepEqual(await mobile.read(bookingId), receipt);
+    const pending = await setup.query(
+      "SELECT booking_id FROM ordelan.staging_admission_records WHERE guard_id = $1",
+      [guardId],
+    );
+    assert.deepEqual(pending.rows, [{ booking_id: bookingId }]);
   } finally {
     release.resolve();
   }
@@ -434,8 +470,24 @@ test("disposable PostgreSQL commits only one acceptance and preserves the origin
   assert.deepEqual(durable.rows[0], {
     offers: 1,
     commands: 2,
-    admissions: 1,
+    admissions: 0,
     reservations: 1,
     sequences: [1, 2],
   });
+  const nextReceipt = await call(
+    0,
+    "POST",
+    "/v1/bookings",
+    201,
+    nextInput,
+    nextKey,
+  );
+  assert.notEqual(nextReceipt.id, bookingId);
+  assert.equal(nextReceipt.status, "REQUESTED");
+  assert.deepEqual(await dispatch.accept(partnerId, accept), settled);
+  const remaining = await setup.query(
+    "SELECT booking_id FROM ordelan.staging_admission_records WHERE guard_id = $1",
+    [guardId],
+  );
+  assert.deepEqual(remaining.rows, [{ booking_id: nextReceipt.id }]);
 });

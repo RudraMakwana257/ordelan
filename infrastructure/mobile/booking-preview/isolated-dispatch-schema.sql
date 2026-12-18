@@ -52,3 +52,5 @@ REVOKE ALL ON ordelan.synthetic_dispatch_offers, ordelan.synthetic_dispatch_rese
 GRANT SELECT, INSERT ON ordelan.synthetic_dispatch_offers, ordelan.synthetic_dispatch_reservations,
   ordelan.synthetic_dispatch_commands TO ordelan_runtime;
 GRANT UPDATE (offer_id) ON ordelan.synthetic_dispatch_commands TO ordelan_runtime;
+-- Available only in this disposable database for acceptance's guarded release.
+GRANT DELETE ON ordelan.staging_admission_records TO ordelan_runtime;
