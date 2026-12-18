@@ -1,0 +1,263 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { URL } from "node:url";
+import { createOfferClient } from "./offer-client.ts";
+import { createOfferFlow } from "./offer-flow.ts";
+import { createOneTimeSessionReader } from "./offer-session.ts";
+
+const options = {
+  origin: "https://127.0.0.1:18443",
+  bearer: "signed.test.fixture",
+  serviceId: "10000000-0000-4000-8000-000000000001",
+};
+const offer = {
+  id: "21000000-0000-4000-8000-000000000001",
+  bookingId: "32000000-0000-4000-8000-000000000001",
+  serviceId: options.serviceId,
+  version: 1,
+  status: "OPEN",
+  expiresAt: "2030-01-02T03:30:00Z",
+  startAt: "2030-01-02T04:30:00Z",
+  endAt: "2030-01-02T05:00:00Z",
+};
+const receipt = {
+  id: offer.id,
+  bookingId: offer.bookingId,
+  version: 2,
+  status: "ACCEPTED",
+  acceptedAt: "2030-01-02T03:10:00Z",
+};
+const error = (code, status) =>
+  globalThis.Response.json({ error: { code } }, { status });
+const key = "test-acceptance-generation";
+
+test("only explicit same-key retry can resolve a lost acceptance response", async () => {
+  let acceptCalls = 0;
+  const states = [];
+  const history = [];
+  let resume;
+  const first = new Promise((_, reject) => {
+    resume = reject;
+  });
+  const api = createOfferClient(options, async (url, init) => {
+    history.push({ url, init });
+    if (init.method === "GET")
+      return globalThis.Response.json({ offers: [offer] });
+    return ++acceptCalls === 1 ? first : globalThis.Response.json(receipt);
+  });
+  const flow = createOfferFlow(api, key, (state) => states.push(state));
+  await flow.refresh();
+  assert.equal(states.at(-1).kind, "open");
+  const sending = flow.submit();
+  await flow.submit(); // Synchronous lock prevents a double submit.
+  assert.equal(acceptCalls, 1);
+  resume(new Error("Lost response"));
+  await sending;
+  assert.equal(states.at(-1).kind, "uncertain");
+  await flow.refresh();
+  assert.equal(
+    history.length,
+    2,
+    "An empty/list refresh cannot replace ambiguity",
+  );
+  await flow.submit();
+  assert.deepEqual(states.at(-1), { kind: "accepted", offer, receipt });
+  assert.equal(history.length, 3);
+  const [firstWrite, secondWrite] = history.slice(1);
+  assert.equal(
+    firstWrite.url,
+    options.origin + "/v1/offers/" + offer.id + "/accept",
+  );
+  assert.equal(firstWrite.url, secondWrite.url);
+  assert.equal(
+    firstWrite.init.headers["Idempotency-Key"],
+    secondWrite.init.headers["Idempotency-Key"],
+  );
+  assert.deepEqual(JSON.parse(secondWrite.init.body), { offerVersion: 1 });
+  assert.equal(firstWrite.init.credentials, "omit");
+  assert.equal(firstWrite.init.redirect, "error");
+  assert.equal(
+    firstWrite.init.headers.Authorization,
+    "Bearer " + options.bearer,
+  );
+  await flow.submit();
+  assert.equal(acceptCalls, 2);
+});
+
+test("empty, denied, invalid and unavailable inboxes never accept", async () => {
+  const cases = [
+    [globalThis.Response.json({ offers: [] }), "empty"],
+    [error("FORBIDDEN", 403), "denied"],
+    [error("SERVICE_UNAVAILABLE", 503), "unavailable"],
+    [
+      globalThis.Response.json({
+        offers: [{ ...offer, serviceId: receipt.id }],
+      }),
+      "unavailable",
+    ],
+    [globalThis.Response.json({ offers: [offer, offer] }), "unavailable"],
+  ];
+  for (const [response, expected] of cases) {
+    const states = [];
+    let calls = 0;
+    const flow = createOfferFlow(
+      createOfferClient(options, async () => {
+        ++calls;
+        return response;
+      }),
+      key,
+      (state) => states.push(state.kind),
+    );
+    await flow.refresh();
+    await flow.submit();
+    assert.deepEqual(states, ["loading", expected]);
+    assert.equal(calls, 1);
+  }
+});
+
+test("a mismatched receipt stays uncertain; a definitive offer conflict is not acceptance", async () => {
+  const responses = [
+    globalThis.Response.json({ offers: [offer] }),
+    globalThis.Response.json({ ...receipt, bookingId: offer.id }),
+    error("OFFER_CONFLICT", 409),
+  ];
+  const states = [];
+  const api = createOfferClient(options, async () => responses.shift());
+  const flow = createOfferFlow(api, key, (state) => states.push(state.kind));
+  await flow.refresh();
+  await flow.submit();
+  await flow.submit();
+  assert.deepEqual(states, [
+    "loading",
+    "open",
+    "sending",
+    "uncertain",
+    "sending",
+    "closed",
+  ]);
+});
+
+test("stock entry cannot reach the preview and the preview rejects external origins", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const manifest = JSON.parse(
+    await readFile(new URL("../package.json", import.meta.url)),
+  );
+  const source = await readFile(
+    new URL("../app/index.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.equal(manifest.main, "app/index.tsx");
+  assert.doesNotMatch(source, /test-preview|offer-screen/);
+  for (const origin of [
+    "http://127.0.0.1:18443",
+    "https://example.com",
+    "https://127.0.0.1:18443/other",
+    "https://user@127.0.0.1:18443",
+  ]) {
+    assert.throws(
+      () =>
+        createOfferClient({ ...options, origin }, () => {
+          assert.fail("Invalid fixture must not issue any HTTP request");
+        }),
+      /disposable Partner session/,
+    );
+  }
+});
+
+test("invalid calendar timestamps cannot open a test offer", async () => {
+  const marchOffer = {
+    ...offer,
+    expiresAt: "2030-03-03T03:30:00Z",
+    startAt: "2030-03-03T04:30:00Z",
+    endAt: "2030-03-05T05:00:00Z",
+  };
+  for (const [field, malformed] of [
+    ["expiresAt", "2030-02-30T03:30:00Z"],
+    ["startAt", "2030-03-03T24:00:00Z"],
+    ["endAt", "2030-03-03T24:00:00Z"],
+  ]) {
+    const client = createOfferClient(options, async () =>
+      globalThis.Response.json({
+        offers: [{ ...marchOffer, [field]: malformed }],
+      }),
+    );
+    await assert.rejects(client.list(), /Invalid synthetic test offer/, field);
+  }
+});
+
+test("an invalid acceptance time stays uncertain; a valid leap-day retry can confirm", async () => {
+  const leapOffer = {
+    ...offer,
+    expiresAt: "2032-02-29T03:30:00Z",
+    startAt: "2032-02-29T04:30:00Z",
+    endAt: "2032-02-29T05:00:00Z",
+  };
+  const valid = { ...receipt, acceptedAt: "2032-02-29T03:10:00.123456Z" };
+  let writes = 0;
+  const client = createOfferClient(options, async (_url, init) =>
+    globalThis.Response.json(
+      init.method === "GET"
+        ? { offers: [leapOffer] }
+        : ++writes === 1
+          ? { ...receipt, acceptedAt: "2030-02-29T03:10:00Z" }
+          : valid,
+    ),
+  );
+  const states = [];
+  const flow = createOfferFlow(client, key, (state) => states.push(state));
+  await flow.refresh();
+  await flow.submit();
+  assert.equal(states.at(-1).kind, "uncertain");
+  assert.equal(writes, 1);
+  await flow.submit();
+  assert.deepEqual(states.at(-1), {
+    kind: "accepted",
+    offer: leapOffer,
+    receipt: valid,
+  });
+  assert.equal(writes, 2);
+});
+
+test("consume the fixture before exposure and never reload it across processes", async () => {
+  let stored = "synthetic session";
+  let consumes = 0;
+  let releaseRemoval;
+  const removal = new Promise((resolve) => {
+    releaseRemoval = resolve;
+  });
+  const reader = () =>
+    createOneTimeSessionReader(
+      async () => stored,
+      async () => {
+        consumes++;
+        await removal;
+        stored = null;
+      },
+    );
+  const read = reader();
+  const pending = read();
+  let exposed = false;
+  void pending.then(() => {
+    exposed = true;
+  });
+  assert.equal(read(), pending);
+  await Promise.resolve();
+  assert.equal(consumes, 1);
+  assert.equal(exposed, false);
+  releaseRemoval();
+  assert.equal(await pending, "synthetic session");
+  await assert.rejects(reader()(), /No disposable Partner session/);
+  assert.equal(consumes, 1);
+});
+
+test("a failed fixture removal never exposes a session", async () => {
+  const read = createOneTimeSessionReader(
+    async () => "synthetic session",
+    async () => {
+      throw new Error("fixture removal failed");
+    },
+  );
+  const first = read();
+  await assert.rejects(first, /fixture removal failed/);
+  assert.equal(read(), first);
+});
