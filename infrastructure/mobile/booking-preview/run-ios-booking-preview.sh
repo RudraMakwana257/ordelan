@@ -23,6 +23,12 @@ fixture_mode=--disposable-simulator-fixture
 if [[ "${ORDELAN_ENABLE_SYNTHETIC_DISPATCH:-}" = yes ]]; then
   fixture_mode=--disposable-simulator-dispatch-fixture
 fi
+partner_ui=false
+if [[ "${ORDELAN_ENABLE_PARTNER_OFFER_UI:-}" = yes ]]; then
+  test "$fixture_mode" = --disposable-simulator-dispatch-fixture
+  partner_ui=true
+  source "$SUPPORT_DIR/native-partner-runner.sh"
+fi
 report_failed_fixture_counts() {
   local counts
   if counts=$(PGCONNECT_TIMEOUT=3 PGOPTIONS='-c statement_timeout=3000 -c default_transaction_read_only=on' \
@@ -51,6 +57,10 @@ cleanup() {
   fi
   "$PG_BIN/pg_ctl" -D "$d/db" -m fast -w stop >/dev/null 2>&1 || true
   cp "$d/app-package.json" "$root/apps/customer-mobile/package.json" 2>/dev/null || true
+  if [[ "$partner_ui" = true && -f "$d/partner-package.json" ]]; then
+    cp "$d/partner-package.json" "$root/apps/partner-mobile/package.json" 2>/dev/null || true
+    rm -rf "$root/apps/partner-mobile/ios" || true
+  fi
   rm -f "$root/apps/customer-mobile/app/native-booking-fixture.local.tsx" "$root/apps/api/scripts/isolated-booking-host.mjs"
   if [[ -f "$d/host.log" ]]; then
     grep -E '^fixture-http: (quote|request|read) [0-9]{3}$' "$d/host.log" || true
@@ -87,14 +97,30 @@ bundle=in.ordelan.local.customer
 app="$d/build/Build/Products/Debug-iphonesimulator/Ordelan.app"
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = "$bundle"
 xcrun simctl install "$device" "$app"
-(cd apps/customer-mobile; exec pnpm exec expo start --localhost --port 8081) >"$d/metro.log" 2>&1 &
-metro=$!
-for _ in $(seq 1 60); do
-  if curl -fsS http://127.0.0.1:8081/status 2>/dev/null | grep -q 'packager-status:running'; then break; fi
-  kill -0 "$metro"
-  sleep 1
-done
-curl -fsS http://127.0.0.1:8081/status | grep -q 'packager-status:running'
+start_preview_metro() {
+  local directory=$1
+  (cd "$directory"; exec node node_modules/expo/bin/cli start --localhost --port 8081) >"$d/metro.log" 2>&1 &
+  metro=$!
+  for _ in $(seq 1 60); do
+    if curl -fsS http://127.0.0.1:8081/status 2>/dev/null | grep -q 'packager-status:running'; then break; fi
+    kill -0 "$metro"
+    sleep 1
+  done
+  curl -fsS http://127.0.0.1:8081/status | grep -q 'packager-status:running'
+}
+stop_preview_metro() {
+  kill "$metro" 2>/dev/null || true
+  wait "$metro" 2>/dev/null || true
+  metro=
+  # Metro must release the fixed debug port before the other app can use it.
+  for _ in $(seq 1 15); do
+    if ! curl -fsS http://127.0.0.1:8081/status >/dev/null 2>&1; then return; fi
+    sleep 1
+  done
+  return 1
+}
+if [[ "$partner_ui" = true ]]; then prepare_native_partner; fi
+start_preview_metro apps/customer-mobile
 
 # Trust an ephemeral root only on the new simulator. Keep ATS and hostname checks.
 cat > "$d/ca.conf" <<'OPENSSL'
@@ -186,7 +212,12 @@ test "$(unique_booking_id)" = "$original_id"
 printf 'Installed Customer quote, committed response loss, relaunch, same-ID replay and status passed at %s\n' "$SOURCE_SHA"
 
 if [[ "$fixture_mode" = --disposable-simulator-dispatch-fixture ]]; then
-  NODE_EXTRA_CA_CERTS="$d/ca.pem" node "$SUPPORT_DIR/assign-known-synthetic-booking.mjs"     "$d/dispatch-operator-session.json" "$original_id"
+  if [[ "$partner_ui" = true ]]; then
+    run_native_partner "$original_id"
+  else
+    NODE_EXTRA_CA_CERTS="$d/ca.pem" node "$SUPPORT_DIR/assign-known-synthetic-booking.mjs" \
+      "$d/dispatch-operator-session.json" "$original_id"
+  fi
   provision
   phase testRelaunchShowsCommittedAssignment
   assigned_id=$("$PG_BIN/psql" -X -At -v ON_ERROR_STOP=1 <<'SQL'
