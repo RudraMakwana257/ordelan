@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from "pg";
 import { appendOutboxEvent } from "../outbox/append-event.js";
 import {
   checkStagingCapacity,
+  checkSyntheticPartnerCapacity,
   lockStagingAdmission,
   recordStagingAdmission,
 } from "./staging-admission.js";
@@ -25,6 +26,7 @@ type VisitRow = {
 type QuoteRow = VisitRow & { expires_at: Date };
 type BookingRow = VisitRow & { confirmation_deadline: Date };
 type KeyRow = { request_hash: string; booking_id: string | null };
+type SyntheticDispatchScope = Readonly<{ guardId: string; partnerId: string }>;
 
 function visit(row: VisitRow) {
   return {
@@ -47,7 +49,10 @@ function requested(row: BookingRow): RequestedBookingView {
 }
 
 export class PostgresStagingBooking extends StagingBookingPort {
-  constructor(private readonly pool: Pool) {
+  constructor(
+    private readonly pool: Pool,
+    private readonly syntheticDispatch?: SyntheticDispatchScope,
+  ) {
     super();
   }
 
@@ -183,6 +188,9 @@ export class PostgresStagingBooking extends StagingBookingPort {
     const slot = candidate.rows[0];
     if (!slot) throw new BookingFailure("NOT_FOUND");
 
+    const dispatch = this.syntheticDispatch;
+    if (dispatch && dispatch.guardId !== slot.guard_id)
+      throw new BookingFailure("SLOT_UNAVAILABLE");
     const capacity = await lockStagingAdmission(db, slot.guard_id);
     const eligibility = await db.query<{
       now: Date;
@@ -201,6 +209,13 @@ export class PostgresStagingBooking extends StagingBookingPort {
     if (slot.confirmation_deadline <= state.now)
       throw new BookingFailure("SLOT_UNAVAILABLE");
     await checkStagingCapacity(db, slot.guard_id, capacity, state.now);
+    if (dispatch)
+      await checkSyntheticPartnerCapacity(
+        db,
+        input.quoteId,
+        customer,
+        dispatch.partnerId,
+      );
 
     const id = randomUUID();
     const output = await db.query<BookingRow>(
