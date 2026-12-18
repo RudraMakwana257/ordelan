@@ -5,6 +5,7 @@ import { IsolatedStagingDispatch } from "../dist/booking/isolated-staging-dispat
 const booking = {
   bookingId: "booking",
   slotId: "slot",
+  guardId: "guard",
   version: 1,
   status: "REQUESTED",
   cutoff: new Date("2030-01-01T10:00:00Z"),

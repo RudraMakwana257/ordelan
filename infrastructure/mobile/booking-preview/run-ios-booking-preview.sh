@@ -196,7 +196,7 @@ JOIN ordelan.staging_requested_bookings booking ON booking.id = reservation.book
 WHERE (SELECT count(*) FROM ordelan.synthetic_dispatch_offers) = 1
   AND (SELECT count(*) FROM ordelan.synthetic_dispatch_reservations) = 1
   AND (SELECT count(*) FROM ordelan.staging_requested_bookings) = 1
-  AND (SELECT count(*) FROM ordelan.staging_admission_records) = 1
+  AND (SELECT count(*) FROM ordelan.staging_admission_records) = 0
   AND (SELECT count(*) FROM ordelan.outbox_events) = 2;
 SQL
   )

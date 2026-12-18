@@ -13,6 +13,7 @@ type Scope = Readonly<{ adminId: string; partnerId: string; slotId: string }>;
 export type Candidate = Readonly<{
   bookingId: string;
   slotId: string;
+  guardId: string;
   version: number;
   status: "REQUESTED" | "ASSIGNED";
   cutoff: Date;

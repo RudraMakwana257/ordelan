@@ -126,14 +126,30 @@ final class SafetyHelpUITests: XCTestCase {
         let trigger = app.buttons["safety-help-trigger"]
         let englishTitle = "Urgent safety help"
         let hindiTitle = "सुरक्षा के लिए तुरंत मदद"
-        let persistedHindi = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == true AND label == %@", hindiTitle),
-            object: trigger
+        // The previous test may have saved Hindi. A slow lookup is not evidence
+        // of English. Wait for a supported label after revealing the trigger.
+        XCTAssertTrue(trigger.waitForExistence(timeout: 15))
+        scrollTo(in: app) { trigger.isHittable }
+        guard trigger.isHittable else {
+            XCTFail("The Safety Help trigger must be reachable at maximum text size")
+            return
+        }
+        let supportedTitle = NSPredicate(
+            format: "exists == true AND (label == %@ OR label == %@)", englishTitle, hindiTitle
         )
-        let startsInHindi = XCTWaiter.wait(for: [persistedHindi], timeout: 5) == .completed
-        openPanel(in: app, title: startsInHindi ? hindiTitle : englishTitle)
-
-        if !startsInHindi { selectHindi(in: app) }
+        let initialTitle = XCTNSPredicateExpectation(predicate: supportedTitle, object: trigger)
+        guard XCTWaiter.wait(for: [initialTitle], timeout: 15) == .completed else {
+            XCTFail("Expected the English or Hindi Safety Help trigger before opening")
+            return
+        }
+        trigger.tap()
+        let heading = app.staticTexts["safety-help-panel-heading"]
+        let openHeading = XCTNSPredicateExpectation(predicate: supportedTitle, object: heading)
+        guard XCTWaiter.wait(for: [openHeading], timeout: 10) == .completed else {
+            XCTFail("Expected the English or Hindi Safety Help panel after opening")
+            return
+        }
+        if heading.label != hindiTitle { selectHindi(in: app) }
 
         let language = app.staticTexts["safety-help-language-heading"]
         scrollTo(in: app) { isWithinViewport(language, in: app) }
