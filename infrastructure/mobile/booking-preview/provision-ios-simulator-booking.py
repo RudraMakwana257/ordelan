@@ -10,9 +10,11 @@ from urllib.parse import urlsplit
 SESSION_KEY = "ordelan:ci:one-time-booking-session"
 PERSISTENCE_FOLDER = "RCTAsyncLocalStorage_V1"
 BOOKING_TEST_BUNDLE = "in.ordelan.local.customer"
+PARTNER_TEST_BUNDLE = "in.ordelan.local.partner"
+PARTNER_SESSION_KEY = "ordelan:ci:one-time-partner-offer-session"
 
 
-def provision(fixture_path: Path, container: Path) -> None:
+def provision(fixture_path: Path, container: Path, partner: bool = False) -> None:
     if not container.is_dir():
         raise ValueError("Expected an installed simulator app data container")
     if str(container.resolve()).find("/CoreSimulator/Devices/") == -1:
@@ -27,18 +29,19 @@ def provision(fixture_path: Path, container: Path) -> None:
         raise ValueError("Invalid loopback fixture origin")
     if not re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", fixture["bearer"]):
         raise ValueError("Required a short-lived signed test session")
-    fixture["loseFirstResponse"] = True
+    if not partner:
+        fixture["loseFirstResponse"] = True
     seed = json.dumps(fixture, separators=(",", ":"))
     if len(seed) > 1024 or not seed.isascii():
         raise ValueError("Test session must fit an inline AsyncStorage value")
     folder = (container / "Library" / "Application Support" /
-              BOOKING_TEST_BUNDLE / PERSISTENCE_FOLDER)
+              (PARTNER_TEST_BUNDLE if partner else BOOKING_TEST_BUNDLE) / PERSISTENCE_FOLDER)
     folder.mkdir(parents=True, exist_ok=True)
     manifest = folder / "manifest.json"
     values = json.loads(manifest.read_text()) if manifest.exists() else {}
     if not isinstance(values, dict):
         raise ValueError("Existing test storage is not an AsyncStorage manifest")
-    values[SESSION_KEY] = seed
+    values[PARTNER_SESSION_KEY if partner else SESSION_KEY] = seed
     fd, pending = tempfile.mkstemp(dir=folder, prefix=".booking-fixture.")
     try:
         with os.fdopen(fd, "w") as output:
@@ -52,5 +55,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("private_session", type=Path)
     parser.add_argument("disposable_simulator_container", type=Path)
+    parser.add_argument("--partner", action="store_true")
     args = parser.parse_args()
-    provision(args.private_session, args.disposable_simulator_container)
+    provision(args.private_session, args.disposable_simulator_container, args.partner)

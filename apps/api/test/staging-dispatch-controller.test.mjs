@@ -7,6 +7,8 @@ import { NestFactory } from "@nestjs/core";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { AuthModule } from "../dist/auth/auth.module.js";
+import { FounderQueuePort } from "../dist/booking/isolated-founder-queue.js";
+import { StagingFounderQueueController } from "../dist/booking/staging-founder-queue.controller.js";
 import { StagingDispatchController } from "../dist/booking/staging-dispatch.controller.js";
 import {
   DispatchFailure,
@@ -23,13 +25,13 @@ test("isolated dispatch HTTP passes only verified actors to the dispatch port", 
     use: "sig",
   };
   const users = Object.fromEntries(
-    ["admin", "partner", "other", "customer"].map((role) => [
+    ["admin", "otherAdmin", "partner", "other", "customer"].map((role) => [
       role,
       {
         userId: randomUUID(),
         subject: randomUUID(),
         sessionId: randomUUID(),
-        roles: [role === "other" ? "partner" : role],
+        roles: [{ other: "partner", otherAdmin: "admin" }[role] ?? role],
       },
     ]),
   );
@@ -85,6 +87,21 @@ test("isolated dispatch HTTP passes only verified actors to the dispatch port", 
       };
     },
   };
+  const queueItem = {
+    bookingId,
+    bookingVersion: 1,
+    startAt: "2030-01-01T04:30:00Z",
+    endAt: "2030-01-01T05:00:00Z",
+    confirmationDeadline: "2030-01-01T03:30:00Z",
+  };
+  const queue = {
+    async list(actorId) {
+      if (actorId !== users.admin.userId)
+        throw new DispatchFailure("FORBIDDEN");
+      calls.push(["queue", actorId]);
+      return { requests: [queueItem] };
+    },
+  };
   class FixtureModule {}
   Module({
     imports: [
@@ -105,8 +122,11 @@ test("isolated dispatch HTTP passes only verified actors to the dispatch port", 
           new globalThis.Response(JSON.stringify({ keys: [publicJwk] })),
       }),
     ],
-    controllers: [StagingDispatchController],
-    providers: [{ provide: StagingDispatchPort, useValue: port }],
+    controllers: [StagingDispatchController, StagingFounderQueueController],
+    providers: [
+      { provide: StagingDispatchPort, useValue: port },
+      { provide: FounderQueuePort, useValue: queue },
+    ],
   })(FixtureModule);
   const adapter = new FastifyAdapter();
   const app = await NestFactory.create(FixtureModule, adapter, {
@@ -145,7 +165,32 @@ test("isolated dispatch HTTP passes only verified actors to the dispatch port", 
     ).statusCode,
     400,
   );
+  const queueUrl = "/v1/admin/bookings/pending";
+  assert.equal((await send(queueUrl, "GET")).statusCode, 401);
+  assert.equal(
+    (await send(queueUrl, "GET", await headers("admin"))).statusCode,
+    403,
+  );
+  assert.equal(
+    (await send(queueUrl, "GET", await headers("partner", "aal2"))).statusCode,
+    403,
+  );
+  assert.equal(
+    (await send(queueUrl, "GET", await headers("otherAdmin", "aal2")))
+      .statusCode,
+    403,
+  );
+  const founderHeaders = await headers("admin", "aal2");
+  assert.equal(
+    (await send(queueUrl + "?slotId=other", "GET", founderHeaders)).statusCode,
+    400,
+  );
   assert.deepEqual(calls, []);
+  const pending = await send(queueUrl, "GET", founderHeaders);
+  assert.equal(pending.statusCode, 200);
+  assert.equal(pending.headers["cache-control"], "no-store");
+  assert.deepEqual(pending.json(), { requests: [queueItem] });
+  assert.deepEqual(calls.pop(), ["queue", users.admin.userId]);
   assert.equal(
     (await send(createUrl, "POST", await headers("admin", "aal2"), input))
       .statusCode,

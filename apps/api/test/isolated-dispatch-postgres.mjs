@@ -31,7 +31,7 @@ function disposable(value, expectedRole) {
   return url;
 }
 
-test("disposable PostgreSQL commits one acceptance and releases only its pending admission", async (t) => {
+test("disposable PostgreSQL releases pending capacity on assignment and blocks overlapping admission", async (t) => {
   assert.equal(process.env.ORDELAN_RUN_DISPOSABLE_DISPATCH, "yes");
   const migratorUrl = disposable(
     process.env.DATABASE_MIGRATION_URL,
@@ -65,6 +65,7 @@ test("disposable PostgreSQL commits one acceptance and releases only its pending
     ),
   );
   const { serviceId, slotId } = fixture;
+  const overlapSlotId = randomUUID();
   const nextSlotId = randomUUID();
   const [customerId, adminId, partnerId, otherId, guardId] = Array.from(
     { length: 5 },
@@ -102,10 +103,12 @@ test("disposable PostgreSQL commits one acceptance and releases only its pending
     await setup.query(
       `INSERT INTO ordelan.staging_visit_slots
          (id, service_id, guard_id, start_at, end_at, confirmation_deadline, price_paise, quote_ttl_seconds)
-       SELECT $1, service_id, guard_id, start_at + interval '60 min',
-              end_at + interval '60 min', confirmation_deadline, price_paise, quote_ttl_seconds
-       FROM ordelan.staging_visit_slots WHERE id = $2`,
-      [nextSlotId, slotId],
+       SELECT extra.id, slot.service_id, slot.guard_id, slot.start_at + extra.shift,
+              slot.end_at + extra.shift, slot.confirmation_deadline, slot.price_paise, slot.quote_ttl_seconds
+       FROM ordelan.staging_visit_slots slot
+       CROSS JOIN (VALUES ($1::uuid, interval '15 min'), ($2::uuid, interval '30 min')) AS extra(id, shift)
+       WHERE slot.id = $3`,
+      [overlapSlotId, nextSlotId, slotId],
     );
     await setup.query("COMMIT");
   } catch (error) {
@@ -124,7 +127,7 @@ test("disposable PostgreSQL commits one acceptance and releases only its pending
     command_finish: true,
     hash_write: false,
   });
-  const bookings = new PostgresStagingBooking(pool);
+  const bookings = new PostgresStagingBooking(pool, { guardId, partnerId });
 
   const store = new PostgresIsolatedDispatch(pool, customerId);
   const communication = new IsolatedBookingDispatchRead(
@@ -299,7 +302,9 @@ test("disposable PostgreSQL commits one acceptance and releases only its pending
   assert.equal(receipt.status, "REQUESTED");
   assert.equal(receipt.version, 1);
   const bookingId = receipt.id;
+  const overlapQuote = await mobile.quote({ serviceId, slotId: overlapSlotId });
   const nextQuote = await mobile.quote({ serviceId, slotId: nextSlotId });
+  assert.equal(nextQuote.startAt, receipt.endAt);
   const nextInput = { quoteId: nextQuote.id, quoteVersion: nextQuote.version };
   const nextKey = "next-customer-request";
   assert.equal(
@@ -456,8 +461,19 @@ test("disposable PostgreSQL commits one acceptance and releases only its pending
     version: 2,
   });
   await call(3, "GET", ownerUrl, 404);
+  const overlap = await call(
+    0,
+    "POST",
+    "/v1/bookings",
+    409,
+    { quoteId: overlapQuote.id, quoteVersion: overlapQuote.version },
+    "overlapping-customer-request",
+  );
+  assert.equal(overlap.error.code, "SLOT_UNAVAILABLE");
   const durable = await setup.query(
     `SELECT
+    (SELECT count(*)::int FROM ordelan.staging_requested_bookings) AS bookings,
+    (SELECT count(*)::int FROM ordelan.staging_booking_request_keys) AS claims,
     (SELECT count(*)::int FROM ordelan.synthetic_dispatch_offers) AS offers,
     (SELECT count(*)::int FROM ordelan.synthetic_dispatch_commands) AS commands,
     (SELECT count(*)::int FROM ordelan.staging_admission_records) AS admissions,
@@ -468,6 +484,8 @@ test("disposable PostgreSQL commits one acceptance and releases only its pending
     [bookingId, partnerId],
   );
   assert.deepEqual(durable.rows[0], {
+    bookings: 1,
+    claims: 1,
     offers: 1,
     commands: 2,
     admissions: 0,

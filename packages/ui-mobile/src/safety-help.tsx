@@ -91,6 +91,7 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
     return (
       <Pressable
         ref={triggerRef}
+        testID="safety-help-trigger"
         accessibilityLanguage={locale}
         accessibilityRole="button"
         onLayout={() => focusWhenLaidOut("trigger", triggerRef.current)}
@@ -110,6 +111,7 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
     <View style={styles.panel}>
       <Text
         ref={headingRef}
+        testID="safety-help-panel-heading"
         accessible
         accessibilityLanguage={locale}
         accessibilityRole="header"
@@ -185,6 +187,7 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
         </Text>
       )}
       <Pressable
+        testID="safety-help-back"
         accessibilityLanguage={locale}
         accessibilityRole="button"
         onPress={closePanel}
