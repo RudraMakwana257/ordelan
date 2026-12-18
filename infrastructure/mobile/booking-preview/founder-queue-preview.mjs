@@ -1,0 +1,211 @@
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { FounderOfferUnavailable } from "./founder-queue-client.mjs";
+
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const indiaTime = new Intl.DateTimeFormat("en-IN", {
+  dateStyle: "medium",
+  timeStyle: "short",
+  timeZone: "Asia/Kolkata",
+});
+const time = (value) => indiaTime.format(new Date(value)) + " IST";
+const html = (value) =>
+  String(value).replace(
+    /[&<>"']/g,
+    (character) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[character],
+  );
+
+function render(rows, nonce, message, pending, queueUnavailable = false) {
+  const cards = rows
+    .map(
+      (row) => `
+      <article>
+        <h2>Cabinet hinge repair</h2>
+        <p>Booking reference <code>${html(row.bookingId)}</code></p>
+        <dl>
+          <div><dt>Visit starts</dt><dd>${html(time(row.startAt))}</dd></div>
+          <div><dt>Visit ends</dt><dd>${html(time(row.endAt))}</dd></div>
+          <div><dt>Offer cutoff</dt><dd>${html(time(row.confirmationDeadline))}</dd></div>
+        </dl>
+        <form method="post" action="/offer">
+          <input type="hidden" name="nonce" value="${html(nonce)}">
+          <input type="hidden" name="bookingId" value="${html(row.bookingId)}">
+          <button type="submit" ${pending && pending !== row.bookingId ? "disabled" : ""}>
+            ${pending ? "Retry same test offer" : "Send test offer"}
+          </button>
+        </form>
+      </article>`,
+    )
+    .join("");
+  return `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pending requests · Ordelan</title>
+<style>
+  *{box-sizing:border-box}body{margin:0;background:#f7f5ed;color:#193328;font:16px/1.55 system-ui,sans-serif}
+  main{max-width:54rem;margin:auto;padding:clamp(1rem,5vw,3rem)}h1,h2,p{margin:.2em 0 .55em}
+  .tag{display:inline-block;border-radius:2rem;padding:.3rem .8rem;background:#e2eadf;font-weight:700}
+  article{background:#fffdf7;border:1px solid #d3ded4;border-radius:1rem;padding:1.2rem;margin:1rem 0}
+  dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(12rem,100%),1fr));gap:1rem}
+  dt{font-weight:700}dd{margin:0}code{overflow-wrap:anywhere}a{color:#184a37}
+  button{min-height:44px;background:#184a37;border:0;color:#fff;border-radius:.6rem;font:inherit;font-weight:700;padding:.55rem 1rem}
+  button:disabled{opacity:.55}button:focus-visible,a:focus-visible{outline:3px solid #9b5b1d;outline-offset:3px}
+  .status{background:#f9eed9;padding:.65rem .8rem;border-radius:.5rem}
+</style><main><span class="tag">Ordelan founder · Test only</span><h1>Pending requests</h1>
+<p>Send an offer to the intended test Partner. An offer does not confirm the visit.</p>
+${message ? `<p class="status" role="status">${html(message)}</p>` : ""}
+${cards || (queueUnavailable ? "" : "<p>No pending synthetic requests to show.</p>")}
+${pending ? "" : '<a href="/">Refresh queue</a>'}</main></html>`;
+}
+
+async function readForm(request) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > 512) throw new Error("Invalid form length");
+    chunks.push(chunk);
+  }
+  return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
+}
+
+/** Loopback-only server. The client owns the signed founder token, not HTML. */
+export async function startFounderQueuePreview(client) {
+  let origin;
+  let listed = [];
+  let pending = null;
+  let busy = false;
+  const nonce = randomUUID();
+  const server = createServer((request, response) => {
+    const send = (status, body) => {
+      response.writeHead(status, {
+        "Cache-Control": "no-store",
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy":
+          "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+      });
+      response.end(body);
+    };
+    void (async () => {
+      if (request.headers.host !== new URL(origin).host) {
+        send(403, "Unexpected preview host.");
+        return;
+      }
+      if (busy) {
+        send(
+          409,
+          "The preview is already checking a request. Go back and try again.",
+        );
+        return;
+      }
+      if (request.method === "GET" && request.url === "/") {
+        if (pending) {
+          send(
+            200,
+            render(
+              listed,
+              nonce,
+              "Offer result unverified. Retry the same test offer.",
+              pending,
+            ),
+          );
+          return;
+        }
+        busy = true;
+        try {
+          listed = await client.list();
+          send(200, render(listed, nonce));
+        } catch {
+          listed = [];
+          send(
+            503,
+            render(
+              listed,
+              nonce,
+              "Could not check pending requests.",
+              null,
+              true,
+            ),
+          );
+        } finally {
+          busy = false;
+        }
+        return;
+      }
+      if (request.method !== "POST" || request.url !== "/offer") {
+        send(404, "Not found");
+        return;
+      }
+      if (
+        request.headers.origin !== origin ||
+        !/^application\/x-www-form-urlencoded(?:;\s*charset=UTF-8)?$/i.test(
+          request.headers["content-type"] ?? "",
+        )
+      ) {
+        send(403, "Use the local preview form.");
+        return;
+      }
+      busy = true;
+      try {
+        const form = await readForm(request);
+        const id = form.get("bookingId");
+        if (
+          form.size !== 2 ||
+          form.get("nonce") !== nonce ||
+          !id ||
+          !uuid.test(id) ||
+          (pending && pending !== id) ||
+          !listed.some((row) => row.bookingId === id)
+        ) {
+          send(403, "Select a pending request from the local preview.");
+          return;
+        }
+        pending = id;
+        try {
+          await client.offer(id);
+          pending = null;
+          listed = listed.filter((row) => row.bookingId !== id);
+          send(
+            200,
+            render(listed, nonce, "Test offer sent. Visit not confirmed."),
+          );
+        } catch (error) {
+          if (error instanceof FounderOfferUnavailable) {
+            pending = null;
+            listed = listed.filter((row) => row.bookingId !== id);
+            send(
+              409,
+              render(listed, nonce, "Test offer not sent. Refresh the queue."),
+            );
+          } else {
+            send(
+              503,
+              render(
+                listed,
+                nonce,
+                "Offer result unverified. Retry the same test offer.",
+                pending,
+              ),
+            );
+          }
+        }
+      } finally {
+        busy = false;
+      }
+    })().catch(() => send(400, "Invalid preview request."));
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  origin = "http://127.0.0.1:" + server.address().port;
+  return { server, origin };
+}

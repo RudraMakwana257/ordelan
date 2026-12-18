@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import process from "node:process";
 import { URL } from "node:url";
+import { createFounderQueueClient } from "./founder-queue-client.mjs";
 
 const [phase, operatorPath, customerPath, bookingId, output] =
   process.argv.slice(2);
@@ -31,22 +32,15 @@ assert.match(customer.fixture.serviceId, uuid);
 for (const token of [operator.founder, operator.partner, customer.bearer]) {
   assert.match(token, jwt);
 }
-async function call(token, path, status, body) {
+async function call(token, path, status) {
   const response = await globalThis.fetch(origin.origin + path, {
     signal: globalThis.AbortSignal.timeout(10_000),
-    method: body ? "POST" : "GET",
+    method: "GET",
     redirect: "error",
     credentials: "omit",
     headers: {
       Authorization: "Bearer " + token,
-      ...(body
-        ? {
-            "Content-Type": "application/json",
-            "Idempotency-Key": "native-test-offer",
-          }
-        : {}),
     },
-    ...(body ? { body: JSON.stringify(body) } : {}),
   });
   assert.equal(response.status, status);
   return response.json();
@@ -57,21 +51,20 @@ assert.equal(current.id, bookingId);
 if (phase === "prepare") {
   assert.equal(current.status, "REQUESTED");
   assert.equal(current.version, 1);
-  const created = await call(
-    operator.founder,
-    "/v1/admin/bookings/" + bookingId + "/offers",
-    201,
-    {
-      partnerId: operator.partnerId,
-      bookingVersion: current.version,
-    },
-  );
-  assert.match(created.id, uuid);
-  assert.equal(created.status, "OPEN");
+  const queue = createFounderQueueClient(operator);
+  const [request, ...others] = await queue.list();
+  assert.equal(others.length, 0);
+  assert.equal(request?.bookingId, bookingId);
+  assert.equal(request.bookingVersion, current.version);
+  const created = await queue.offer(request.bookingId);
   assert.equal(created.bookingId, bookingId);
+  assert.deepEqual(await queue.list(), []);
+  globalThis.console.log(
+    "Signed founder queue offered the same pending test booking.",
+  );
   const inbox = await call(operator.partner, "/v1/partners/me/offers", 200);
   assert.equal(inbox.offers.length, 1);
-  assert.equal(inbox.offers[0].id, created.id);
+  assert.equal(inbox.offers[0].id, created.offerId);
   await writeFile(
     output,
     JSON.stringify({

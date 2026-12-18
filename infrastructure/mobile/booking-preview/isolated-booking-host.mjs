@@ -14,6 +14,7 @@ import { Client, Pool } from "pg";
 import { PostgresStagingBooking } from "../dist/booking/postgres-staging-booking.js";
 import { StagingBookingModule } from "../dist/booking/staging-booking.module.js";
 import { IsolatedBookingDispatchRead } from "../dist/booking/isolated-booking-dispatch-read.js";
+import { PostgresIsolatedFounderQueue } from "../dist/booking/isolated-founder-queue.js";
 import { IsolatedStagingDispatch } from "../dist/booking/isolated-staging-dispatch.js";
 import { PostgresIsolatedDispatch } from "../dist/booking/postgres-isolated-dispatch.js";
 
@@ -231,6 +232,13 @@ async function main() {
           ? new IsolatedBookingDispatchRead(booking, store, fixture.slotId)
           : booking,
         dispatch,
+        withDispatch
+          ? new PostgresIsolatedFounderQueue(pool, {
+              founderId: actors[1].userId,
+              customerId: userId,
+              slotId: fixture.slotId,
+            })
+          : undefined,
       ),
     ],
   })(SimulatorBookingFixture);

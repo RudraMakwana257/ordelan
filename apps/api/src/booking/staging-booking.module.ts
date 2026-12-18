@@ -42,6 +42,8 @@ import {
   quoteResponse,
 } from "./staging-booking.wire.js";
 
+import { FounderQueuePort } from "./isolated-founder-queue.js";
+import { StagingFounderQueueController } from "./staging-founder-queue.controller.js";
 import { StagingDispatchController } from "./staging-dispatch.controller.js";
 import { StagingDispatchPort } from "./staging-dispatch.port.js";
 
@@ -183,17 +185,25 @@ export class StagingBookingModule {
     auth: Parameters<typeof AuthModule.register>[0],
     booking: StagingBookingPort,
     dispatch?: StagingDispatchPort,
+    founderQueue?: FounderQueuePort,
   ): DynamicModule {
+    if (founderQueue && !dispatch)
+      throw new Error("Founder queue requires isolated dispatch");
     return {
       module: StagingBookingModule,
       imports: [AuthModule.register(auth)],
-      controllers: dispatch
-        ? [StagingBookingController, StagingDispatchController]
-        : [StagingBookingController],
+      controllers: [
+        StagingBookingController,
+        ...(dispatch ? [StagingDispatchController] : []),
+        ...(founderQueue ? [StagingFounderQueueController] : []),
+      ],
       providers: [
         { provide: StagingBookingPort, useValue: booking },
         ...(dispatch
           ? [{ provide: StagingDispatchPort, useValue: dispatch }]
+          : []),
+        ...(founderQueue
+          ? [{ provide: FounderQueuePort, useValue: founderQueue }]
           : []),
         { provide: APP_FILTER, useClass: StagingRequestFilter },
       ],
