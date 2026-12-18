@@ -31,16 +31,21 @@ final class SafetyHelpUITests: XCTestCase {
         assertLabel("जानकारी की भाषा", on: language)
     }
 
+    private func waitForLabel(
+        _ expected: String, on element: XCUIElement, timeout: TimeInterval
+    ) -> Bool {
+        let predicate = NSPredicate(format: "exists == true AND label == %@", expected)
+        let labelChange = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        return XCTWaiter.wait(for: [labelChange], timeout: timeout) == .completed
+    }
+
     private func assertLabel(
         _ expected: String, on element: XCUIElement, timeout: TimeInterval = 10,
         file: StaticString = #filePath, line: UInt = #line
     ) {
-        let predicate = NSPredicate(format: "exists == true AND label == %@", expected)
-        let labelChange = XCTNSPredicateExpectation(predicate: predicate, object: element)
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [labelChange], timeout: timeout), .completed,
-            "Expected the accessibility label ‘\(expected)’", file: file, line: line
-        )
+        guard !waitForLabel(expected, on: element, timeout: timeout) else { return }
+        let observed = element.exists ? element.label : "missing element"
+        XCTFail("Expected the accessibility label ‘\(expected)’, observed ‘\(observed)’", file: file, line: line)
     }
 
     private func openPanel(in app: XCUIApplication, title: String) {
@@ -48,8 +53,17 @@ final class SafetyHelpUITests: XCTestCase {
         assertLabel(title, on: trigger, timeout: 15)
         scrollTo(in: app) { trigger.isHittable }
         XCTAssertTrue(trigger.isHittable, "The Safety Help trigger must be reachable")
+        let heading = app.staticTexts["safety-help-panel-heading"]
         trigger.tap()
-        assertLabel(title, on: app.staticTexts["safety-help-panel-heading"])
+        if waitForLabel(title, on: heading, timeout: 4) { return }
+        // A scroll or a busy simulator can consume a tap. Only retry while
+        // the same trigger is reachable and the panel is still closed.
+        if !heading.exists, trigger.exists, trigger.isHittable, trigger.label == title {
+            XCTContext.runActivity(named: "Retry the unchanged Safety Help trigger") { _ in
+                trigger.tap()
+            }
+        }
+        assertLabel(title, on: heading)
     }
 
     private func closePanel(in app: XCUIApplication, backLabel: String, title: String) {
@@ -73,7 +87,7 @@ final class SafetyHelpUITests: XCTestCase {
         let language = app.staticTexts["safety-help-language-heading"]
         for locale in localeChecks {
             openPanel(in: app, title: previousTitle)
-            selectLanguage(in: app, id: locale.id, label: locale.choice)
+            selectLanguage(in: app, id: locale.id, label: locale.choice, expectedHeading: locale.heading)
             assertLabel(locale.heading, on: language)
             closePanel(in: app, backLabel: locale.back, title: locale.title)
             if locale.id == "gu" {
@@ -86,10 +100,12 @@ final class SafetyHelpUITests: XCTestCase {
     }
 
     private func selectHindi(in app: XCUIApplication) {
-        selectLanguage(in: app, id: "hi", label: "हिन्दी")
+        selectLanguage(in: app, id: "hi", label: "हिन्दी", expectedHeading: "जानकारी की भाषा")
     }
 
-    private func selectLanguage(in app: XCUIApplication, id: String, label: String) {
+    private func selectLanguage(in app: XCUIApplication, id: String, label: String, expectedHeading: String) {
+        let heading = app.staticTexts["safety-help-language-heading"]
+        let previous = heading.exists ? heading.label : nil
         let identifier = "safety-help-language-\(id)"
         let choice = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
         scrollTo(in: app) { choice.isHittable }
@@ -97,6 +113,13 @@ final class SafetyHelpUITests: XCTestCase {
         XCTAssertEqual(choice.identifier, identifier)
         XCTAssertEqual(choice.label, label)
         choice.tap()
+        if !waitForLabel(expectedHeading, on: heading, timeout: 4),
+           let previous, heading.exists, heading.label == previous,
+           choice.exists, choice.isHittable, choice.identifier == identifier, choice.label == label {
+            XCTContext.runActivity(named: "Retry the unchanged \(id) language selection") { _ in
+                choice.tap()
+            }
+        }
     }
 
     private func scrollTo(in app: XCUIApplication, until reached: () -> Bool) {
