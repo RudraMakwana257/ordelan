@@ -1,0 +1,66 @@
+name: Isolated iOS Partner offer preview
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ios-partner-offer-preview.yml"
+      - "apps/partner-mobile/app.json"
+      - "apps/partner-mobile/package.json"
+      - "apps/partner-mobile/test-preview/**"
+      - "apps/partner-mobile/tsconfig.test-preview.json"
+      - ".github/workflows/ios-booking-preview.yml"
+      - "infrastructure/mobile/booking-preview/**"
+      - "infrastructure/mobile/add-ios-safety-help-ui-test.rb"
+      - ".node-version"
+      - ".npmrc"
+      - "package.json"
+      - "tsconfig.base.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "apps/api/**"
+      - "apps/customer-mobile/**"
+      - "packages/database/**"
+      - "packages/contracts/**"
+      - "packages/api-client/**"
+      - "packages/ui-mobile/**"
+
+permissions:
+  contents: read
+
+jobs:
+  installed-partner-offer:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      CI: "true"
+      EXPO_OFFLINE: "1"
+      ORDELAN_ENABLE_SYNTHETIC_DISPATCH: "yes"
+      ORDELAN_ENABLE_PARTNER_OFFER_UI: "yes"
+      EXPO_NO_TELEMETRY: "1"
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          standalone: true
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+      - name: Install both apps and accept one synthetic offer in Partner
+        shell: bash
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          PG_BIN="$(brew --prefix postgresql@17)/bin"
+          test -x "$PG_BIN/initdb" || brew install postgresql@17
+          test -x "$PG_BIN/initdb"
+          export PG_BIN
+          gem install xcodeproj -v 1.27.0 --no-document --install-dir "$RUNNER_TEMP/booking-gems"
+          export GEM_PATH="$RUNNER_TEMP/booking-gems:$(gem env gempath)"
+          pnpm install --frozen-lockfile
+          node --test apps/partner-mobile/test-preview/*.test.mjs
+          export SUPPORT_DIR="$GITHUB_WORKSPACE/infrastructure/mobile/booking-preview"
+          bash "$SUPPORT_DIR/run-ios-booking-preview.sh"

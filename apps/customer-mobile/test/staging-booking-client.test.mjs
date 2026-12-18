@@ -220,15 +220,38 @@ test("rejects calendar rollovers in quote, receipt, and status timestamps", asyn
   );
 });
 
-test("retains valid leap-day UTC timestamps and fractional seconds", async () => {
+test("preserves strict timestamp order within one millisecond on leap day", async () => {
   const leapDay = {
     ...quote,
-    startAt: "2032-02-29T04:30:00.125Z",
-    endAt: "2032-02-29T05:00:00Z",
-    expiresAt: "2032-02-29T02:05:00.5Z",
+    startAt: "2032-02-29T04:30:00.0002Z",
+    endAt: "2032-02-29T04:30:00.0003Z",
+    expiresAt: "2032-02-29T04:30:00.0001Z",
   };
-  const { client } = mockClient({ status: 201, body: leapDay });
+  const leapReceipt = {
+    ...booking,
+    startAt: leapDay.startAt,
+    endAt: leapDay.endAt,
+    confirmationDeadline: leapDay.expiresAt,
+  };
+  const equalStart = "2032-02-29T04:30:00.000200Z";
+  const { client } = mockClient(
+    { status: 201, body: leapDay },
+    { status: 200, body: leapReceipt },
+    { status: 201, body: { ...leapDay, expiresAt: equalStart } },
+    { status: 200, body: { ...leapReceipt, confirmationDeadline: equalStart } },
+    { status: 201, body: { ...leapDay, endAt: equalStart } },
+  );
   assert.deepEqual(await client.quote({ serviceId, slotId }), leapDay);
+  assert.deepEqual(await client.read(bookingId), leapReceipt);
+  await assert.rejects(
+    client.quote({ serviceId, slotId }),
+    /Invalid test quote/,
+  );
+  await assert.rejects(client.read(bookingId), /Invalid test booking status/);
+  await assert.rejects(
+    client.quote({ serviceId, slotId }),
+    /Invalid test booking response/,
+  );
 });
 
 test("a session lookup that finishes after the deadline never starts a request", async (t) => {

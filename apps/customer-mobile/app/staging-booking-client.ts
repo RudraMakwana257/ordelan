@@ -54,6 +54,16 @@ function validTime(x: unknown): x is string {
   );
 }
 
+function precedes(left: string, right: string): boolean {
+  // Both inputs are validated UTC timestamps. Date would truncate their
+  // fractional seconds to millisecond precision.
+  const [leftSecond = "", leftFraction = ""] = left.slice(0, -1).split(".");
+  const [rightSecond = "", rightFraction = ""] = right.slice(0, -1).split(".");
+  if (leftSecond !== rightSecond) return leftSecond < rightSecond;
+  const width = Math.max(leftFraction.length, rightFraction.length);
+  return leftFraction.padEnd(width, "0") < rightFraction.padEnd(width, "0");
+}
+
 function validPrice(x: unknown): x is string {
   return (
     typeof x === "string" &&
@@ -77,7 +87,7 @@ function parseVisit(x: unknown) {
     !validPrice(x.pricePaise) ||
     !validTime(x.startAt) ||
     !validTime(x.endAt) ||
-    Date.parse(x.startAt) >= Date.parse(x.endAt)
+    !precedes(x.startAt, x.endAt)
   ) {
     throw new Error("Invalid test booking response");
   }
@@ -186,7 +196,7 @@ export function createStagingBookingClient({
         (data.status === "ASSIGNED" && visit.version === 2)
       ) ||
       !validTime(data.confirmationDeadline) ||
-      Date.parse(data.confirmationDeadline) >= Date.parse(visit.startAt)
+      !precedes(data.confirmationDeadline, visit.startAt)
     )
       throw new Error("Invalid test booking status");
     return {
@@ -204,7 +214,7 @@ export function createStagingBookingClient({
         !isRecord(data) ||
         !validTime(data.expiresAt) ||
         visit.serviceId !== input.serviceId.toLowerCase() ||
-        Date.parse(data.expiresAt) >= Date.parse(visit.startAt)
+        !precedes(data.expiresAt, visit.startAt)
       )
         throw new Error("Invalid test quote");
       return { ...visit, expiresAt: data.expiresAt };
