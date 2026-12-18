@@ -97,7 +97,6 @@ if (phase === "prepare") {
   if (!saved) await journal.save(request);
   const created = await queue.offer(request.bookingId);
   assert.equal(created.bookingId, bookingId);
-  assert.deepEqual(await queue.list(), []);
   globalThis.console.log(
     "Signed founder queue offered the same pending test booking.",
   );
@@ -116,6 +115,7 @@ if (phase === "prepare") {
   assert.equal(current.version, 2);
   const inbox = await call(operator.partner, "/v1/partners/me/offers", 200);
   assert.deepEqual(inbox.offers, []);
+  assert.deepEqual(await createFounderQueueClient(operator).list(), []);
   globalThis.console.log(
     "Signed Partner inbox closed and Customer read the same committed test booking.",
   );

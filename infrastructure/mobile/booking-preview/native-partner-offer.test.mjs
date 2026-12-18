@@ -34,6 +34,7 @@ test("native preparation reuses the same private session after a restart", async
   const bookingPath = `/v1/bookings/${bookingId}`;
   const deadline = "2030-01-01T03:30:00.000Z";
   const offerKeys = [];
+  let queueReads = 0;
   const json = (body, status = 200) =>
     globalThis.Response.json(body, { status });
   t.mock.method(globalThis, "fetch", async (input, init) => {
@@ -42,18 +43,18 @@ test("native preparation reuses the same private session after a restart", async
         assert.equal(init.headers.Authorization, "Bearer " + customer.bearer);
         return json({ id: bookingId, status: "REQUESTED", version: 1 });
       case "/v1/admin/bookings/pending":
+        queueReads++;
+        if (offerKeys.length) return json({}, 503);
         return json({
-          requests: offerKeys.length
-            ? []
-            : [
-                {
-                  bookingId,
-                  bookingVersion: 1,
-                  confirmationDeadline: deadline,
-                  startAt: "2030-01-01T04:30:00.000Z",
-                  endAt: "2030-01-01T05:00:00.000Z",
-                },
-              ],
+          requests: [
+            {
+              bookingId,
+              bookingVersion: 1,
+              confirmationDeadline: deadline,
+              startAt: "2030-01-01T04:30:00.000Z",
+              endAt: "2030-01-01T05:00:00.000Z",
+            },
+          ],
         });
       case `/v1/admin/bookings/${bookingId}/offers`:
         assert.equal(init.headers.Authorization, "Bearer " + operator.founder);
@@ -101,6 +102,11 @@ test("native preparation reuses the same private session after a restart", async
   await prepare(2);
   assert.equal(await readFile(output, "utf8"), first);
   assert.equal(JSON.parse(first).key, offerId);
+  assert.equal(
+    queueReads,
+    1,
+    "Partner handoff does not depend on a second queue read",
+  );
   assert.deepEqual(offerKeys, Array(2).fill(`founder-queue-${bookingId}-1`));
 
   const otherSession = JSON.stringify({ ...JSON.parse(first), key: serviceId });

@@ -95,7 +95,8 @@ export async function startFounderQueuePreview(client, journal) {
         "Content-Type": "text/html; charset=utf-8",
         "Content-Security-Policy":
           "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-        "Referrer-Policy": "no-referrer",
+        // Same-origin form navigations must send Origin; never refer cross-origin.
+        "Referrer-Policy": "same-origin",
         "X-Content-Type-Options": "nosniff",
         ...headers,
       });

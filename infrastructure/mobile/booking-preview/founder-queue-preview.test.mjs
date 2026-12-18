@@ -105,6 +105,7 @@ test("only the private browser can read or offer; explicit retry survives a rest
     });
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(response.headers.get("referrer-policy"), "same-origin");
     return response.text();
   };
   const submit = (originHeader, id, nonce, authorization = auth()) =>
@@ -134,6 +135,7 @@ test("only the private browser can read or offer; explicit retry survives a rest
     (await submit("http://example.invalid", bookingId, nonce)).status,
     403,
   );
+  assert.equal((await submit("null", bookingId, nonce)).status, 403);
   assert.equal((await submit(live.origin, offerId, nonce)).status, 403);
   assert.equal(posts.length, 0);
 
