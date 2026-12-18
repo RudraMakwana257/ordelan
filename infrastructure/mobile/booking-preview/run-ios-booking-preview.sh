@@ -63,6 +63,7 @@ cleanup() {
   fi
   rm -f "$root/apps/customer-mobile/app/native-booking-fixture.local.tsx" "$root/apps/api/scripts/isolated-booking-host.mjs"
   if [[ -f "$d/host.log" ]]; then
+    grep -E '^fixture-transport: tcp=[0-9]+ tls=[0-9]+ certificate-alert=[0-9]+ other-tls-error=[0-9]+$' "$d/host.log" || true
     grep -E '^fixture-http: (quote|request|read) [0-9]{3}$' "$d/host.log" || true
   fi
   rm -rf "$d" "$root/apps/customer-mobile/ios" || true
@@ -174,6 +175,17 @@ for _ in $(seq 1 100); do
   sleep .1
 done
 test -f "$d/simulator-session.json"
+# Prove host-side TLS separately before running the installed app. The root
+# path is not an API route; it must return a 404 without touching booking data.
+origin=$(node -e '
+  const { origin } = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+  if (!/^https:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(origin)) process.exit(1);
+  process.stdout.write(origin);
+' "$d/simulator-session.json")
+status=$(curl --silent --noproxy '*' --cacert "$d/ca.pem" \
+  --connect-timeout 3 --max-time 5 --output /dev/null --write-out '%{http_code}' "$origin/")
+test "$status" = 404
+printf '%s\n' 'Disposable runner verified host-side loopback HTTPS.'
 provision() {
   local container
   container=$(xcrun simctl get_app_container "$device" "$bundle" data)
