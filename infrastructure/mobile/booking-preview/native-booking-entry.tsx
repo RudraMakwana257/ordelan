@@ -202,7 +202,7 @@ function NativeBookingFixture() {
     );
   return (
     <ScrollView>
-      <Text>
+      <Text testID="isolated-booking-bootstrap">
         {failed || !__DEV__
           ? "Test session unavailable"
           : "Preparing isolated booking test"}
