@@ -3,9 +3,9 @@ import { Module } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
+import { FounderQueuePort } from "./booking/isolated-founder-queue.js";
 import { StagingBookingModule } from "./booking/staging-booking.module.js";
 import { StagingBookingPort } from "./booking/staging-booking.port.js";
-
 import { StagingDispatchPort } from "./booking/staging-dispatch.port.js";
 
 function notAvailable(): never {
@@ -24,6 +24,10 @@ class DocumentationDispatch extends StagingDispatchPort {
   accept = notAvailable;
 }
 
+class DocumentationFounderQueue extends FounderQueuePort {
+  list = notAvailable;
+}
+
 @Module({
   imports: [
     StagingBookingModule.register(
@@ -34,6 +38,7 @@ class DocumentationDispatch extends StagingDispatchPort {
       },
       new DocumentationBooking(),
       new DocumentationDispatch(),
+      new DocumentationFounderQueue(),
     ),
   ],
 })

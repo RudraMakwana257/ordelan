@@ -55,6 +55,7 @@ test("generated health contract matches the live API routes and success payloads
     });
     assert.equal(stagingRoute.statusCode, 404);
     for (const [method, url] of [
+      ["GET", "/v1/admin/bookings/pending"],
       [
         "POST",
         "/v1/admin/bookings/11111111-1111-1111-1111-111111111111/offers",

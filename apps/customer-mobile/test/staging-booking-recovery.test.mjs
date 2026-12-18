@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers";
 import {
+  BookingPreparationStorageBlocked,
   BookingRejectionStorageBlocked,
   createBookingRecovery,
   preferredReopenId,
@@ -91,22 +92,44 @@ test("after response loss and a new preview mount, replay keeps the original key
   });
 });
 
-test("without a persisted intent, no network send is permitted", async () => {
-  const storage = deviceStorage();
-  storage.setItem = async () => {
-    throw new Error("disk denied");
-  };
-  const recovery = createBookingRecovery(storage, "issuer:api:customer-1");
-  await assert.rejects(
-    sendRecoverableBooking(
-      recovery,
-      attempt,
-      "fresh",
-      () => assert.fail("network called"),
-      notDefinitive,
-    ),
-    /disk denied/,
-  );
+test("storage failures before sending require a reload and never call the server", async (t) => {
+  for (const phase of ["load", "write", "after-write"]) {
+    await t.test(phase, async () => {
+      const storage = deviceStorage();
+      const { getItem, setItem } = storage;
+      const cause = new Error("disk denied");
+      if (phase === "load") {
+        storage.getItem = async () => {
+          throw cause;
+        };
+      } else {
+        storage.setItem = async (key, value) => {
+          if (phase === "after-write") await setItem(key, value);
+          throw cause;
+        };
+      }
+
+      const recovery = createBookingRecovery(storage, "issuer:api:customer-1");
+      await assert.rejects(
+        sendRecoverableBooking(
+          recovery,
+          attempt,
+          "fresh",
+          () => assert.fail("network called"),
+          notDefinitive,
+        ),
+        (error) =>
+          error instanceof BookingPreparationStorageBlocked &&
+          error.cause === cause,
+      );
+      storage.getItem = getItem;
+      storage.setItem = setItem;
+      assert.deepEqual(
+        await recovery.load(),
+        phase === "after-write" ? { kind: "locked", attempt } : null,
+      );
+    });
+  }
 });
 
 test("if writing the receipt fails after the server responds, retain the original attempt", async () => {
@@ -286,7 +309,9 @@ test("a failed rejection write still revokes retry authority in the active app",
   const next = { ...attempt, key: "new-intent" };
   await assert.rejects(
     sendRecoverableBooking(second, next, "fresh", noSend, notDefinitive),
-    /storage temporarily unavailable/,
+    (error) =>
+      error instanceof BookingPreparationStorageBlocked &&
+      error.cause?.message === "storage temporarily unavailable",
   );
   allowRejection = true;
   await second.exclusive(() => second.finishRejection());

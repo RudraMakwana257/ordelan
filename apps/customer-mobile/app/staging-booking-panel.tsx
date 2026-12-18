@@ -58,6 +58,12 @@ export function StagingBookingPanel({
       : flow.phase === "requested" || flow.phase === "confirmed"
         ? flow.booking
         : null;
+  const bookingId =
+    "booking" in flow
+      ? flow.booking.id
+      : "bookingId" in flow
+        ? flow.bookingId
+        : undefined;
   const waiting =
     flow.phase === "loading-quote" ||
     flow.phase === "sending" ||
@@ -138,25 +144,28 @@ export function StagingBookingPanel({
       >
         {notice}
       </Text>
-      {visit && price !== null && (
+      {((visit && price !== null) || bookingId) && (
         <View style={styles.details}>
-          <Text style={styles.timeNote} accessibilityLanguage={locale}>
-            {t("indiaTimeNote")}
-          </Text>
-          {detail(
-            t("visitTime"),
-            formatVisitTime(locale, visit.startAt, true) +
-              " – " +
-              formatVisitTime(locale, visit.endAt, false),
+          {visit && price !== null && (
+            <>
+              <Text style={styles.timeNote} accessibilityLanguage={locale}>
+                {t("indiaTimeNote")}
+              </Text>
+              {detail(
+                t("visitTime"),
+                formatVisitTime(locale, visit.startAt, true) +
+                  " – " +
+                  formatVisitTime(locale, visit.endAt, false),
+              )}
+              {detail(t("totalPrice"), price)}
+              {flow.phase === "review" &&
+                detail(
+                  t("validUntil"),
+                  formatVisitTime(locale, flow.quote.expiresAt, true),
+                )}
+            </>
           )}
-          {detail(t("totalPrice"), price)}
-          {flow.phase === "review" &&
-            detail(
-              t("validUntil"),
-              formatVisitTime(locale, flow.quote.expiresAt, true),
-            )}
-          {(flow.phase === "requested" || flow.phase === "confirmed") &&
-            detail(t("bookingId"), flow.booking.id, true)}
+          {bookingId && detail(t("bookingId"), bookingId, true)}
           {flow.phase === "requested" &&
             detail(
               t("confirmBy"),

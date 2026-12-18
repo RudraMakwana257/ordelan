@@ -14,6 +14,7 @@ import { initialBookingFlow, reduceBookingFlow } from "./staging-booking-flow";
 import type { BookingEvent, BookingFlow } from "./staging-booking-flow";
 import { StagingBookingPanel } from "./staging-booking-panel";
 import {
+  BookingPreparationStorageBlocked,
   BookingRecoveryOccupied,
   BookingRejectionStorageBlocked,
   createBookingRecovery,
@@ -155,7 +156,10 @@ export function IsolatedBookingPreview({
           booking,
         });
       } catch (error) {
-        if (error instanceof BookingRejectionStorageBlocked) {
+        if (
+          error instanceof BookingPreparationStorageBlocked ||
+          error instanceof BookingRejectionStorageBlocked
+        ) {
           current.current = initialBookingFlow;
           setFlow(initialBookingFlow);
           setRestore("blocked");

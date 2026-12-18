@@ -1,0 +1,210 @@
+import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import fs from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { URLSearchParams } from "node:url";
+import {
+  createFounderOfferJournal,
+  publishPrivateFixture,
+} from "./founder-offer-journal.mjs";
+import { createFounderQueueClient } from "./founder-queue-client.mjs";
+import { startFounderQueuePreview } from "./founder-queue-preview.mjs";
+
+const bookingId = "10000000-0000-4000-8000-000000000001";
+const partnerId = "20000000-0000-4000-8000-000000000001";
+const offerId = "30000000-0000-4000-8000-000000000001";
+const fixture = {
+  origin: "https://127.0.0.1:12345",
+  founder: "test.fixture.bearer",
+  partnerId,
+};
+const row = {
+  bookingId,
+  bookingVersion: 1,
+  confirmationDeadline: "2030-01-01T03:30:00.000Z",
+  startAt: "2030-01-01T04:30:00.000Z",
+  endAt: "2030-01-01T05:00:00.000Z",
+};
+
+test("temporary cleanup failure preserves both successful and refused publication", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ordelan-founder-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "offer.json");
+  const unlink = fs.unlink;
+  const cleanup = t.mock.method(fs, "unlink", async (name) => {
+    if (name.startsWith(path + "."))
+      throw Object.assign(new Error("Temporary file cannot be removed"), {
+        code: "EACCES",
+      });
+    await unlink(name);
+  });
+  const warning = t.mock.method(globalThis.console, "warn", () => {});
+  syncBuiltinESMExports();
+  try {
+    await publishPrivateFixture(path, "first offer");
+    assert.equal(await readFile(path, "utf8"), "first offer");
+    await assert.rejects(publishPrivateFixture(path, "another offer"), {
+      code: "EEXIST",
+    });
+    assert.equal(await readFile(path, "utf8"), "first offer");
+    assert.equal(warning.mock.callCount(), 2);
+  } finally {
+    cleanup.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test("only the private browser can read or offer; explicit retry survives a restart", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ordelan-founder-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "offer.json");
+  const journal = createFounderOfferJournal(path, fixture);
+  const posts = [];
+  let reads = 0;
+  function client() {
+    return createFounderQueueClient(fixture, async (url, init) => {
+      if (init.method === "GET") {
+        reads++;
+        return globalThis.Response.json({
+          requests: posts.length ? [] : [row],
+        });
+      }
+      posts.push([url, init.headers["Idempotency-Key"], init.body]);
+      // Commit the first offer and remove the row before dropping its response.
+      if (posts.length === 1) throw new Error("Response lost after commit");
+      assert.deepEqual(posts[1], posts[0]);
+      return globalThis.Response.json(
+        {
+          id: offerId,
+          bookingId,
+          partnerId,
+          version: 1,
+          status: "OPEN",
+          expiresAt: row.confirmationDeadline,
+        },
+        { status: 201 },
+      );
+    });
+  }
+  let live = await startFounderQueuePreview(client(), journal);
+  function close(server) {
+    return new Promise((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+  }
+  t.after(() => close(live.server));
+  const auth = () =>
+    "Basic " + Buffer.from("founder:" + live.accessCode).toString("base64");
+  const get = async () => {
+    const response = await globalThis.fetch(live.origin, {
+      headers: { authorization: auth() },
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(response.headers.get("referrer-policy"), "same-origin");
+    return response.text();
+  };
+  const submit = (originHeader, id, nonce, authorization = auth()) =>
+    globalThis.fetch(live.origin + "/offer", {
+      method: "POST",
+      headers: { origin: originHeader, authorization },
+      body: new URLSearchParams({ nonce, bookingId: id }),
+    });
+  const nonceOf = (html) => /name="nonce" value="([^"]+)"/.exec(html)?.[1];
+
+  const denied = await globalThis.fetch(live.origin);
+  assert.equal(denied.status, 401);
+  assert.match(denied.headers.get("www-authenticate"), /^Basic /);
+  assert.doesNotMatch(await denied.text(), new RegExp(bookingId));
+  assert.equal(reads, 0);
+  const opening = await get();
+  const nonce = nonceOf(opening);
+  assert.ok(nonce);
+  assert.match(opening, /Send test offer/);
+  assert.match(opening, /IST/);
+  assert.ok(!opening.includes(live.accessCode));
+  assert.equal(
+    (await submit(live.origin, bookingId, nonce, "Basic invalid")).status,
+    401,
+  );
+  assert.equal(
+    (await submit("http://example.invalid", bookingId, nonce)).status,
+    403,
+  );
+  assert.equal((await submit("null", bookingId, nonce)).status, 403);
+  assert.equal((await submit(live.origin, offerId, nonce)).status, 403);
+  assert.equal(posts.length, 0);
+
+  const uncertain = await submit(live.origin, bookingId, nonce);
+  assert.equal(uncertain.status, 503);
+  assert.match(await uncertain.text(), /Retry same test offer/);
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  assert.ok(!(await readFile(path, "utf8")).includes(fixture.founder));
+  await assert.rejects(
+    createFounderOfferJournal(path, {
+      ...fixture,
+      founder: "other.fixture.token",
+    }).read(),
+    /another fixture/,
+  );
+  const earlierAccess = auth();
+  await close(live.server);
+  live = await startFounderQueuePreview(client(), journal);
+
+  assert.equal(
+    (
+      await globalThis.fetch(live.origin, {
+        headers: { authorization: earlierAccess },
+      })
+    ).status,
+    401,
+  );
+  const recovered = await get();
+  assert.match(recovered, /Offer result unverified/);
+  assert.equal(reads, 1);
+  assert.equal(posts.length, 1);
+  assert.equal((await submit(live.origin, bookingId, nonce)).status, 403);
+  const recoveredNonce = nonceOf(recovered);
+  const sent = await submit(live.origin, bookingId, recoveredNonce);
+  assert.equal(sent.status, 200);
+  assert.match(await sent.text(), /Test offer sent. Visit not confirmed./);
+  assert.equal(posts.length, 2);
+  assert.equal(await journal.read(), null);
+  assert.equal((await stat(path + ".sent")).mode & 0o777, 0o600);
+  assert.ok(
+    !(await readFile(path + ".sent", "utf8")).includes(fixture.founder),
+  );
+
+  // Repeating the same form must recover the receipt without re-sending.
+  const replayed = await submit(live.origin, bookingId, recoveredNonce);
+  assert.equal(replayed.status, 200);
+  assert.match(
+    await replayed.text(),
+    /Test offer sent\. Visit not confirmed\./,
+  );
+  assert.equal(posts.length, 2);
+  for (const [origin, id, formNonce] of [
+    ["http://example.invalid", bookingId, recoveredNonce],
+    [live.origin, offerId, recoveredNonce],
+    [live.origin, bookingId, nonce],
+  ]) {
+    const invalid = await submit(origin, id, formNonce);
+    assert.equal(invalid.status, 403);
+    assert.doesNotMatch(await invalid.text(), new RegExp(bookingId));
+  }
+
+  // The browser may never receive the successful POST response. A fresh
+  // authenticated GET after a preview restart recovers the verified receipt.
+  await close(live.server);
+  live = await startFounderQueuePreview(client(), journal);
+  const receipt = await get();
+  assert.match(receipt, /Test offer sent. Visit not confirmed./);
+  assert.match(receipt, new RegExp(bookingId));
+  assert.doesNotMatch(receipt, /Retry same test offer|Send test offer/);
+  assert.equal(reads, 1);
+  assert.equal(posts.length, 2);
+});

@@ -29,6 +29,27 @@ export async function checkStagingCapacity(
     throw new BookingFailure("ADMISSION_FULL");
 }
 
+/** The isolated fixture has one eligible partner and a shared admission guard. */
+export async function checkSyntheticPartnerCapacity(
+  db: PoolClient,
+  quoteId: string,
+  customerId: string,
+  partnerId: string,
+) {
+  const current = await db.query<{ available: boolean }>(
+    `SELECT NOT EXISTS (
+       SELECT 1 FROM ordelan.synthetic_dispatch_reservations r
+       WHERE r.partner_id = $3
+         AND tstzrange(r.start_at, r.end_at, '[)') && tstzrange(q.start_at, q.end_at, '[)')
+     ) AS available
+     FROM ordelan.staging_quotes q
+     WHERE q.id = $1 AND q.customer_id = $2`,
+    [quoteId, customerId, partnerId],
+  );
+  if (current.rows[0]?.available !== true)
+    throw new BookingFailure("SLOT_UNAVAILABLE");
+}
+
 export async function recordStagingAdmission(
   db: PoolClient,
   bookingId: string,
