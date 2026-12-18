@@ -281,7 +281,8 @@ export class PostgresIsolatedDispatch implements IsolatedDispatchStore {
       const result = await work(
         new PostgresDispatchTransaction(db, this.customerId),
       );
-      await db.query("COMMIT");
+      const commit = await db.query("COMMIT");
+      if (commit.command !== "COMMIT") missing();
       return result;
     } catch (error) {
       try {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { IsolatedStagingDispatch } from "../dist/booking/isolated-staging-dispatch.js";
+import { PostgresIsolatedDispatch } from "../dist/booking/postgres-isolated-dispatch.js";
 
 const booking = {
   bookingId: "booking",
@@ -146,4 +147,49 @@ test("a saved acceptance receipt is returned without any further assignment work
   });
   assert.deepEqual(await dispatch.accept("partner", acceptInput), accepted);
   assert.deepEqual(trace, ["replay"]);
+});
+
+test("the dispatch transaction returns a receipt only after PostgreSQL confirms COMMIT", async (t) => {
+  for (const command of ["COMMIT", "ROLLBACK"]) {
+    await t.test(command, async () => {
+      const queries = [];
+      const releases = [];
+      const store = new PostgresIsolatedDispatch(
+        {
+          async connect() {
+            return {
+              async query(statement) {
+                if (statement.startsWith("SELECT current_database()"))
+                  return { rows: [{ ok: true }] };
+                queries.push(statement);
+                return {
+                  command: statement === "COMMIT" ? command : statement,
+                };
+              },
+              release(discard) {
+                releases.push(discard);
+              },
+            };
+          },
+        },
+        "customer",
+      );
+      const result = store.transaction(async () => accepted);
+      if (command === "COMMIT") {
+        assert.equal(await result, accepted);
+        assert.deepEqual(queries, [
+          "BEGIN ISOLATION LEVEL READ COMMITTED",
+          "COMMIT",
+        ]);
+      } else {
+        await assert.rejects(result, { code: "SERVICE_UNAVAILABLE" });
+        assert.deepEqual(queries, [
+          "BEGIN ISOLATION LEVEL READ COMMITTED",
+          "COMMIT",
+          "ROLLBACK",
+        ]);
+      }
+      assert.deepEqual(releases, [false]);
+    });
+  }
 });
