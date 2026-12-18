@@ -158,3 +158,67 @@ test("only the same-ID current status read can return the exact assigned version
   await assert.rejects(client.read(bookingId), /did not match/);
   assert.deepEqual(await client.read(bookingId), assigned);
 });
+
+test("a session lookup that finishes after the deadline never starts a request", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const session = Promise.withResolvers();
+  let fetches = 0;
+  const client = createStagingBookingClient({
+    origin,
+    getAccessToken: () => session.promise,
+    async fetchRequest() {
+      fetches += 1;
+      return globalThis.Response.json(booking, { status: 200 });
+    },
+  });
+
+  const timedOut = assert.rejects(client.read(bookingId), /timed out/);
+  t.mock.timers.tick(12_000);
+  await timedOut;
+  session.resolve(token);
+  await session.promise;
+  assert.equal(fetches, 0);
+});
+
+test("a stalled send body times out ambiguously and can be retried with the same key", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reading = Promise.withResolvers();
+  const body = Promise.withResolvers();
+  const calls = [];
+  const client = createStagingBookingClient({
+    origin,
+    getAccessToken: async () => token,
+    async fetchRequest(url, init) {
+      calls.push({ url, ...init });
+      if (calls.length === 1) {
+        return {
+          status: 201,
+          json() {
+            reading.resolve();
+            return body.promise;
+          },
+        };
+      }
+      return globalThis.Response.json(booking, { status: 201 });
+    },
+  });
+
+  const input = { quoteId, quoteVersion: 1 };
+  const timedOut = assert.rejects(
+    client.send(input, "stable-key"),
+    (error) =>
+      /timed out/.test(error.message) &&
+      !(error instanceof StagingBookingRejected),
+  );
+  await reading.promise;
+  t.mock.timers.tick(12_000);
+  await timedOut;
+  assert.equal(calls[0].signal.aborted, true);
+  assert.deepEqual(await client.send(input, "stable-key"), booking);
+  assert.equal(calls[1].headers["Idempotency-Key"], "stable-key");
+  assert.deepEqual(calls[1].headers, calls[0].headers);
+  assert.equal(calls[1].body, calls[0].body);
+  body.resolve(booking);
+  t.mock.timers.tick(12_000);
+  assert.equal(calls[1].signal.aborted, false);
+});

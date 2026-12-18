@@ -22,6 +22,7 @@ export interface StagingBookingClient {
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const keyPattern = /^[A-Za-z0-9_-]{1,128}$/;
+const requestTimeoutMs = 12_000;
 const definitive = {
   QUOTE_STALE: 409,
   SLOT_UNAVAILABLE: 409,
@@ -117,13 +118,26 @@ export function createStagingBookingClient({
     body?: unknown,
     key?: string,
   ): Promise<unknown> {
-    const token = await getAccessToken();
-    if (!token || !/^[-\w]+\.[-\w]+\.[-\w]+$/.test(token))
-      throw new Error("No usable isolated customer session");
-    const url = new URL(path, base).href;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12_000);
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timeout = setTimeout(() => {
+        reject(new Error("Test booking request timed out"));
+        controller.abort();
+      }, requestTimeoutMs);
+    });
     try {
+      return await Promise.race([readResponse(), deadline]);
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    async function readResponse(): Promise<unknown> {
+      const token = await getAccessToken();
+      if (controller.signal.aborted) return;
+      if (!token || !/^[-\w]+\.[-\w]+\.[-\w]+$/.test(token))
+        throw new Error("No usable isolated customer session");
+      const url = new URL(path, base).href;
       const response = await fetchRequest(url, {
         method: body === undefined ? "GET" : "POST",
         headers: {
@@ -156,8 +170,6 @@ export function createStagingBookingClient({
         throw new StagingBookingRejected(code);
       }
       throw new Error("Test booking outcome is not available");
-    } finally {
-      clearTimeout(timeout);
     }
   }
   function parseStatus(data: unknown): StagingBooking {
