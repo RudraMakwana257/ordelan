@@ -7,7 +7,7 @@ import {
   Query,
   Req,
 } from "@nestjs/common";
-import { ApiBearerAuth, ApiResponse } from "@nestjs/swagger";
+import { ApiBearerAuth, ApiOperation, ApiResponse } from "@nestjs/swagger";
 import { RequireApplicationRole } from "../auth/auth.module.js";
 import type { AuthRequest } from "../auth/auth.module.js";
 import { FounderQueuePort } from "./isolated-founder-queue.js";
@@ -31,6 +31,9 @@ export class StagingFounderQueueController {
   @RequireApplicationRole("admin")
   @Header("Cache-Control", "no-store")
   @ApiBearerAuth()
+  @ApiOperation({
+    summary: "List pending synthetic requests for the test founder",
+  })
   @ApiResponse({
     status: 200,
     schema: {
@@ -55,7 +58,7 @@ export class StagingFounderQueueController {
   @ApiResponse({ status: 401, schema: errorResponse(401, dispatchErrors) })
   @ApiResponse({ status: 403, schema: errorResponse(403, dispatchErrors) })
   @ApiResponse({ status: 503, schema: errorResponse(503, dispatchErrors) })
-  async list(
+  async listPendingSyntheticFounderRequests(
     @Req() req: AuthRequest,
     @Query() query: Record<string, unknown>,
     @Body() body: unknown,
