@@ -78,11 +78,19 @@ async function readForm(request) {
 /** Loopback-only server. The client owns the signed founder token, not HTML. */
 export async function startFounderQueuePreview(client, journal) {
   let origin;
-  const existing = await journal.read();
+  const sent = await journal.readReceipt();
+  let receipt = sent ? client.restoreSelection(sent) : null;
+  const existing = receipt ? null : await journal.read();
   const resumed = existing ? client.restoreSelection(existing) : null;
   let listed = resumed ? [resumed] : [];
   let pending = resumed?.bookingId ?? null;
   let busy = false;
+  const sentPage = () =>
+    render(
+      [],
+      nonce,
+      "Test offer sent. Visit not confirmed. Request: " + receipt.bookingId,
+    );
   const nonce = randomUUID();
   const accessCode = randomBytes(32).toString("base64url");
   const credential = Buffer.from(
@@ -130,6 +138,10 @@ export async function startFounderQueuePreview(client, journal) {
         return;
       }
       if (request.method === "GET" && request.url === "/") {
+        if (receipt) {
+          send(200, sentPage());
+          return;
+        }
         if (pending) {
           send(
             200,
@@ -199,13 +211,20 @@ export async function startFounderQueuePreview(client, journal) {
         try {
           client.restoreSelection(selected);
           await client.offer(id);
-          await journal.clear();
+          await journal.recordSent(selected);
+          receipt = selected;
           pending = null;
-          listed = listed.filter((row) => row.bookingId !== id);
-          send(
-            200,
-            render(listed, nonce, "Test offer sent. Visit not confirmed."),
-          );
+          listed = [];
+          // The verified receipt takes precedence even if the old intent
+          // cannot be removed. The disposable runner cleans up both files.
+          try {
+            await journal.clear();
+          } catch {
+            globalThis.console.warn(
+              "Could not clear the disposable offer intent.",
+            );
+          }
+          send(200, sentPage());
         } catch (error) {
           if (error instanceof FounderOfferUnavailable) {
             await journal.clear();

@@ -37,11 +37,11 @@ export function createFounderOfferJournal(
     .update(JSON.stringify([origin, founder, partnerId]))
     .digest("hex");
 
-  async function read() {
+  async function readRecord(recordPath) {
     let file;
     try {
       file = await open(
-        path,
+        recordPath,
         constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
       );
     } catch (error) {
@@ -65,5 +65,14 @@ export function createFounderOfferJournal(
     return publishPrivateFixture(path, JSON.stringify({ scope, request }));
   }
 
-  return { read, save, clear: () => unlink(path) };
+  // Persist the verified result before clearing the uncertain submission.
+  const receiptPath = path + ".sent";
+  return {
+    read: () => readRecord(path),
+    save,
+    readReceipt: () => readRecord(receiptPath),
+    recordSent: (request) =>
+      publishPrivateFixture(receiptPath, JSON.stringify({ scope, request })),
+    clear: () => unlink(path),
+  };
 }

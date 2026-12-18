@@ -248,4 +248,8 @@ SQL
   )
   test "$assigned_id" = "$original_id"
   printf 'Installed Customer read the one committed synthetic assignment at %s\n' "$SOURCE_SHA"
+  if [[ "$partner_ui" = true ]]; then
+    NODE_EXTRA_CA_CERTS="$d/ca.pem" node "$SUPPORT_DIR/native-partner-offer.mjs" verify-queue \
+      "$d/dispatch-operator-session.json" "$d/simulator-session.json" "$original_id"
+  fi
 fi

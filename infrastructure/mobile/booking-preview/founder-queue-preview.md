@@ -23,8 +23,11 @@ is uncertain, retry the same request. The preview remembers the selected booking
 and version in a private file inside the same disposable fixture, so restarting
 it does not turn an uncertain result into a blank list. No offer is sent on
 restart: the authenticated founder must press retry. A verified cutoff or
-availability conflict instead prompts a refresh. Sending an offer does not confirm the booking. The
-Customer confirmation still requires an accepted offer and committed reservation.
+availability conflict instead prompts a refresh. If the browser loses the
+confirmed Send response, reopen the preview in the same fixture to read the
+saved result without sending again. Sending an offer does not confirm the
+booking. Customer confirmation still requires an accepted offer and committed
+reservation.
 
 For focused code checks:
 

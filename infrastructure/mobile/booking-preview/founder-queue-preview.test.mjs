@@ -173,4 +173,19 @@ test("only the private browser can read or offer; explicit retry survives a rest
   assert.match(await sent.text(), /Test offer sent. Visit not confirmed./);
   assert.equal(posts.length, 2);
   assert.equal(await journal.read(), null);
+  assert.equal((await stat(path + ".sent")).mode & 0o777, 0o600);
+  assert.ok(
+    !(await readFile(path + ".sent", "utf8")).includes(fixture.founder),
+  );
+
+  // The browser may never receive the successful POST response. A fresh
+  // authenticated GET after a preview restart recovers the verified receipt.
+  await close(live.server);
+  live = await startFounderQueuePreview(client(), journal);
+  const receipt = await get();
+  assert.match(receipt, /Test offer sent. Visit not confirmed./);
+  assert.match(receipt, new RegExp(bookingId));
+  assert.doesNotMatch(receipt, /Retry same test offer|Send test offer/);
+  assert.equal(reads, 1);
+  assert.equal(posts.length, 2);
 });
