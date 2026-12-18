@@ -3,6 +3,23 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { link, open, unlink } from "node:fs/promises";
 
+export async function publishPrivateFixture(path, content) {
+  const temporary = path + "." + randomUUID();
+  const file = await open(temporary, "wx", 0o600);
+  try {
+    try {
+      await file.writeFile(content);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    // Publish a complete file and never replace another preview's result.
+    await link(temporary, path);
+  } finally {
+    await unlink(temporary);
+  }
+}
+
 export function createFounderOfferJournal(
   path,
   { origin, founder, partnerId },
@@ -35,21 +52,8 @@ export function createFounderOfferJournal(
     }
   }
 
-  async function save(request) {
-    const temporary = path + "." + randomUUID();
-    const file = await open(temporary, "wx", 0o600);
-    try {
-      try {
-        await file.writeFile(JSON.stringify({ scope, request }));
-        await file.sync();
-      } finally {
-        await file.close();
-      }
-      // Never replace another preview's pending selection.
-      await link(temporary, path);
-    } finally {
-      await unlink(temporary);
-    }
+  function save(request) {
+    return publishPrivateFixture(path, JSON.stringify({ scope, request }));
   }
 
   return { read, save, clear: () => unlink(path) };

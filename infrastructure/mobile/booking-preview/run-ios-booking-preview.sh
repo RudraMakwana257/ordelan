@@ -70,6 +70,9 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
+if [[ "$partner_ui" = true ]]; then
+  node --test "$SUPPORT_DIR"/{founder-queue-client,founder-queue-preview,native-partner-offer}.test.mjs
+fi
 cp apps/customer-mobile/package.json "$d/app-package.json"
 cp "$SUPPORT_DIR/isolated-booking-host.mjs" apps/api/scripts/
 cp "$SUPPORT_DIR/native-booking-entry.tsx" apps/customer-mobile/app/native-booking-fixture.local.tsx

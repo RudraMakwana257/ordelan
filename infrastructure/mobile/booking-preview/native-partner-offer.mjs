@@ -1,10 +1,13 @@
 // Disposable runner only. The founder creates the offer; the installed app accepts it.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, readFile, stat } from "node:fs/promises";
 import process from "node:process";
 import { URL } from "node:url";
-import { createFounderOfferJournal } from "./founder-offer-journal.mjs";
+import {
+  createFounderOfferJournal,
+  publishPrivateFixture,
+} from "./founder-offer-journal.mjs";
 import { createFounderQueueClient } from "./founder-queue-client.mjs";
 
 const [phase, operatorPath, customerPath, bookingId, output] =
@@ -46,6 +49,32 @@ async function call(token, path, status) {
   assert.equal(response.status, status);
   return response.json();
 }
+
+async function provisionSession(path, session) {
+  const content = JSON.stringify(session);
+  try {
+    await publishPrivateFixture(path, content);
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    const file = await open(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const info = await file.stat();
+      assert.ok(
+        info.isFile() && (info.mode & 0o077) === 0 && info.size <= 1024,
+        "Expected an existing private Partner session",
+      );
+      assert.ok(
+        (await file.readFile("utf8")) === content,
+        "Existing Partner session belongs to another offer or fixture",
+      );
+    } finally {
+      await file.close();
+    }
+  }
+}
 const ownerPath = "/v1/bookings/" + bookingId;
 const current = await call(customer.bearer, ownerPath, 200);
 assert.equal(current.id, bookingId);
@@ -75,16 +104,13 @@ if (phase === "prepare") {
   const inbox = await call(operator.partner, "/v1/partners/me/offers", 200);
   assert.equal(inbox.offers.length, 1);
   assert.equal(inbox.offers[0].id, created.offerId);
-  await writeFile(
-    output,
-    JSON.stringify({
-      origin: origin.origin,
-      bearer: operator.partner,
-      serviceId: customer.fixture.serviceId,
-      key: randomUUID(),
-    }),
-    { flag: "wx", mode: 0o600 },
-  );
+  await provisionSession(output, {
+    origin: origin.origin,
+    bearer: operator.partner,
+    serviceId: customer.fixture.serviceId,
+    // The verified offer ID is stable across retries of founder preparation.
+    key: created.offerId,
+  });
 } else {
   assert.equal(current.status, "ASSIGNED");
   assert.equal(current.version, 2);
