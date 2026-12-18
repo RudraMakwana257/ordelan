@@ -93,6 +93,7 @@ async function seed(connectionString, fixture, actorIds, dispatchSql) {
       ],
     );
     await setup.query("COMMIT");
+    return guard;
   } catch (error) {
     await setup.query("ROLLBACK");
     throw error;
@@ -152,7 +153,7 @@ async function main() {
     sessionId: randomUUID(),
   }));
   const [{ userId }] = actors;
-  await seed(
+  const guardId = await seed(
     migrateUrl.href,
     fixture,
     actors.map((actor) => actor.userId),
@@ -191,17 +192,21 @@ async function main() {
   pool.on("error", () =>
     console.error("Synthetic booking database connection failed"),
   );
-  const booking = new PostgresStagingBooking(pool);
+  const dispatchScope = withDispatch
+    ? { guardId, partnerId: actors[2].userId }
+    : undefined;
+  const booking = new PostgresStagingBooking(pool, dispatchScope);
   const store = withDispatch
     ? new PostgresIsolatedDispatch(pool, userId)
     : null;
-  const dispatch = store
-    ? new IsolatedStagingDispatch(store, {
-        adminId: actors[1].userId,
-        partnerId: actors[2].userId,
-        slotId: fixture.slotId,
-      })
-    : undefined;
+  const dispatch =
+    store && dispatchScope
+      ? new IsolatedStagingDispatch(store, {
+          adminId: actors[1].userId,
+          partnerId: dispatchScope.partnerId,
+          slotId: fixture.slotId,
+        })
+      : undefined;
   class SimulatorBookingFixture {}
   Module({
     imports: [
