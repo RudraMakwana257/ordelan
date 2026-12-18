@@ -45,3 +45,34 @@ app bundle, simulator storage, or logs. The isolated PostgreSQL check separately
 proves that an owner read stays requested before commit, a forced write failure
 rolls back the reservation, and the original POST receipt stays immutable. No
 schema changes are added to normal migration history.
+
+### Test-only Partner offer screen
+
+The visual-review Partner screen is isolated in
+`apps/partner-mobile/test-preview`. Its entry is not reachable from the stock
+Partner entry. The dedicated **Isolated iOS Partner offer preview** workflow
+selects the test entry only in a disposable checkout and restores both original
+manifests on exit. It installs both apps on a freshly created simulator and
+trusts only the runner's temporary HTTPS fixture root there.
+
+After the Customer has a committed synthetic request, the harness uses the
+signed founder session to create the offer and verifies it is visible to the
+one intended signed Partner. The installed Partner test must open the offer and
+tap **Accept test offer**; no host script calls the accept endpoint in this
+mode. The harness then checks the Partner inbox is empty (which on its own
+would not prove acceptance), the Customer API returned ASSIGNED for the original
+booking ID, and the installed Customer app reopened the same committed status.
+The existing reservation and outbox cardinality checks still apply.
+
+The Partner screen shows fixture time in IST and does not invent earnings or a
+customer location. An ambiguous submission remains uncertain until the tester
+explicitly retries the same action using its captured offer version and key.
+There is no automatic or across-process replay. Neither app receives Partner
+fixture auth in a normal build. There are no provider accounts, real bookings,
+payment, notifications or deployments. The five locale drafts still require
+human language review. Android JavaScript packaging is not installed-device
+evidence; the installed Partner run above is iOS simulator evidence only.
+
+Linux checks that do not require Xcode:
+`node --test apps/partner-mobile/test-preview/*.test.mjs` and
+`pnpm --filter @ordelan/partner-mobile exec tsc --project tsconfig.test-preview.json`.
