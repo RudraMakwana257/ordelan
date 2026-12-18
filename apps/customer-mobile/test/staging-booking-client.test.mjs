@@ -159,6 +159,78 @@ test("only the same-ID current status read can return the exact assigned version
   assert.deepEqual(await client.read(bookingId), assigned);
 });
 
+test("rejects calendar rollovers in quote, receipt, and status timestamps", async (t) => {
+  const marchVisit = {
+    startAt: "2030-03-02T04:30:00Z",
+    endAt: "2030-03-02T05:00:00Z",
+  };
+  const marchQuote = {
+    ...quote,
+    ...marchVisit,
+    expiresAt: "2030-03-02T02:05:00Z",
+  };
+  const invalidQuoteTimes = {
+    startAt: "2030-02-30T04:30:00Z",
+    endAt: "2030-02-30T05:00:00Z",
+    expiresAt: "2030-02-30T02:05:00Z",
+  };
+  for (const [field, timestamp] of Object.entries(invalidQuoteTimes)) {
+    await t.test(`quote ${field}`, async () => {
+      const { client } = mockClient({
+        status: 201,
+        body: { ...marchQuote, [field]: timestamp },
+      });
+      await assert.rejects(client.quote({ serviceId, slotId }), /Invalid test/);
+    });
+  }
+
+  await t.test("receipt deadline at hour 24", async () => {
+    const { client } = mockClient({
+      status: 201,
+      body: {
+        ...booking,
+        ...marchVisit,
+        confirmationDeadline: "2030-03-01T24:00:00Z",
+      },
+    });
+    await assert.rejects(
+      client.send({ quoteId, quoteVersion: 1 }, "stable-key"),
+      /Invalid test booking status/,
+    );
+  });
+
+  await t.test(
+    "assigned status with invalid confirmation deadline",
+    async () => {
+      const { client } = mockClient({
+        status: 200,
+        body: {
+          ...booking,
+          ...marchVisit,
+          status: "ASSIGNED",
+          version: 2,
+          confirmationDeadline: "2030-02-30T03:30:00Z",
+        },
+      });
+      await assert.rejects(
+        client.read(bookingId),
+        /Invalid test booking status/,
+      );
+    },
+  );
+});
+
+test("retains valid leap-day UTC timestamps and fractional seconds", async () => {
+  const leapDay = {
+    ...quote,
+    startAt: "2032-02-29T04:30:00.125Z",
+    endAt: "2032-02-29T05:00:00Z",
+    expiresAt: "2032-02-29T02:05:00.5Z",
+  };
+  const { client } = mockClient({ status: 201, body: leapDay });
+  assert.deepEqual(await client.quote({ serviceId, slotId }), leapDay);
+});
+
 test("a session lookup that finishes after the deadline never starts a request", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const session = Promise.withResolvers();

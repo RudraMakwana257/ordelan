@@ -42,10 +42,15 @@ function isRecord(x: unknown): x is Record<string, unknown> {
 }
 
 function validTime(x: unknown): x is string {
+  if (typeof x !== "string") return false;
+  const utc = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z$/.exec(x);
+  if (!utc) return false;
+
+  // Date can normalize impossible dates and hour 24 to another day.
+  const date = new Date(x);
   return (
-    typeof x === "string" &&
-    /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(x) &&
-    Number.isFinite(Date.parse(x))
+    Number.isFinite(date.getTime()) &&
+    date.toISOString().startsWith(utc[1] + ".")
   );
 }
 
