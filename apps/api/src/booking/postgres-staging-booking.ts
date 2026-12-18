@@ -101,7 +101,9 @@ export class PostgresStagingBooking extends StagingBookingPort {
     try {
       await db.query("BEGIN ISOLATION LEVEL READ COMMITTED");
       const result = await this.persist(db, customerId, key, hash, input);
-      await db.query("COMMIT");
+      const commit = await db.query("COMMIT");
+      if (commit.command !== "COMMIT")
+        throw new BookingFailure("SERVICE_UNAVAILABLE");
       return result;
     } catch (error) {
       try {
