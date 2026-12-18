@@ -192,6 +192,7 @@ export async function startFounderQueuePreview(client, journal) {
       try {
         const form = await readForm(request);
         const id = form.get("bookingId");
+        const replayingReceipt = receipt?.bookingId === id;
         const selected = listed.find((row) => row.bookingId === id);
         if (
           form.size !== 2 ||
@@ -199,9 +200,13 @@ export async function startFounderQueuePreview(client, journal) {
           !id ||
           !uuid.test(id) ||
           (pending && pending !== id) ||
-          !selected
+          (!replayingReceipt && !selected)
         ) {
           send(403, "Select a pending request from the local preview.");
+          return;
+        }
+        if (replayingReceipt) {
+          send(200, sentPage());
           return;
         }
         if (!pending) {
