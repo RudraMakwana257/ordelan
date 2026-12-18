@@ -14,6 +14,7 @@ import { Client, Pool } from "pg";
 import { PostgresStagingBooking } from "../dist/booking/postgres-staging-booking.js";
 import { StagingBookingModule } from "../dist/booking/staging-booking.module.js";
 import { IsolatedBookingDispatchRead } from "../dist/booking/isolated-booking-dispatch-read.js";
+import { PostgresIsolatedFounderQueue } from "../dist/booking/isolated-founder-queue.js";
 import { IsolatedStagingDispatch } from "../dist/booking/isolated-staging-dispatch.js";
 import { PostgresIsolatedDispatch } from "../dist/booking/postgres-isolated-dispatch.js";
 
@@ -231,12 +232,23 @@ async function main() {
           ? new IsolatedBookingDispatchRead(booking, store, fixture.slotId)
           : booking,
         dispatch,
+        withDispatch
+          ? new PostgresIsolatedFounderQueue(pool, {
+              founderId: actors[1].userId,
+              customerId: userId,
+              slotId: fixture.slotId,
+            })
+          : undefined,
       ),
     ],
   })(SimulatorBookingFixture);
   let app;
   let wroteSession = false;
   let wroteDispatchSession = false;
+  let tcpConnections = 0;
+  let tlsConnections = 0;
+  let certificateAlerts = 0;
+  let otherTlsErrors = 0;
   try {
     app = await NestFactory.create(
       SimulatorBookingFixture,
@@ -261,6 +273,23 @@ async function main() {
                 : null;
         if (route) console.log(`fixture-http: ${route} ${reply.statusCode}`);
       });
+    // Keep only counters from the disposable loopback transport. Never log
+    // exception messages, request headers, credentials, or client addresses.
+    const server = app.getHttpServer();
+    server.on("connection", () => tcpConnections++);
+    server.on("secureConnection", () => tlsConnections++);
+    server.on("tlsClientError", (error) => {
+      if (
+        [
+          "ERR_SSL_SSLV3_ALERT_BAD_CERTIFICATE",
+          "ERR_SSL_SSLV3_ALERT_CERTIFICATE_UNKNOWN",
+          "ERR_SSL_TLSV1_ALERT_UNKNOWN_CA",
+          "ERR_SSL_SSLV3_ALERT_CERTIFICATE_EXPIRED",
+        ].includes(error.code)
+      )
+        certificateAlerts++;
+      else otherTlsErrors++;
+    });
     await app.listen(0, "127.0.0.1");
     const address = app.getHttpServer().address();
     if (address?.address !== "127.0.0.1" || !address.port)
@@ -309,6 +338,10 @@ async function main() {
     } finally {
       try {
         await app?.close();
+        if (app)
+          console.log(
+            `fixture-transport: tcp=${tcpConnections} tls=${tlsConnections} certificate-alert=${certificateAlerts} other-tls-error=${otherTlsErrors}`,
+          );
       } finally {
         await pool.end();
       }
