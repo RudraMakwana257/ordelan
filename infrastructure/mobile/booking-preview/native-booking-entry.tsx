@@ -43,6 +43,7 @@ async function readConnection(
   const { origin, bearer, scope, key } = payload;
   const shouldLoseFirstPostResponse =
     "loseFirstResponse" in payload && payload.loseFirstResponse === true;
+  let loseNextStatusResponse = false;
   const lostKey = `ordelan:ci:lost-response:${encodeURIComponent(scope)}`;
 
   // Reserve a generation before display; re-injection preserves this counter.
@@ -101,8 +102,19 @@ async function readConnection(
     newRequestKey: () => `${key}-${generation}-${++intent}`,
     client: {
       ...api,
+      async send(input, key) {
+        const booking = await api.send(input, key);
+        // Exercise one status outage after the explicit POST replay succeeds
+        // in this process. A later relaunch reads the assignment normally.
+        loseNextStatusResponse = shouldLoseFirstPostResponse;
+        return booking;
+      },
       async read(id) {
         const booking = await api.read(id);
+        if (loseNextStatusResponse) {
+          loseNextStatusResponse = false;
+          throw new Error("Isolated fixture dropped the status response");
+        }
         if (booking.id === id) reportRead(booking.id);
         return booking;
       },

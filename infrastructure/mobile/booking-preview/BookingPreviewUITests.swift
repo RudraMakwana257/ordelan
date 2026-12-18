@@ -108,6 +108,13 @@ final class BookingPreviewUITests: XCTestCase {
         let freshRead = app.staticTexts.matching(identifier: "isolated-booking-read-completed").firstMatch
         XCTAssertFalse(freshRead.exists)
         tapVisible(bookingAction("reopen"), named: "Check request status")
+        let unavailable = app.staticTexts["We couldn’t check the request. Try again."]
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 15), "The dropped status response must remain retryable")
+        XCTAssertTrue(app.staticTexts[initialBookingID].exists, "The known booking ID must stay visible")
+        XCTAssertFalse(app.staticTexts["Test visit confirmed"].exists)
+        XCTAssertFalse(bookingAction("load-quote").exists)
+        XCTAssertFalse(freshRead.exists)
+        tapVisible(bookingAction("reopen"), named: "Check request status")
         XCTAssertTrue(freshRead.waitForExistence(timeout: 15), "No successful status read after the tap")
         XCTAssertEqual(freshRead.label, "Read complete: " + initialBookingID)
         XCTAssertTrue(app.staticTexts[initialBookingID].waitForExistence(timeout: 15))
