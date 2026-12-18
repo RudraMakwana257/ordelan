@@ -235,6 +235,41 @@ export async function assertStagingBooking(t, setup, runtimeUrl) {
   const claim = { quoteId: quoted.json().id, quoteVersion: 1 };
   reject(await send(1, "POST", bookings, claim, "foreign"), 404, "NOT_FOUND");
   reject(await send(0, "POST", bookings, claim), 400, "INVALID_REQUEST");
+  const abortingPool = {
+    async connect() {
+      const db = await pool.connect();
+      return {
+        async query(sql, values) {
+          // Lose the transaction after the request writes have succeeded.
+          if (sql === "COMMIT") {
+            await assert.rejects(db.query("SELECT 1 / 0"), { code: "22012" });
+          }
+          const result = await db.query(sql, values);
+          if (sql === "COMMIT") assert.equal(result.command, "ROLLBACK");
+          return result;
+        },
+        release: (discard) => db.release(discard),
+      };
+    },
+  };
+  await assert.rejects(
+    new PostgresStagingBooking(abortingPool).request(
+      users[0].userId,
+      "same",
+      claim,
+    ),
+    { code: "SERVICE_UNAVAILABLE" },
+  );
+  const rolledBack = await setup.query(
+    `SELECT
+       NOT EXISTS (SELECT 1 FROM ordelan.staging_requested_bookings WHERE quote_id = $1) AS no_booking,
+       NOT EXISTS (SELECT 1 FROM ordelan.staging_booking_request_keys WHERE customer_id = $2) AS no_key,
+       NOT EXISTS (SELECT 1 FROM ordelan.staging_admission_records WHERE guard_id = $3) AS no_admission`,
+    [claim.quoteId, users[0].userId, guardId],
+  );
+  assert.deepEqual(rolledBack.rows, [
+    { no_booking: true, no_key: true, no_admission: true },
+  ]);
   const retry = await Promise.all([
     send(0, "POST", bookings, claim, "same"),
     send(0, "POST", bookings, claim, "same"),
