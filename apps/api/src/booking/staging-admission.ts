@@ -41,3 +41,17 @@ export async function recordStagingAdmission(
     [bookingId, guardId, deadline],
   );
 }
+
+/** Release an active record while holding its admission guard. */
+export async function releaseStagingAdmission(
+  db: PoolClient,
+  bookingId: string,
+  guardId: string,
+) {
+  const released = await db.query(
+    `DELETE FROM ordelan.staging_admission_records
+     WHERE booking_id = $1 AND guard_id = $2`,
+    [bookingId, guardId],
+  );
+  if (released.rowCount !== 1) throw new BookingFailure("SERVICE_UNAVAILABLE");
+}

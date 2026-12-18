@@ -8,7 +8,10 @@ import type {
   IsolatedDispatchStore,
   Offer,
 } from "./isolated-staging-dispatch.js";
-import { lockStagingAdmission } from "./staging-admission.js";
+import {
+  lockStagingAdmission,
+  releaseStagingAdmission,
+} from "./staging-admission.js";
 import { DispatchFailure } from "./staging-dispatch.port.js";
 import type {
   AcceptedOffer,
@@ -36,22 +39,26 @@ type OfferRow = {
 type AcceptedRow = { offer_id: string; booking_id: string; accepted_at: Date };
 type Operation = "offer" | "accept";
 
+// Keep assigned bookings visible to conflict checks after their admission is released.
 const selectCandidate = `
-  SELECT b.id AS booking_id, a.guard_id, q.slot_id, b.version,
+  SELECT b.id AS booking_id, s.guard_id, q.slot_id, b.version,
          b.confirmation_deadline, o.id AS offer_id, o.partner_id,
          o.expires_at, r.accepted_at
   FROM ordelan.staging_requested_bookings b
   JOIN ordelan.staging_quotes q ON q.id = b.quote_id AND q.customer_id = b.customer_id
-  JOIN ordelan.staging_admission_records a ON a.booking_id = b.id
+  JOIN ordelan.staging_visit_slots s ON s.id = q.slot_id
+  LEFT JOIN ordelan.staging_admission_records a ON a.booking_id = b.id AND a.guard_id = s.guard_id
   LEFT JOIN ordelan.synthetic_dispatch_offers o ON o.booking_id = b.id
   LEFT JOIN ordelan.synthetic_dispatch_reservations r ON r.booking_id = b.id
   WHERE b.customer_id = $1 AND q.slot_id = $2
+    AND (a.booking_id IS NOT NULL OR r.booking_id IS NOT NULL)
 `;
 
 function candidate(row: CandidateRow): Candidate {
   return {
     bookingId: row.booking_id,
     slotId: row.slot_id,
+    guardId: row.guard_id,
     version: row.accepted_at === null ? row.version : row.version + 1,
     status: row.accepted_at === null ? "REQUESTED" : "ASSIGNED",
     cutoff: row.confirmation_deadline,
@@ -226,6 +233,7 @@ class PostgresDispatchTransaction implements DispatchTransaction {
     );
     const row = result.rows[0];
     if (!row) throw new DispatchFailure("OFFER_CONFLICT");
+    await releaseStagingAdmission(this.db, booking.bookingId, booking.guardId);
     await appendOutboxEvent(this.db, {
       eventId: randomUUID(),
       aggregateId: booking.bookingId,
