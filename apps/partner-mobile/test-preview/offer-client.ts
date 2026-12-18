@@ -20,10 +20,15 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 function instant(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const utc = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z$/.exec(value);
+  if (!utc) return false;
+
+  // Reject calendar and hour rollover without losing valid wire precision.
+  const parsed = new Date(value);
   return (
-    typeof value === "string" &&
-    /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value) &&
-    Number.isFinite(Date.parse(value))
+    Number.isFinite(parsed.getTime()) &&
+    parsed.toISOString().startsWith(utc[1] + ".")
   );
 }
 

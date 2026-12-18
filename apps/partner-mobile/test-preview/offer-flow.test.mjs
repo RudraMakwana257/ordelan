@@ -162,3 +162,57 @@ test("stock entry cannot reach the preview and the preview rejects external orig
     );
   }
 });
+
+test("invalid calendar timestamps cannot open a test offer", async () => {
+  const marchOffer = {
+    ...offer,
+    expiresAt: "2030-03-03T03:30:00Z",
+    startAt: "2030-03-03T04:30:00Z",
+    endAt: "2030-03-05T05:00:00Z",
+  };
+  for (const [field, malformed] of [
+    ["expiresAt", "2030-02-30T03:30:00Z"],
+    ["startAt", "2030-03-03T24:00:00Z"],
+    ["endAt", "2030-03-03T24:00:00Z"],
+  ]) {
+    const client = createOfferClient(options, async () =>
+      globalThis.Response.json({
+        offers: [{ ...marchOffer, [field]: malformed }],
+      }),
+    );
+    await assert.rejects(client.list(), /Invalid synthetic test offer/, field);
+  }
+});
+
+test("an invalid acceptance time stays uncertain; a valid leap-day retry can confirm", async () => {
+  const leapOffer = {
+    ...offer,
+    expiresAt: "2032-02-29T03:30:00Z",
+    startAt: "2032-02-29T04:30:00Z",
+    endAt: "2032-02-29T05:00:00Z",
+  };
+  const valid = { ...receipt, acceptedAt: "2032-02-29T03:10:00.123456Z" };
+  let writes = 0;
+  const client = createOfferClient(options, async (_url, init) =>
+    globalThis.Response.json(
+      init.method === "GET"
+        ? { offers: [leapOffer] }
+        : ++writes === 1
+          ? { ...receipt, acceptedAt: "2030-02-29T03:10:00Z" }
+          : valid,
+    ),
+  );
+  const states = [];
+  const flow = createOfferFlow(client, key, (state) => states.push(state));
+  await flow.refresh();
+  await flow.submit();
+  assert.equal(states.at(-1).kind, "uncertain");
+  assert.equal(writes, 1);
+  await flow.submit();
+  assert.deepEqual(states.at(-1), {
+    kind: "accepted",
+    offer: leapOffer,
+    receipt: valid,
+  });
+  assert.equal(writes, 2);
+});
