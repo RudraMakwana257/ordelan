@@ -119,6 +119,7 @@ export function CataloguePreview({
         )}
       {detail ? (
         <Pressable
+          testID="catalogue-back"
           accessibilityRole="button"
           accessibilityLanguage={locale}
           onPress={() => navigate(false)}
@@ -150,6 +151,7 @@ export function CataloguePreview({
       <Text
         key={detail ? "detail" : "catalogue"}
         ref={heading}
+        testID={detail ? "catalogue-service-heading" : "catalogue-heading"}
         accessible
         accessibilityRole="header"
         accessibilityLanguage={locale}
@@ -206,6 +208,7 @@ export function CataloguePreview({
             </>
           ) : (
             <Pressable
+              testID="catalogue-view-service"
               accessibilityRole="button"
               accessibilityLanguage={locale}
               onPress={() => navigate(true)}
