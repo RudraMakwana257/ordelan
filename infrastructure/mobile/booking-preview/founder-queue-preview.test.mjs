@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import fs from "node:fs/promises";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createFounderOfferJournal } from "./founder-offer-journal.mjs";
+import { URLSearchParams } from "node:url";
+import {
+  createFounderOfferJournal,
+  publishPrivateFixture,
+} from "./founder-offer-journal.mjs";
 import { createFounderQueueClient } from "./founder-queue-client.mjs";
 import { startFounderQueuePreview } from "./founder-queue-preview.mjs";
 
@@ -22,6 +29,34 @@ const row = {
   startAt: "2030-01-01T04:30:00.000Z",
   endAt: "2030-01-01T05:00:00.000Z",
 };
+
+test("temporary cleanup failure preserves both successful and refused publication", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ordelan-founder-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "offer.json");
+  const unlink = fs.unlink;
+  const cleanup = t.mock.method(fs, "unlink", async (name) => {
+    if (name.startsWith(path + "."))
+      throw Object.assign(new Error("Temporary file cannot be removed"), {
+        code: "EACCES",
+      });
+    await unlink(name);
+  });
+  const warning = t.mock.method(globalThis.console, "warn", () => {});
+  syncBuiltinESMExports();
+  try {
+    await publishPrivateFixture(path, "first offer");
+    assert.equal(await readFile(path, "utf8"), "first offer");
+    await assert.rejects(publishPrivateFixture(path, "another offer"), {
+      code: "EEXIST",
+    });
+    assert.equal(await readFile(path, "utf8"), "first offer");
+    assert.equal(warning.mock.callCount(), 2);
+  } finally {
+    cleanup.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
 
 test("only the private browser can read or offer; explicit retry survives a restart", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "ordelan-founder-"));

@@ -16,7 +16,16 @@ export async function publishPrivateFixture(path, content) {
     // Publish a complete file and never replace another preview's result.
     await link(temporary, path);
   } finally {
-    await unlink(temporary);
+    try {
+      await unlink(temporary);
+    } catch (error) {
+      // The disposable runner removes its private directory at teardown.
+      // Cleanup here must not change the result of publication.
+      if (error.code !== "ENOENT")
+        globalThis.console.warn(
+          "Could not remove a disposable preview temporary file.",
+        );
+    }
   }
 }
 
