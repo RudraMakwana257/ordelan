@@ -3,11 +3,15 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { registerRootComponent } from "expo";
 import { createOfferClient } from "./offer-client";
 import { OfferScreen } from "./offer-screen";
+import { createOneTimeSessionReader } from "./offer-session";
 
 const sessionKey = "ordelan:ci:one-time-partner-offer-session";
+const readSession = createOneTimeSessionReader(
+  () => AsyncStorage.getItem(sessionKey),
+  () => AsyncStorage.removeItem(sessionKey),
+);
 async function readFixture() {
-  const raw = await AsyncStorage.getItem(sessionKey);
-  const payload: unknown = raw ? JSON.parse(raw) : null;
+  const payload: unknown = JSON.parse(await readSession());
   if (
     !payload ||
     typeof payload !== "object" ||

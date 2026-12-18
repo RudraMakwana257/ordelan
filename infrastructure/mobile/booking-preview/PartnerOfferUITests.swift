@@ -32,5 +32,15 @@ final class PartnerOfferUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [confirmed], timeout: 25), .completed,
                        "The installed screen must show a verified acceptance receipt")
         XCTAssertFalse(button.exists)
+
+        app.terminate()
+        app.launch()
+        let unavailable = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND label == %@", "Test session unavailable"),
+            object: state
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [unavailable], timeout: 45), .completed,
+                       "A relaunched Partner app must not reopen the consumed test session")
+        XCTAssertFalse(button.exists)
     }
 }

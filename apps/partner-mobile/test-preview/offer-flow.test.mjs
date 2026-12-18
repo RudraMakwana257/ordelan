@@ -3,6 +3,7 @@ import test from "node:test";
 import { URL } from "node:url";
 import { createOfferClient } from "./offer-client.ts";
 import { createOfferFlow } from "./offer-flow.ts";
+import { createOneTimeSessionReader } from "./offer-session.ts";
 
 const options = {
   origin: "https://127.0.0.1:18443",
@@ -215,4 +216,48 @@ test("an invalid acceptance time stays uncertain; a valid leap-day retry can con
     receipt: valid,
   });
   assert.equal(writes, 2);
+});
+
+test("consume the fixture before exposure and never reload it across processes", async () => {
+  let stored = "synthetic session";
+  let consumes = 0;
+  let releaseRemoval;
+  const removal = new Promise((resolve) => {
+    releaseRemoval = resolve;
+  });
+  const reader = () =>
+    createOneTimeSessionReader(
+      async () => stored,
+      async () => {
+        consumes++;
+        await removal;
+        stored = null;
+      },
+    );
+  const read = reader();
+  const pending = read();
+  let exposed = false;
+  void pending.then(() => {
+    exposed = true;
+  });
+  assert.equal(read(), pending);
+  await Promise.resolve();
+  assert.equal(consumes, 1);
+  assert.equal(exposed, false);
+  releaseRemoval();
+  assert.equal(await pending, "synthetic session");
+  await assert.rejects(reader()(), /No disposable Partner session/);
+  assert.equal(consumes, 1);
+});
+
+test("a failed fixture removal never exposes a session", async () => {
+  const read = createOneTimeSessionReader(
+    async () => "synthetic session",
+    async () => {
+      throw new Error("fixture removal failed");
+    },
+  );
+  const first = read();
+  await assert.rejects(first, /fixture removal failed/);
+  assert.equal(read(), first);
 });
