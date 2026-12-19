@@ -185,6 +185,48 @@ test("invalid calendar timestamps cannot open a test offer", async () => {
   }
 });
 
+test("the inbox preserves a visit interval within one millisecond", async () => {
+  const shortVisit = {
+    ...offer,
+    expiresAt: "2030-01-02T04:30:00.0001Z",
+    startAt: "2030-01-02T04:30:00.0002Z",
+    endAt: "2030-01-02T04:30:00.0003Z",
+  };
+  const list = (row) =>
+    createOfferClient(options, async () =>
+      globalThis.Response.json({ offers: [row] }),
+    ).list();
+  assert.deepEqual(await list(shortVisit), shortVisit);
+  const cutoffAtStart = {
+    ...shortVisit,
+    expiresAt: "2030-01-02T04:30:00.000200Z",
+  };
+  assert.deepEqual(await list(cutoffAtStart), cutoffAtStart);
+  await assert.rejects(
+    list({ ...shortVisit, endAt: "2030-01-02T04:30:00.000200Z" }),
+    /Invalid synthetic test offer/,
+  );
+  await assert.rejects(
+    list({ ...shortVisit, endAt: "2030-01-02T04:30:00.0001Z" }),
+    /Invalid synthetic test offer/,
+  );
+});
+
+test("the inbox rejects a cutoff after the visit starts within one millisecond", async () => {
+  const client = createOfferClient(options, async () =>
+    globalThis.Response.json({
+      offers: [
+        {
+          ...offer,
+          expiresAt: "2030-01-02T04:30:00.0002Z",
+          startAt: "2030-01-02T04:30:00.0001Z",
+        },
+      ],
+    }),
+  );
+  await assert.rejects(client.list(), /Invalid synthetic test offer/);
+});
+
 test("an invalid acceptance time stays uncertain; a valid leap-day retry can confirm", async () => {
   const leapOffer = {
     ...offer,
