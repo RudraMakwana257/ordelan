@@ -50,6 +50,7 @@ export function CataloguePreview({
   bookingConnection?: IsolatedBookingConnection;
 }) {
   const [locale, setLocale] = useState<CatalogueLocale>("en");
+  const [showLanguages, setShowLanguages] = useState(false);
   const [detail, setDetail] = useState(false);
   const [resumeScope, setResumeScope] = useState<string>();
   const setResumeAvailable = useCallback(
@@ -64,6 +65,8 @@ export function CataloguePreview({
   const heading = useRef<HostInstance>(null);
   const moveFocus = useRef(false);
   const t = getCatalogueTranslation(locale);
+  const currentLanguage =
+    languages.find(({ id }) => id === locale)?.label ?? languages[0].label;
   const bookingDetail = detail && __DEV__ && !!bookingConnection;
   const price = new Intl.NumberFormat(numberLocale[locale], {
     style: "currency",
@@ -129,23 +132,48 @@ export function CataloguePreview({
         </Pressable>
       ) : (
         <View style={styles.localePanel}>
-          <Text accessibilityLanguage={locale} style={styles.caption}>
-            {t("language")}
-          </Text>
-          <View style={styles.options}>
-            {languages.map(({ id, label }) => (
-              <Pressable
-                key={id}
-                accessibilityRole="button"
-                accessibilityState={{ selected: id === locale }}
-                accessibilityLanguage={id}
-                onPress={() => setLocale(id)}
-                style={[styles.localeButton, id === locale && styles.selected]}
-              >
-                <Text style={styles.link}>{label}</Text>
-              </Pressable>
-            ))}
-          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${t("language")}: ${currentLanguage}`}
+            accessibilityLanguage={locale}
+            accessibilityState={{ expanded: showLanguages }}
+            onPress={() => setShowLanguages((expanded) => !expanded)}
+            style={({ pressed }) => [
+              styles.languageToggle,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={[styles.caption, styles.languageLabel]}>
+              {t("language")}
+            </Text>
+            <View style={styles.languageValue}>
+              <Text style={[styles.link, styles.languageLabel]}>
+                {currentLanguage}
+              </Text>
+              <Text style={styles.languageIndicator}>
+                {showLanguages ? "−" : "+"}
+              </Text>
+            </View>
+          </Pressable>
+          {showLanguages && (
+            <View style={styles.options}>
+              {languages.map(({ id, label }) => (
+                <Pressable
+                  key={id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: id === locale }}
+                  accessibilityLanguage={id}
+                  onPress={() => setLocale(id)}
+                  style={[
+                    styles.localeButton,
+                    id === locale && styles.selected,
+                  ]}
+                >
+                  <Text style={styles.link}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
         </View>
       )}
       <Text
@@ -270,7 +298,30 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     flexShrink: 1,
   },
-  localePanel: { gap: 4 },
+  localePanel: { gap: 8 },
+  languageToggle: {
+    minHeight: 48,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    backgroundColor: colors.white,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  languageLabel: { flexShrink: 1 },
+  languageValue: {
+    maxWidth: "100%",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 8,
+  },
+  languageIndicator: { color: colors.action, fontSize: 18, fontWeight: "700" },
   options: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   localeButton: {
     minHeight: 48,
