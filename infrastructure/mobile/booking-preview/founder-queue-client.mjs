@@ -66,11 +66,14 @@ export function createFounderQueueClient(
     if (response.redirected || (response.url && response.url !== url))
       throw new Error("Synthetic dispatch endpoint was not verified");
     if (input && response.status === 409) {
-      const payload = await response.json();
+      const error = (await response.json())?.error;
+      // The preview clears its saved intent only for a complete dispatch error.
       if (
-        ["BOOKING_CONFLICT", "PARTNER_UNAVAILABLE"].includes(
-          payload?.error?.code,
-        )
+        typeof error?.requestId === "string" &&
+        error.requestId.length > 0 &&
+        typeof error.message === "string" &&
+        error.message.length > 0 &&
+        ["BOOKING_CONFLICT", "PARTNER_UNAVAILABLE"].includes(error.code)
       )
         throw new FounderOfferUnavailable(
           "The test offer is no longer available",

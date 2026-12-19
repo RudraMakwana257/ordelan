@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createFounderQueueClient } from "./founder-queue-client.mjs";
+import {
+  createFounderQueueClient,
+  FounderOfferUnavailable,
+} from "./founder-queue-client.mjs";
 
 const bookingId = "10000000-0000-4000-8000-000000000001";
 const partnerId = "20000000-0000-4000-8000-000000000001";
@@ -57,17 +60,46 @@ test("only explicit selection can offer the listed booking, with a stable retry 
   await assert.rejects(client.offer(bookingId), /Select a pending/);
 });
 
-test("verified conflict is distinct from an unverified response", async () => {
-  const { FounderOfferUnavailable } =
-    await import("./founder-queue-client.mjs");
-  const client = createFounderQueueClient(fixture, async (_url, init) =>
-    init.method === "GET"
-      ? globalThis.Response.json({ requests: [booking] })
-      : globalThis.Response.json(
-          { error: { code: "BOOKING_CONFLICT" } },
-          { status: 409 },
-        ),
-  );
-  await client.list();
-  await assert.rejects(client.offer(bookingId), FounderOfferUnavailable);
+test("only a complete expected 409 can retire the offer intent", async (t) => {
+  const conflict = {
+    code: "BOOKING_CONFLICT",
+    message: "The test booking is unavailable",
+    requestId: "synthetic-request",
+  };
+  for (const { name, error, status = 409, definitive = false } of [
+    { name: "booking conflict", error: conflict, definitive: true },
+    {
+      name: "partner unavailable",
+      error: { ...conflict, code: "PARTNER_UNAVAILABLE" },
+      definitive: true,
+    },
+    {
+      name: "missing request ID",
+      error: { ...conflict, requestId: undefined },
+    },
+    { name: "empty request ID", error: { ...conflict, requestId: "" } },
+    { name: "missing message", error: { ...conflict, message: undefined } },
+    { name: "empty message", error: { ...conflict, message: "" } },
+    { name: "non-string message", error: { ...conflict, message: [] } },
+    { name: "wrong HTTP status", error: conflict, status: 503 },
+    {
+      name: "unrecognized conflict code",
+      error: { ...conflict, code: "IDEMPOTENCY_CONFLICT" },
+    },
+  ]) {
+    await t.test(name, async () => {
+      const client = createFounderQueueClient(fixture, async (_url, init) =>
+        init.method === "GET"
+          ? globalThis.Response.json({ requests: [booking] })
+          : globalThis.Response.json({ error }, { status }),
+      );
+      await client.list();
+      await assert.rejects(
+        client.offer(bookingId),
+        definitive
+          ? FounderOfferUnavailable
+          : { message: "Synthetic dispatch request was not verified" },
+      );
+    });
+  }
 });
