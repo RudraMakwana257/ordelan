@@ -139,6 +139,7 @@ final class BookingPreviewUITests: XCTestCase {
         tapVisible(bookingAction("reopen"), named: "Check request status")
         let unavailable = app.staticTexts["We couldn’t check the request. Try again."]
         XCTAssertTrue(unavailable.waitForExistence(timeout: 15), "The dropped status response must remain retryable")
+        XCTAssertTrue(app.staticTexts["Last known test request details"].exists)
         XCTAssertTrue(app.staticTexts[initialBookingID].exists, "The known booking ID must stay visible")
         XCTAssertFalse(app.staticTexts["Test visit confirmed"].exists)
         XCTAssertFalse(bookingAction("load-quote").exists)

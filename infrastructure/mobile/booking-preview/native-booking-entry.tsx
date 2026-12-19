@@ -10,7 +10,10 @@ import {
   bootstrapNativeBooking,
   NativeBookingBootstrapError,
 } from "./native-booking-bootstrap.local";
-import { createStagingBookingClient } from "./staging-booking-client";
+import {
+  createStagingBookingClient,
+  StagingBookingReadUnavailable,
+} from "./staging-booking-client";
 
 const sessionKey = "ordelan:ci:one-time-booking-session";
 
@@ -119,7 +122,9 @@ async function readConnection(
         const booking = await api.read(id);
         if (loseNextStatusResponse) {
           loseNextStatusResponse = false;
-          throw new Error("Isolated fixture dropped the status response");
+          throw new StagingBookingReadUnavailable(
+            "Isolated fixture dropped the status response",
+          );
         }
         if (booking.id === id) reportRead(booking.id);
         return booking;
