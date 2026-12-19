@@ -28,6 +28,9 @@ final class PartnerOfferUITests: XCTestCase {
         XCTAssertTrue(timingValue.exists)
         let cutoff = timingValue.label
         XCTAssertTrue(cutoff.hasSuffix(" IST"))
+        let bookingReference = app.descendants(matching: .any)
+            .matching(identifier: "partner-test-accepted-booking-id").firstMatch
+        XCTAssertFalse(bookingReference.exists, "An open offer must not display a booking receipt")
         let button = app.buttons["partner-test-accept"]
         for _ in 0..<4 {
             if button.isHittable { break }
@@ -57,11 +60,17 @@ final class PartnerOfferUITests: XCTestCase {
         XCTAssertTrue(timingValue.label.hasSuffix(" IST"))
         XCTAssertNotEqual(timingValue.label, cutoff)
         XCTAssertFalse(button.exists)
+        XCTAssertTrue(bookingReference.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Booking ID"].exists)
+        let referenceText = [bookingReference.label, bookingReference.value as? String ?? ""]
+        XCTAssertTrue(referenceText.contains { UUID(uuidString: $0) != nil },
+                      "The accepted offer must display a booking UUID")
 
         app.terminate()
         app.launch()
         XCTAssertTrue(waitForTitle("Test session unavailable", on: state, timeout: 45),
                       "A relaunched Partner app must not reopen the consumed test session")
         XCTAssertFalse(button.exists)
+        XCTAssertFalse(bookingReference.exists)
     }
 }
