@@ -121,20 +121,41 @@ test("an authorized capacity decision can stop retrying, unlike an ambiguous fai
   const { client } = mockClient(
     {
       status: 409,
-      body: { error: { code: "ADMISSION_FULL", requestId: "one" } },
+      body: {
+        error: {
+          code: "ADMISSION_FULL",
+          message: "Admission unavailable",
+          requestId: "one",
+        },
+      },
     },
     {
       status: 503,
-      body: { error: { code: "SERVICE_UNAVAILABLE", requestId: "two" } },
+      body: {
+        error: {
+          code: "SERVICE_UNAVAILABLE",
+          message: "Service unavailable",
+          requestId: "three",
+        },
+      },
     },
-    { status: 409, body: { error: { code: "ADMISSION_FULL" } } },
+    {
+      status: 409,
+      body: {
+        error: { code: "ADMISSION_FULL", message: "Admission unavailable" },
+      },
+    },
+    {
+      status: 409,
+      body: { error: { code: "QUOTE_STALE", message: "", requestId: "four" } },
+    },
   );
   const input = { quoteId, quoteVersion: 1 };
   await assert.rejects(client.send(input, "key"), {
     name: "Error",
     reason: "ADMISSION_FULL",
   });
-  for (let i = 0; i < 2; i += 1) {
+  for (let i = 0; i < 3; i += 1) {
     await assert.rejects(
       client.send(input, "key"),
       (error) => !(error instanceof StagingBookingRejected),
