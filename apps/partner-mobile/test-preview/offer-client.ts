@@ -153,8 +153,8 @@ export function createOfferClient(
         !instant(row.expiresAt) ||
         !instant(row.startAt) ||
         !instant(row.endAt) ||
-        Date.parse(row.expiresAt) > Date.parse(row.startAt) ||
-        Date.parse(row.startAt) >= Date.parse(row.endAt)
+        precedes(row.startAt, row.expiresAt) ||
+        !precedes(row.startAt, row.endAt)
       )
         throw new Error("Invalid synthetic test offer");
       return {
