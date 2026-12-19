@@ -17,6 +17,12 @@ final class PartnerOfferUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [openTitle], timeout: 25), .completed,
                        "The signed Partner must see the one open test offer")
         XCTAssertTrue(app.staticTexts["Cabinet hinge repair"].exists)
+        let timingLabel = app.staticTexts["partner-test-offer-timing-label"]
+        let timingValue = app.staticTexts["partner-test-offer-timing-value"]
+        XCTAssertEqual(timingLabel.label, "Accept by")
+        XCTAssertTrue(timingValue.exists)
+        let cutoff = timingValue.label
+        XCTAssertTrue(cutoff.hasSuffix(" IST"))
         let button = app.buttons["partner-test-accept"]
         for _ in 0..<4 {
             if button.isHittable { break }
@@ -31,6 +37,9 @@ final class PartnerOfferUITests: XCTestCase {
         )
         XCTAssertEqual(XCTWaiter.wait(for: [confirmed], timeout: 25), .completed,
                        "The installed screen must show a verified acceptance receipt")
+        XCTAssertEqual(timingLabel.label, "Accepted at")
+        XCTAssertTrue(timingValue.label.hasSuffix(" IST"))
+        XCTAssertNotEqual(timingValue.label, cutoff)
         XCTAssertFalse(button.exists)
 
         app.terminate()
