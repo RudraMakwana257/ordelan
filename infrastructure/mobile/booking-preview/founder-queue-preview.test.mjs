@@ -63,6 +63,15 @@ test("only the private browser can read or offer; explicit retry survives a rest
   t.after(() => rm(directory, { recursive: true, force: true }));
   const path = join(directory, "offer.json");
   const journal = createFounderOfferJournal(path, fixture);
+  const save = journal.save;
+  let failSave = true;
+  t.mock.method(journal, "save", async (selection) => {
+    if (failSave) {
+      failSave = false;
+      throw new Error("Simulated local storage failure");
+    }
+    await save(selection);
+  });
   const posts = [];
   let reads = 0;
   function client() {
@@ -139,7 +148,18 @@ test("only the private browser can read or offer; explicit retry survives a rest
   assert.equal((await submit(live.origin, offerId, nonce)).status, 403);
   assert.equal(posts.length, 0);
 
-  const uncertain = await submit(live.origin, bookingId, nonce);
+  const preparationFailed = await submit(live.origin, bookingId, nonce);
+  assert.equal(preparationFailed.status, 503);
+  const preparationPage = await preparationFailed.text();
+  assert.match(preparationPage, /Could not save the test offer locally/);
+  assert.match(preparationPage, /Send test offer/);
+  assert.doesNotMatch(preparationPage, /Offer result unverified/);
+  assert.equal(await journal.read(), null);
+  assert.equal(posts.length, 0);
+  const retryNonce = nonceOf(preparationPage);
+  assert.ok(retryNonce);
+
+  const uncertain = await submit(live.origin, bookingId, retryNonce);
   assert.equal(uncertain.status, 503);
   assert.match(await uncertain.text(), /Retry same test offer/);
   assert.equal((await stat(path)).mode & 0o777, 0o600);

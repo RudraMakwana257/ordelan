@@ -6,7 +6,7 @@ import process from "node:process";
 import { test } from "node:test";
 import { URL } from "node:url";
 
-test("native preparation reuses the same private session after a restart", async (t) => {
+test("native preparation rejects a mismatched inbox and recovers the same session", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "ordelan-partner-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const operatorPath = join(directory, "operator.json");
@@ -34,6 +34,7 @@ test("native preparation reuses the same private session after a restart", async
   const bookingPath = `/v1/bookings/${bookingId}`;
   const deadline = "2030-01-01T03:30:00.000Z";
   const offerKeys = [];
+  let inboxBookingId = "50000000-0000-4000-8000-000000000001";
   let queueReads = 0;
   const json = (body, status = 200) =>
     globalThis.Response.json(body, { status });
@@ -76,7 +77,7 @@ test("native preparation reuses the same private session after a restart", async
         );
       case "/v1/partners/me/offers":
         assert.equal(init.headers.Authorization, "Bearer " + operator.partner);
-        return json({ offers: [{ id: offerId }] });
+        return json({ offers: [{ id: offerId, bookingId: inboxBookingId }] });
       default:
         assert.fail("Unexpected native fixture request");
     }
@@ -96,10 +97,14 @@ test("native preparation reuses the same private session after a restart", async
   const prepare = (attempt) =>
     import(`./native-partner-offer.mjs?attempt=${attempt}`);
 
-  await prepare(1);
+  await assert.rejects(prepare(1), /Partner inbox booking did not match/);
+  await assert.rejects(stat(output), { code: "ENOENT" });
+
+  inboxBookingId = bookingId;
+  await prepare(2);
   const first = await readFile(output, "utf8");
   assert.equal((await stat(output)).mode & 0o777, 0o600);
-  await prepare(2);
+  await prepare(3);
   assert.equal(await readFile(output, "utf8"), first);
   assert.equal(JSON.parse(first).key, offerId);
   assert.equal(
@@ -107,12 +112,12 @@ test("native preparation reuses the same private session after a restart", async
     1,
     "Partner handoff does not depend on a second queue read",
   );
-  assert.deepEqual(offerKeys, Array(2).fill(`founder-queue-${bookingId}-1`));
+  assert.deepEqual(offerKeys, Array(3).fill(`founder-queue-${bookingId}-1`));
 
   const otherSession = JSON.stringify({ ...JSON.parse(first), key: serviceId });
   await writeFile(output, otherSession);
   await assert.rejects(
-    prepare(3),
+    prepare(4),
     /Existing Partner session belongs to another offer/,
   );
   assert.equal(await readFile(output, "utf8"), otherSession);
