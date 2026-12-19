@@ -168,7 +168,8 @@ test("only the private browser can read or offer; explicit retry survives a rest
   assert.equal(reads, 1);
   assert.equal(posts.length, 1);
   assert.equal((await submit(live.origin, bookingId, nonce)).status, 403);
-  const sent = await submit(live.origin, bookingId, nonceOf(recovered));
+  const recoveredNonce = nonceOf(recovered);
+  const sent = await submit(live.origin, bookingId, recoveredNonce);
   assert.equal(sent.status, 200);
   assert.match(await sent.text(), /Test offer sent. Visit not confirmed./);
   assert.equal(posts.length, 2);
@@ -177,6 +178,24 @@ test("only the private browser can read or offer; explicit retry survives a rest
   assert.ok(
     !(await readFile(path + ".sent", "utf8")).includes(fixture.founder),
   );
+
+  // Repeating the same form must recover the receipt without re-sending.
+  const replayed = await submit(live.origin, bookingId, recoveredNonce);
+  assert.equal(replayed.status, 200);
+  assert.match(
+    await replayed.text(),
+    /Test offer sent\. Visit not confirmed\./,
+  );
+  assert.equal(posts.length, 2);
+  for (const [origin, id, formNonce] of [
+    ["http://example.invalid", bookingId, recoveredNonce],
+    [live.origin, offerId, recoveredNonce],
+    [live.origin, bookingId, nonce],
+  ]) {
+    const invalid = await submit(origin, id, formNonce);
+    assert.equal(invalid.status, 403);
+    assert.doesNotMatch(await invalid.text(), new RegExp(bookingId));
+  }
 
   // The browser may never receive the successful POST response. A fresh
   // authenticated GET after a preview restart recovers the verified receipt.

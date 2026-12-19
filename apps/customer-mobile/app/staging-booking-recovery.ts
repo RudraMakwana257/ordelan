@@ -82,6 +82,12 @@ const queuesByStorage = new WeakMap<Storage, Map<string, Promise<unknown>>>();
 
 const rejectedByStorage = new WeakMap<Storage, Map<string, string>>();
 
+export class BookingPreparationStorageBlocked extends Error {
+  constructor(cause: unknown) {
+    super("The local test booking record could not be prepared", { cause });
+  }
+}
+
 export class BookingRejectionStorageBlocked extends Error {
   readonly storageError: unknown;
 
@@ -181,7 +187,12 @@ export async function sendRecoverableBooking<Booking extends { id: string }>(
   isDefinitivelyRejected: (cause: unknown) => boolean,
 ): Promise<Booking> {
   return recovery.exclusive(async () => {
-    const current = await recovery.load();
+    let current: BookingRecovery | null;
+    try {
+      current = await recovery.load();
+    } catch (cause) {
+      throw new BookingPreparationStorageBlocked(cause);
+    }
     if (mode === "retry") {
       if (!sameAttempt(current, attempt)) throw new BookingRecoveryOccupied();
     } else {
@@ -193,7 +204,11 @@ export async function sendRecoverableBooking<Booking extends { id: string }>(
     }
     // Disarm replay before every POST. If the app exits or storage fails before
     // classifying the outcome, a remount cannot send the attempt or replace it.
-    await recovery.save({ kind: "locked", attempt });
+    try {
+      await recovery.save({ kind: "locked", attempt });
+    } catch (cause) {
+      throw new BookingPreparationStorageBlocked(cause);
+    }
     const authorizeRetry = async () => {
       try {
         await recovery.save({ kind: "retryable", attempt });

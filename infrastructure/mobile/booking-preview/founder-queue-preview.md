@@ -24,8 +24,9 @@ and version in a private file inside the same disposable fixture, so restarting
 it does not turn an uncertain result into a blank list. No offer is sent on
 restart: the authenticated founder must press retry. A verified cutoff or
 availability conflict instead prompts a refresh. If the browser loses the
-confirmed Send response, reopen the preview in the same fixture to read the
-saved result without sending again. Sending an offer does not confirm the
+confirmed Send response, repeat the same form in the running preview or reopen
+the preview in the same fixture. Both show the saved result without sending
+again. Sending an offer does not confirm the
 booking. Customer confirmation still requires an accepted offer and committed
 reservation.
 
