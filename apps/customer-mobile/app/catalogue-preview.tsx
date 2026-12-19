@@ -21,6 +21,7 @@ import {
 } from "@ordelan/ui-mobile/catalogue-copy";
 import type { CatalogueLocale } from "@ordelan/ui-mobile/catalogue-copy";
 
+import { createCatalogueLocalePreference } from "./catalogue-locale-preference";
 import { IsolatedBookingPreview } from "./isolated-booking-preview";
 import type { IsolatedBookingConnection } from "./isolated-booking-preview";
 
@@ -50,6 +51,13 @@ export function CataloguePreview({
   bookingConnection?: IsolatedBookingConnection;
 }) {
   const [locale, setLocale] = useState<CatalogueLocale>("en");
+  const [localePreference] = useState(() =>
+    createCatalogueLocalePreference(AsyncStorage, (operation) =>
+      console.warn(
+        `Catalogue preview language storage: ${operation} unavailable`,
+      ),
+    ),
+  );
   const [showLanguages, setShowLanguages] = useState(false);
   const [detail, setDetail] = useState(false);
   const [resumeScope, setResumeScope] = useState<string>();
@@ -73,6 +81,14 @@ export function CataloguePreview({
     currency: "INR",
     maximumFractionDigits: 0,
   }).format(sampleService.priceINR);
+
+  useEffect(() => {
+    const restore = localePreference.restore((saved) => {
+      const match = languages.find(({ id }) => id === saved);
+      if (match) setLocale(match.id);
+    });
+    return restore.cancel;
+  }, [localePreference]);
 
   useEffect(() => {
     if (!detail) return;
@@ -163,7 +179,10 @@ export function CataloguePreview({
                   accessibilityRole="button"
                   accessibilityState={{ selected: id === locale }}
                   accessibilityLanguage={id}
-                  onPress={() => setLocale(id)}
+                  onPress={() => {
+                    setLocale(id);
+                    void localePreference.save(id);
+                  }}
                   style={[
                     styles.localeButton,
                     id === locale && styles.selected,
