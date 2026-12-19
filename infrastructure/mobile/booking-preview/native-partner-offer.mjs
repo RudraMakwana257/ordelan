@@ -109,6 +109,11 @@ if (phase === "verify-queue") {
     const inbox = await call(operator.partner, "/v1/partners/me/offers", 200);
     assert.equal(inbox.offers.length, 1);
     assert.equal(inbox.offers[0].id, created.offerId);
+    assert.equal(
+      inbox.offers[0].bookingId,
+      bookingId,
+      "Partner inbox booking did not match the prepared request",
+    );
     await provisionSession(output, {
       origin: origin.origin,
       bearer: operator.partner,
