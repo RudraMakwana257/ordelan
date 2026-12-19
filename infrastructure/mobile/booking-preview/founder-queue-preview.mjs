@@ -221,7 +221,19 @@ export async function startFounderQueuePreview(client, journal) {
           return;
         }
         if (!pending) {
-          await journal.save(selected);
+          try {
+            await journal.save(selected);
+          } catch {
+            send(
+              503,
+              render(
+                listed,
+                nonce,
+                "Could not save the test offer locally. Try again.",
+              ),
+            );
+            return;
+          }
           pending = id;
         }
         try {
