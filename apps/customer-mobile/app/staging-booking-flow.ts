@@ -32,6 +32,7 @@ export type BookingFlow<
       readonly phase: "reopening" | "read-unavailable";
       readonly operation: number;
       readonly bookingId: string;
+      readonly lastRequested: Booking | undefined;
     }
   | {
       readonly phase: "requested" | "confirmed";
@@ -63,7 +64,11 @@ export type BookingEvent<
       readonly operation: number;
       readonly booking: Booking;
     }
-  | { readonly type: "read-unavailable"; readonly operation: number }
+  | {
+      readonly type: "read-unavailable";
+      readonly operation: number;
+      readonly retainLastRequest?: boolean;
+    }
   | { readonly type: "reset" };
 
 export const initialBookingFlow = { phase: "idle", operation: 0 } as const;
@@ -128,9 +133,14 @@ export function reduceBookingFlow<
         (state.phase === "requested" &&
           state.booking.id.toLowerCase() === bookingId) ||
         (state.phase === "read-unavailable" && state.bookingId === bookingId);
-      return eligible && bookingId.length > 0
-        ? { phase: "reopening", operation: next, bookingId }
-        : state;
+      if (!eligible || bookingId.length === 0) return state;
+      const lastRequested =
+        state.phase === "requested"
+          ? state.booking
+          : state.phase === "read-unavailable"
+            ? state.lastRequested
+            : undefined;
+      return { phase: "reopening", operation: next, bookingId, lastRequested };
     }
     case "send-receipt":
     case "status-read": {
@@ -150,7 +160,13 @@ export function reduceBookingFlow<
     }
     case "read-unavailable":
       return state.phase === "reopening"
-        ? { ...state, phase: "read-unavailable" }
+        ? {
+            ...state,
+            phase: "read-unavailable",
+            lastRequested: event.retainLastRequest
+              ? state.lastRequested
+              : undefined,
+          }
         : state;
     case "reset":
       // An uncertain send may have committed. Keep the same retry intent until

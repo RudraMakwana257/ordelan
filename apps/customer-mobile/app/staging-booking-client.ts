@@ -37,6 +37,8 @@ export class StagingBookingRejected extends Error {
   }
 }
 
+export class StagingBookingReadUnavailable extends Error {}
+
 function isRecord(x: unknown): x is Record<string, unknown> {
   return !!x && typeof x === "object" && !Array.isArray(x);
 }
@@ -133,11 +135,19 @@ export function createStagingBookingClient({
     body?: unknown,
     key?: string,
   ): Promise<unknown> {
+    const isStatusRead = body === undefined;
     const controller = new AbortController();
+    let statusReadStarted = false;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<never>((_, reject) => {
       timeout = setTimeout(() => {
-        reject(new Error("Test booking request timed out"));
+        reject(
+          statusReadStarted
+            ? new StagingBookingReadUnavailable(
+                "Test booking request timed out",
+              )
+            : new Error("Test booking request timed out"),
+        );
         controller.abort();
       }, requestTimeoutMs);
     });
@@ -153,8 +163,9 @@ export function createStagingBookingClient({
       if (!token || !/^[-\w]+\.[-\w]+\.[-\w]+$/.test(token))
         throw new Error("No usable isolated customer session");
       const url = new URL(path, base).href;
+      statusReadStarted = isStatusRead;
       const response = await fetchRequest(url, {
-        method: body === undefined ? "GET" : "POST",
+        method: isStatusRead ? "GET" : "POST",
         headers: {
           Accept: "application/json",
           Authorization: `Bearer ${token}`,
@@ -165,9 +176,22 @@ export function createStagingBookingClient({
         signal: controller.signal,
         redirect: "error",
         credentials: "omit",
+      }).catch((cause: unknown) => {
+        if (!isStatusRead) throw cause;
+        throw new StagingBookingReadUnavailable(
+          "Test booking status is temporarily unavailable",
+          { cause },
+        );
       });
       if (response.redirected || (response.url && response.url !== url))
         throw new Error("Unexpected test booking endpoint");
+      if (isStatusRead && response.status !== success) {
+        if (response.status === 503)
+          throw new StagingBookingReadUnavailable(
+            "Test booking status is temporarily unavailable",
+          );
+        throw new Error("Test booking outcome is not available");
+      }
       const data: unknown = await response.json();
       if (response.status === success) return data;
       const error =

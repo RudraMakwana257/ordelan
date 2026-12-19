@@ -3,7 +3,10 @@ import { Pressable, Text } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getCatalogueTranslation } from "@ordelan/ui-mobile/catalogue-copy";
 import type { CatalogueLocale } from "@ordelan/ui-mobile/catalogue-copy";
-import { StagingBookingRejected } from "./staging-booking-client";
+import {
+  StagingBookingReadUnavailable,
+  StagingBookingRejected,
+} from "./staging-booking-client";
 import type {
   StagingBookingClient,
   StagingBooking,
@@ -204,8 +207,12 @@ export function IsolatedBookingPreview({
           operation: pending.operation,
           booking,
         });
-      } catch {
-        transition({ type: "read-unavailable", operation: pending.operation });
+      } catch (error) {
+        transition({
+          type: "read-unavailable",
+          operation: pending.operation,
+          retainLastRequest: error instanceof StagingBookingReadUnavailable,
+        });
       }
     }
   }

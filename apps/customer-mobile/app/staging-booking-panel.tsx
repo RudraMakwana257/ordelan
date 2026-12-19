@@ -45,12 +45,18 @@ export function StagingBookingPanel({
 }) {
   const t = getCatalogueTranslation(locale);
   const formatLocale = presentationLocale[locale];
+  const lastRequested =
+    flow.phase === "reopening" || flow.phase === "read-unavailable"
+      ? flow.lastRequested
+      : undefined;
+  const pendingRequest =
+    flow.phase === "requested" ? flow.booking : lastRequested;
   const visit =
     flow.phase === "review"
       ? flow.quote
-      : flow.phase === "requested" || flow.phase === "confirmed"
+      : flow.phase === "confirmed"
         ? flow.booking
-        : null;
+        : pendingRequest;
   const bookingId =
     "booking" in flow
       ? flow.booking.id
@@ -68,7 +74,9 @@ export function StagingBookingPanel({
         ? t("requested")
         : flow.phase === "confirmed"
           ? t("testVisitConfirmed")
-          : t("bookingHeading");
+          : lastRequested
+            ? t("lastKnownRequest")
+            : t("bookingHeading");
 
   const notice = {
     idle: t("testOnly"),
@@ -162,12 +170,12 @@ export function StagingBookingPanel({
             </>
           )}
           {bookingId && detail(t("bookingId"), bookingId, true)}
-          {flow.phase === "requested" &&
+          {pendingRequest &&
             detail(
               t("confirmBy"),
               formatStagingVisitTime(
                 formatLocale,
-                flow.booking.confirmationDeadline,
+                pendingRequest.confirmationDeadline,
               ),
             )}
         </View>
