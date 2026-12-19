@@ -16,6 +16,7 @@ export type BookingFlow<
   | { readonly phase: "idle"; readonly operation: number }
   | { readonly phase: "loading-quote"; readonly operation: number }
   | { readonly phase: "quote-unavailable"; readonly operation: number }
+  | { readonly phase: "quote-stale"; readonly operation: number }
   | {
       readonly phase: "review";
       readonly operation: number;
@@ -52,7 +53,7 @@ export type BookingEvent<
   | { readonly type: "quote-unavailable"; readonly operation: number }
   | { readonly type: "send"; readonly key: string }
   | {
-      readonly type: "send-uncertain" | "send-rejected";
+      readonly type: "send-uncertain" | "send-rejected" | "quote-stale";
       readonly operation: number;
     }
   | { readonly type: "retry-send" }
@@ -85,6 +86,7 @@ export function reduceBookingFlow<
     case "load-quote":
       return state.phase === "idle" ||
         state.phase === "quote-unavailable" ||
+        state.phase === "quote-stale" ||
         state.phase === "send-rejected"
         ? { phase: "loading-quote", operation: next }
         : state;
@@ -97,16 +99,15 @@ export function reduceBookingFlow<
         ? { phase: "quote-unavailable", operation: state.operation }
         : state;
     case "send":
-      return state.phase === "review" && event.key.length > 0
-        ? {
-            phase: "sending",
-            operation: next,
-            attempt: {
-              quote: { id: state.quote.id, version: state.quote.version },
-              key: event.key,
-            },
-          }
-        : state;
+      if (state.phase !== "review" || event.key.length === 0) return state;
+      return {
+        phase: "sending",
+        operation: next,
+        attempt: {
+          quote: { id: state.quote.id, version: state.quote.version },
+          key: event.key,
+        },
+      };
     case "send-uncertain":
       return state.phase === "sending"
         ? { ...state, phase: "send-uncertain" }
@@ -116,8 +117,9 @@ export function reduceBookingFlow<
         ? { ...state, phase: "sending", operation: next }
         : state;
     case "send-rejected":
+    case "quote-stale":
       return state.phase === "sending"
-        ? { phase: "send-rejected", operation: state.operation }
+        ? { phase: event.type, operation: state.operation }
         : state;
     case "reopen": {
       const bookingId = event.bookingId.toLowerCase();

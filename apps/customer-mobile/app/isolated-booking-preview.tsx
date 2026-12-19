@@ -175,7 +175,9 @@ export function IsolatedBookingPreview({
         transition({
           type:
             error instanceof StagingBookingRejected
-              ? "send-rejected"
+              ? error.reason === "QUOTE_STALE"
+                ? "quote-stale"
+                : "send-rejected"
               : "send-uncertain",
           operation: pending.operation,
         });

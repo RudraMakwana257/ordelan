@@ -31,7 +31,7 @@ const error = (code, status) =>
   globalThis.Response.json({ error: { code } }, { status });
 const key = "test-acceptance-generation";
 
-test("only explicit same-key retry can resolve a lost acceptance response", async () => {
+test("only explicit same-key retry resolves a lost response and an incomplete conflict", async () => {
   let acceptCalls = 0;
   const states = [];
   const history = [];
@@ -43,7 +43,10 @@ test("only explicit same-key retry can resolve a lost acceptance response", asyn
     history.push({ url, init });
     if (init.method === "GET")
       return globalThis.Response.json({ offers: [offer] });
-    return ++acceptCalls === 1 ? first : globalThis.Response.json(receipt);
+    acceptCalls++;
+    if (acceptCalls === 1) return first;
+    if (acceptCalls === 2) return error("OFFER_CONFLICT", 409);
+    return globalThis.Response.json(receipt);
   });
   const flow = createOfferFlow(api, key, (state) => states.push(state));
   await flow.refresh();
@@ -61,19 +64,30 @@ test("only explicit same-key retry can resolve a lost acceptance response", asyn
     "An empty/list refresh cannot replace ambiguity",
   );
   await flow.submit();
+  assert.equal(states.at(-1).kind, "uncertain");
+  await flow.refresh();
+  assert.equal(
+    history.length,
+    3,
+    "An incomplete conflict cannot reopen the inbox",
+  );
+  await flow.submit();
   assert.deepEqual(states.at(-1), { kind: "accepted", offer, receipt });
-  assert.equal(history.length, 3);
-  const [firstWrite, secondWrite] = history.slice(1);
+  assert.equal(history.length, 4);
+  const [firstWrite, ...retries] = history.slice(1);
   assert.equal(
     firstWrite.url,
     options.origin + "/v1/offers/" + offer.id + "/accept",
   );
-  assert.equal(firstWrite.url, secondWrite.url);
-  assert.equal(
-    firstWrite.init.headers["Idempotency-Key"],
-    secondWrite.init.headers["Idempotency-Key"],
-  );
-  assert.deepEqual(JSON.parse(secondWrite.init.body), { offerVersion: 1 });
+  assert.deepEqual(JSON.parse(firstWrite.init.body), { offerVersion: 1 });
+  for (const retry of retries) {
+    assert.equal(retry.url, firstWrite.url);
+    assert.equal(retry.init.body, firstWrite.init.body);
+    assert.equal(
+      retry.init.headers["Idempotency-Key"],
+      firstWrite.init.headers["Idempotency-Key"],
+    );
+  }
   assert.equal(firstWrite.init.credentials, "omit");
   assert.equal(firstWrite.init.redirect, "error");
   assert.equal(
@@ -81,7 +95,7 @@ test("only explicit same-key retry can resolve a lost acceptance response", asyn
     "Bearer " + options.bearer,
   );
   await flow.submit();
-  assert.equal(acceptCalls, 2);
+  assert.equal(acceptCalls, 3);
 });
 
 test("empty, denied, invalid and unavailable inboxes never accept", async () => {
@@ -119,7 +133,16 @@ test("a mismatched receipt stays uncertain; a definitive offer conflict is not a
   const responses = [
     globalThis.Response.json({ offers: [offer] }),
     globalThis.Response.json({ ...receipt, bookingId: offer.id }),
-    error("OFFER_CONFLICT", 409),
+    globalThis.Response.json(
+      {
+        error: {
+          code: "OFFER_CONFLICT",
+          message: "The offer is no longer open",
+          requestId: "synthetic-request",
+        },
+      },
+      { status: 409 },
+    ),
   ];
   const states = [];
   const api = createOfferClient(options, async () => responses.shift());
@@ -183,6 +206,48 @@ test("invalid calendar timestamps cannot open a test offer", async () => {
     );
     await assert.rejects(client.list(), /Invalid synthetic test offer/, field);
   }
+});
+
+test("the inbox preserves a visit interval within one millisecond", async () => {
+  const shortVisit = {
+    ...offer,
+    expiresAt: "2030-01-02T04:30:00.0001Z",
+    startAt: "2030-01-02T04:30:00.0002Z",
+    endAt: "2030-01-02T04:30:00.0003Z",
+  };
+  const list = (row) =>
+    createOfferClient(options, async () =>
+      globalThis.Response.json({ offers: [row] }),
+    ).list();
+  assert.deepEqual(await list(shortVisit), shortVisit);
+  const cutoffAtStart = {
+    ...shortVisit,
+    expiresAt: "2030-01-02T04:30:00.000200Z",
+  };
+  assert.deepEqual(await list(cutoffAtStart), cutoffAtStart);
+  await assert.rejects(
+    list({ ...shortVisit, endAt: "2030-01-02T04:30:00.000200Z" }),
+    /Invalid synthetic test offer/,
+  );
+  await assert.rejects(
+    list({ ...shortVisit, endAt: "2030-01-02T04:30:00.0001Z" }),
+    /Invalid synthetic test offer/,
+  );
+});
+
+test("the inbox rejects a cutoff after the visit starts within one millisecond", async () => {
+  const client = createOfferClient(options, async () =>
+    globalThis.Response.json({
+      offers: [
+        {
+          ...offer,
+          expiresAt: "2030-01-02T04:30:00.0002Z",
+          startAt: "2030-01-02T04:30:00.0001Z",
+        },
+      ],
+    }),
+  );
+  await assert.rejects(client.list(), /Invalid synthetic test offer/);
 });
 
 test("an invalid acceptance time stays uncertain; a valid leap-day retry can confirm", async () => {
