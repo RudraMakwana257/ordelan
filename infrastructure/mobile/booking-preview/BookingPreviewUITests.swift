@@ -67,7 +67,11 @@ final class BookingPreviewUITests: XCTestCase {
     func testRequestCommitsButAppShowsUncertainty() {
         let catalogue = app.staticTexts["catalogue-heading"]
         if !catalogue.waitForExistence(timeout: 45) {
-            let bootstrap = fixtureText("isolated-booking-bootstrap", allowed: ["Preparing isolated booking test", "Test session unavailable"])
+            let bootstrap = fixtureText("isolated-booking-bootstrap", allowed: [
+                "Preparing isolated booking test", "Test session unavailable",
+                "Test session unavailable (read-session)", "Test session unavailable (consume-session)",
+                "Test session unavailable (configure)"
+            ])
             let render = fixtureText("isolated-booking-render-error", allowed: ["type-error", "range-error", "other-error"])
             let fixtureMounted = app.staticTexts["isolated-booking-transport"].exists
             XCTFail("Catalogue not ready; bootstrap=\(bootstrap), render=\(render), fixtureMounted=\(fixtureMounted)")

@@ -79,7 +79,16 @@ async function readForm(request) {
 export async function startFounderQueuePreview(client, journal) {
   let origin;
   const sent = await journal.readReceipt();
-  let receipt = sent ? client.restoreSelection(sent) : null;
+  // Receipts written before the preview stored offer references have no offerId.
+  if (
+    sent?.offerId !== undefined &&
+    (typeof sent.offerId !== "string" || !uuid.test(sent.offerId))
+  ) {
+    throw new Error("Invalid saved offer reference");
+  }
+  let receipt = sent
+    ? { ...client.restoreSelection(sent), offerId: sent.offerId }
+    : null;
   const existing = receipt ? null : await journal.read();
   const resumed = existing ? client.restoreSelection(existing) : null;
   let listed = resumed ? [resumed] : [];
@@ -89,7 +98,9 @@ export async function startFounderQueuePreview(client, journal) {
     render(
       [],
       nonce,
-      "Test offer sent. Visit not confirmed. Request: " + receipt.bookingId,
+      "Test offer sent. Visit not confirmed. Request: " +
+        receipt.bookingId +
+        (receipt.offerId ? ". Offer reference: " + receipt.offerId : ""),
     );
   const nonce = randomUUID();
   const accessCode = randomBytes(32).toString("base64url");
@@ -192,6 +203,7 @@ export async function startFounderQueuePreview(client, journal) {
       try {
         const form = await readForm(request);
         const id = form.get("bookingId");
+        const replayingReceipt = receipt?.bookingId === id;
         const selected = listed.find((row) => row.bookingId === id);
         if (
           form.size !== 2 ||
@@ -199,9 +211,13 @@ export async function startFounderQueuePreview(client, journal) {
           !id ||
           !uuid.test(id) ||
           (pending && pending !== id) ||
-          !selected
+          (!replayingReceipt && !selected)
         ) {
           send(403, "Select a pending request from the local preview.");
+          return;
+        }
+        if (replayingReceipt) {
+          send(200, sentPage());
           return;
         }
         if (!pending) {
@@ -210,9 +226,10 @@ export async function startFounderQueuePreview(client, journal) {
         }
         try {
           client.restoreSelection(selected);
-          await client.offer(id);
-          await journal.recordSent(selected);
-          receipt = selected;
+          const { offerId } = await client.offer(id);
+          const verified = { ...selected, offerId };
+          await journal.recordSent(verified);
+          receipt = verified;
           pending = null;
           listed = [];
           // The verified receipt takes precedence even if the old intent
