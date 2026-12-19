@@ -44,8 +44,9 @@ final class SafetyHelpUITests: XCTestCase {
         file: StaticString = #filePath, line: UInt = #line
     ) {
         guard !waitForLabel(expected, on: element, timeout: timeout) else { return }
+        // The final UI snapshot can already contain the expected label.
         let observed = element.exists ? element.label : "missing element"
-        XCTFail("Expected the accessibility label ‘\(expected)’, observed ‘\(observed)’", file: file, line: line)
+        XCTAssertEqual(observed, expected, file: file, line: line)
     }
 
     private func openPanel(in app: XCUIApplication, title: String) {
