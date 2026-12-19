@@ -200,13 +200,30 @@ provision() {
 }
 phase() {
   local method=$1
-  (cd apps/customer-mobile/ios
-    xcodebuild -workspace Ordelan.xcworkspace -scheme SafetyHelpUITests -configuration Debug \
-      -sdk iphonesimulator -destination "id=$device" -derivedDataPath "$d/build" -jobs 2 \
-      -parallel-testing-enabled NO -only-testing:"SafetyHelpUITests/BookingPreviewUITests/$method" \
-      CODE_SIGNING_ALLOWED=NO test-without-building | tee "$d/$method.log"
-  )
-  grep -Eq "^Test Case .* ${method}]' passed" "$d/$method.log"
+  local attempt log status
+  for attempt in 1 2; do
+    log="$d/$method.$attempt.log"
+    if (cd apps/customer-mobile/ios &&
+      xcodebuild -workspace Ordelan.xcworkspace -scheme SafetyHelpUITests -configuration Debug \
+        -sdk iphonesimulator -destination "id=$device" -derivedDataPath "$d/build" -jobs 2 \
+        -parallel-testing-enabled NO -only-testing:"SafetyHelpUITests/BookingPreviewUITests/$method" \
+        CODE_SIGNING_ALLOWED=NO test-without-building
+    ) 2>&1 | tee "$log"; then
+      grep -Eq "^Test Case .* ${method}]' passed" "$log"
+      return
+    else
+      status=$?
+    fi
+    # A started test can change the disposable booking state; never rerun it here.
+    if [[ "$attempt" != 1 || "$status" != 65 ]] ||
+      ! grep -Fq "Simulator device failed to launch $bundle.safety-help-ui-tests.xctrunner" "$log" ||
+      ! grep -Fq 'BSErrorCodeDescription = Busy;' "$log" ||
+      grep -q '^Test Case ' "$log"; then
+      return "$status"
+    fi
+    printf 'Retrying %s after the simulator refused to launch the XCTest runner (Busy).\n' "$method" >&2
+    sleep 2
+  done
 }
 unique_booking_id() {
   "$PG_BIN/psql" -X -At -v ON_ERROR_STOP=1 <<'SQL'
