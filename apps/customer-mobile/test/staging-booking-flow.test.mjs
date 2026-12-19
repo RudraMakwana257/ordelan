@@ -106,8 +106,12 @@ test("an incomplete stale conflict keeps the same key until verified rejection",
   const quoteId = "30000000-0000-4000-8000-000000000001";
   const attempt = { quote: { id: quoteId, version: 2 }, key: "same-attempt" };
   const responses = [
-    { code: "QUOTE_STALE" },
-    { code: "QUOTE_STALE", requestId: "verified-stale" },
+    { code: "QUOTE_STALE", requestId: "partial-stale" },
+    {
+      code: "QUOTE_STALE",
+      message: "Quote is stale",
+      requestId: "verified-stale",
+    },
   ];
   const keys = [];
   const client = createStagingBookingClient({

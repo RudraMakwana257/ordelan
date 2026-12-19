@@ -177,6 +177,8 @@ export function createStagingBookingClient({
         key &&
         typeof error?.requestId === "string" &&
         error.requestId.length > 0 &&
+        typeof error.message === "string" &&
+        error.message.length > 0 &&
         (code === "QUOTE_STALE" ||
           code === "SLOT_UNAVAILABLE" ||
           code === "ADMISSION_FULL") &&
