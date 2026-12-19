@@ -171,7 +171,9 @@ test("only the private browser can read or offer; explicit retry survives a rest
   const recoveredNonce = nonceOf(recovered);
   const sent = await submit(live.origin, bookingId, recoveredNonce);
   assert.equal(sent.status, 200);
-  assert.match(await sent.text(), /Test offer sent. Visit not confirmed./);
+  const sentPage = await sent.text();
+  assert.match(sentPage, /Test offer sent. Visit not confirmed./);
+  assert.match(sentPage, new RegExp(`Offer reference: ${offerId}`));
   assert.equal(posts.length, 2);
   assert.equal(await journal.read(), null);
   assert.equal((await stat(path + ".sent")).mode & 0o777, 0o600);
@@ -184,7 +186,7 @@ test("only the private browser can read or offer; explicit retry survives a rest
   assert.equal(replayed.status, 200);
   assert.match(
     await replayed.text(),
-    /Test offer sent\. Visit not confirmed\./,
+    new RegExp(`Offer reference: ${offerId}`),
   );
   assert.equal(posts.length, 2);
   for (const [origin, id, formNonce] of [
@@ -204,7 +206,35 @@ test("only the private browser can read or offer; explicit retry survives a rest
   const receipt = await get();
   assert.match(receipt, /Test offer sent. Visit not confirmed./);
   assert.match(receipt, new RegExp(bookingId));
+  assert.match(receipt, new RegExp(`Offer reference: ${offerId}`));
   assert.doesNotMatch(receipt, /Retry same test offer|Send test offer/);
   assert.equal(reads, 1);
   assert.equal(posts.length, 2);
+});
+
+test("a saved receipt from an older fixture still opens without an offer reference", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ordelan-founder-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const journal = createFounderOfferJournal(
+    join(directory, "offer.json"),
+    fixture,
+  );
+  await journal.recordSent(row);
+  const client = createFounderQueueClient(fixture, () => {
+    assert.fail("Opening a saved receipt must not contact the dispatch API");
+  });
+  const { server, origin, accessCode } = await startFounderQueuePreview(
+    client,
+    journal,
+  );
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const authorization =
+    "Basic " + Buffer.from("founder:" + accessCode).toString("base64");
+  const response = await globalThis.fetch(origin, {
+    headers: { authorization },
+  });
+  assert.equal(response.status, 200);
+  const page = await response.text();
+  assert.match(page, new RegExp(`Request: ${bookingId}`));
+  assert.doesNotMatch(page, /Offer reference:|Send test offer/);
 });

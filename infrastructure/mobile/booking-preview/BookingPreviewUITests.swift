@@ -67,7 +67,11 @@ final class BookingPreviewUITests: XCTestCase {
     func testRequestCommitsButAppShowsUncertainty() {
         let catalogue = app.staticTexts["catalogue-heading"]
         if !catalogue.waitForExistence(timeout: 45) {
-            let bootstrap = fixtureText("isolated-booking-bootstrap", allowed: ["Preparing isolated booking test", "Test session unavailable"])
+            let bootstrap = fixtureText("isolated-booking-bootstrap", allowed: [
+                "Preparing isolated booking test", "Test session unavailable",
+                "Test session unavailable (read-session)", "Test session unavailable (consume-session)",
+                "Test session unavailable (configure)"
+            ])
             let render = fixtureText("isolated-booking-render-error", allowed: ["type-error", "range-error", "other-error"])
             let fixtureMounted = app.staticTexts["isolated-booking-transport"].exists
             XCTFail("Catalogue not ready; bootstrap=\(bootstrap), render=\(render), fixtureMounted=\(fixtureMounted)")
@@ -96,10 +100,22 @@ final class BookingPreviewUITests: XCTestCase {
         let next = app.buttons.matching(identifier: "catalogue-resume-request").firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 45), "Saved request must be reachable from catalogue")
         openDetail(from: next, named: "Resume test request")
-        XCTAssertTrue(bookingAction("retry-send").waitForExistence(timeout: 15))
+        let retry = bookingAction("retry-send")
+        XCTAssertTrue(retry.waitForExistence(timeout: 15))
         XCTAssertFalse(bookingAction("load-quote").exists)
-        tapVisible(bookingAction("retry-send"), named: "Retry same request")
-        let receiptVisible = app.staticTexts[receipt].waitForExistence(timeout: 15)
+        tapVisible(retry, named: "Retry same request")
+        let savedReceipt = app.staticTexts[receipt]
+        var receiptVisible = savedReceipt.waitForExistence(timeout: 15)
+        if !receiptVisible,
+           fixtureText("isolated-booking-replay", allowed: ["fetch-rejected"]) == "fetch-rejected",
+           fixtureText("isolated-booking-transport", allowed: ["network-error"]) == "network-error",
+           retry.exists, retry.isHittable {
+            // Use the existing saved intent once more after a fixture network failure.
+            XCTContext.runActivity(named: "Retry the saved request after a network failure") { _ in
+                self.tapVisible(retry, named: "Retry same request")
+            }
+            receiptVisible = savedReceipt.waitForExistence(timeout: 15)
+        }
         if !receiptVisible {
             let replay = app.staticTexts.matching(identifier: "isolated-booking-replay").firstMatch
             let replayState = replay.exists ? replay.label : "missing"
