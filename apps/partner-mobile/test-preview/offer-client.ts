@@ -120,7 +120,11 @@ export function createOfferClient(
         response.status === 409 &&
         record(data) &&
         record(data.error) &&
-        data.error.code === "OFFER_CONFLICT"
+        data.error.code === "OFFER_CONFLICT" &&
+        typeof data.error.message === "string" &&
+        data.error.message.length > 0 &&
+        typeof data.error.requestId === "string" &&
+        data.error.requestId.length > 0
       )
         throw new OfferNoLongerOpen("The test offer is no longer open");
       throw new Error("Test offer response unavailable");
