@@ -57,8 +57,25 @@ final class BookingPreviewUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["catalogue-heading"].exists)
     }
 
+    private func fixtureText(_ identifier: String, allowed: [String]) -> String {
+        let marker = app.staticTexts.matching(identifier: identifier).firstMatch
+        guard marker.exists else { return "missing" }
+        let label = marker.label
+        return allowed.contains(label) ? label : "unexpected"
+    }
+
     func testRequestCommitsButAppShowsUncertainty() {
-        XCTAssertTrue(app.staticTexts["catalogue-heading"].waitForExistence(timeout: 45))
+        let catalogue = app.staticTexts["catalogue-heading"]
+        if !catalogue.waitForExistence(timeout: 45) {
+            let bootstrap = fixtureText("isolated-booking-bootstrap", allowed: [
+                "Preparing isolated booking test", "Test session unavailable",
+                "Test session unavailable (read-session)", "Test session unavailable (consume-session)",
+                "Test session unavailable (configure)"
+            ])
+            let render = fixtureText("isolated-booking-render-error", allowed: ["type-error", "range-error", "other-error"])
+            let fixtureMounted = app.staticTexts["isolated-booking-transport"].exists
+            XCTFail("Catalogue not ready; bootstrap=\(bootstrap), render=\(render), fixtureMounted=\(fixtureMounted)")
+        }
         let service = app.buttons["catalogue-view-service"]
         openDetail(from: service, named: "View service")
         tapVisible(bookingAction("load-quote"), named: "Get a test quote")
@@ -83,10 +100,22 @@ final class BookingPreviewUITests: XCTestCase {
         let next = app.buttons.matching(identifier: "catalogue-resume-request").firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 45), "Saved request must be reachable from catalogue")
         openDetail(from: next, named: "Resume test request")
-        XCTAssertTrue(bookingAction("retry-send").waitForExistence(timeout: 15))
+        let retry = bookingAction("retry-send")
+        XCTAssertTrue(retry.waitForExistence(timeout: 15))
         XCTAssertFalse(bookingAction("load-quote").exists)
-        tapVisible(bookingAction("retry-send"), named: "Retry same request")
-        let receiptVisible = app.staticTexts[receipt].waitForExistence(timeout: 15)
+        tapVisible(retry, named: "Retry same request")
+        let savedReceipt = app.staticTexts[receipt]
+        var receiptVisible = savedReceipt.waitForExistence(timeout: 15)
+        if !receiptVisible,
+           fixtureText("isolated-booking-replay", allowed: ["fetch-rejected"]) == "fetch-rejected",
+           fixtureText("isolated-booking-transport", allowed: ["network-error"]) == "network-error",
+           retry.exists, retry.isHittable {
+            // Use the existing saved intent once more after a fixture network failure.
+            XCTContext.runActivity(named: "Retry the saved request after a network failure") { _ in
+                self.tapVisible(retry, named: "Retry same request")
+            }
+            receiptVisible = savedReceipt.waitForExistence(timeout: 15)
+        }
         if !receiptVisible {
             let replay = app.staticTexts.matching(identifier: "isolated-booking-replay").firstMatch
             let replayState = replay.exists ? replay.label : "missing"
@@ -108,6 +137,13 @@ final class BookingPreviewUITests: XCTestCase {
         let freshRead = app.staticTexts.matching(identifier: "isolated-booking-read-completed").firstMatch
         XCTAssertFalse(freshRead.exists)
         tapVisible(bookingAction("reopen"), named: "Check request status")
+        let unavailable = app.staticTexts["We couldn’t check the request. Try again."]
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 15), "The dropped status response must remain retryable")
+        XCTAssertTrue(app.staticTexts[initialBookingID].exists, "The known booking ID must stay visible")
+        XCTAssertFalse(app.staticTexts["Test visit confirmed"].exists)
+        XCTAssertFalse(bookingAction("load-quote").exists)
+        XCTAssertFalse(freshRead.exists)
+        tapVisible(bookingAction("reopen"), named: "Check request status")
         XCTAssertTrue(freshRead.waitForExistence(timeout: 15), "No successful status read after the tap")
         XCTAssertEqual(freshRead.label, "Read complete: " + initialBookingID)
         XCTAssertTrue(app.staticTexts[initialBookingID].waitForExistence(timeout: 15))
@@ -126,7 +162,12 @@ final class BookingPreviewUITests: XCTestCase {
         let freshRead = app.staticTexts.matching(identifier: "isolated-booking-read-completed").firstMatch
         XCTAssertFalse(freshRead.exists)
         tapVisible(status, named: "Check request status")
-        XCTAssertTrue(confirmed.waitForExistence(timeout: 15))
+        if !confirmed.waitForExistence(timeout: 15) {
+            let transport = fixtureText("isolated-booking-transport", allowed: ["not-started", "waiting", "network-error", "HTTP 200", "HTTP 401", "HTTP 403", "HTTP 404", "HTTP 503"])
+            let render = fixtureText("isolated-booking-render-error", allowed: ["type-error", "range-error", "other-error"])
+            let unavailable = app.staticTexts["We couldn’t check the request. Try again."].exists
+            XCTFail("Assignment receipt missing; transport=\(transport), readCompleted=\(freshRead.exists), retryVisible=\(status.exists), unavailable=\(unavailable), render=\(render)")
+        }
         XCTAssertTrue(app.staticTexts["Confirmed for this test only. No real visit is scheduled."].exists)
         XCTAssertTrue(freshRead.exists)
         let id = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", uuid)).firstMatch

@@ -32,6 +32,16 @@ function instant(value: unknown): value is string {
   );
 }
 
+function precedes(left: string, right: string): boolean {
+  // The timestamps are validated UTC values. Compare fractional digits
+  // directly because Date truncates precision beyond milliseconds.
+  const [leftSecond = "", leftFraction = ""] = left.slice(0, -1).split(".");
+  const [rightSecond = "", rightFraction = ""] = right.slice(0, -1).split(".");
+  if (leftSecond !== rightSecond) return leftSecond < rightSecond;
+  const width = Math.max(leftFraction.length, rightFraction.length);
+  return leftFraction.padEnd(width, "0") < rightFraction.padEnd(width, "0");
+}
+
 export class OfferReadDenied extends Error {}
 export class OfferNoLongerOpen extends Error {}
 
@@ -159,7 +169,11 @@ export function createOfferClient(
       };
     },
     async accept(offer, key) {
-      if (!uuid.test(offer.id) || !keyPattern.test(key))
+      if (
+        !uuid.test(offer.id) ||
+        !keyPattern.test(key) ||
+        !instant(offer.expiresAt)
+      )
         throw new Error("Invalid test acceptance intent");
       const data = await request("/v1/offers/" + offer.id + "/accept", {
         key,
@@ -171,7 +185,8 @@ export function createOfferClient(
         data.bookingId !== offer.bookingId ||
         data.status !== "ACCEPTED" ||
         data.version !== offer.version + 1 ||
-        !instant(data.acceptedAt)
+        !instant(data.acceptedAt) ||
+        !precedes(data.acceptedAt, offer.expiresAt)
       )
         throw new Error("Invalid test acceptance receipt");
       return {

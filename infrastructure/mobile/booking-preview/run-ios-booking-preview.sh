@@ -12,6 +12,7 @@ test "${GITHUB_ACTIONS:-}" = true
 test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
 test ! -e apps/customer-mobile/ios
 test ! -e apps/customer-mobile/app/native-booking-fixture.local.tsx
+test ! -e apps/customer-mobile/app/native-booking-bootstrap.local.ts
 test ! -e apps/api/scripts/isolated-booking-host.mjs
 d=$(mktemp -d "$RUNNER_TEMP/ordelan-booking.XXXXXXXX")
 root=$PWD
@@ -61,17 +62,24 @@ cleanup() {
     cp "$d/partner-package.json" "$root/apps/partner-mobile/package.json" 2>/dev/null || true
     rm -rf "$root/apps/partner-mobile/ios" || true
   fi
-  rm -f "$root/apps/customer-mobile/app/native-booking-fixture.local.tsx" "$root/apps/api/scripts/isolated-booking-host.mjs"
+  rm -f "$root/apps/customer-mobile/app/native-booking-fixture.local.tsx" \
+    "$root/apps/customer-mobile/app/native-booking-bootstrap.local.ts" "$root/apps/api/scripts/isolated-booking-host.mjs"
   if [[ -f "$d/host.log" ]]; then
+    grep -E '^fixture-transport: tcp=[0-9]+ tls=[0-9]+ certificate-alert=[0-9]+ other-tls-error=[0-9]+$' "$d/host.log" || true
     grep -E '^fixture-http: (quote|request|read) [0-9]{3}$' "$d/host.log" || true
   fi
   rm -rf "$d" "$root/apps/customer-mobile/ios" || true
   exit "$status"
 }
 trap cleanup EXIT
+node --test "$SUPPORT_DIR/native-booking-bootstrap.test.mjs"
+if [[ "$partner_ui" = true ]]; then
+  node --test "$SUPPORT_DIR"/{founder-queue-client,founder-queue-preview,native-partner-offer}.test.mjs
+fi
 cp apps/customer-mobile/package.json "$d/app-package.json"
 cp "$SUPPORT_DIR/isolated-booking-host.mjs" apps/api/scripts/
 cp "$SUPPORT_DIR/native-booking-entry.tsx" apps/customer-mobile/app/native-booking-fixture.local.tsx
+cp "$SUPPORT_DIR/native-booking-bootstrap.ts" apps/customer-mobile/app/native-booking-bootstrap.local.ts
 node --input-type=module - <<'JS'
 import fs from "node:fs";
 const path = "apps/customer-mobile/package.json";
@@ -174,6 +182,17 @@ for _ in $(seq 1 100); do
   sleep .1
 done
 test -f "$d/simulator-session.json"
+# Prove host-side TLS separately before running the installed app. The root
+# path is not an API route; it must return a 404 without touching booking data.
+origin=$(node -e '
+  const { origin } = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+  if (!/^https:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(origin)) process.exit(1);
+  process.stdout.write(origin);
+' "$d/simulator-session.json")
+status=$(curl --silent --noproxy '*' --cacert "$d/ca.pem" \
+  --connect-timeout 3 --max-time 5 --output /dev/null --write-out '%{http_code}' "$origin/")
+test "$status" = 404
+printf '%s\n' 'Disposable runner verified host-side loopback HTTPS.'
 provision() {
   local container
   container=$(xcrun simctl get_app_container "$device" "$bundle" data)
@@ -233,4 +252,8 @@ SQL
   )
   test "$assigned_id" = "$original_id"
   printf 'Installed Customer read the one committed synthetic assignment at %s\n' "$SOURCE_SHA"
+  if [[ "$partner_ui" = true ]]; then
+    NODE_EXTRA_CA_CERTS="$d/ca.pem" node "$SUPPORT_DIR/native-partner-offer.mjs" verify-queue \
+      "$d/dispatch-operator-session.json" "$d/simulator-session.json" "$original_id"
+  fi
 fi

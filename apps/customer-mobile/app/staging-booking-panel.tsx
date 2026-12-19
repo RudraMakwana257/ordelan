@@ -3,6 +3,10 @@ import { getCatalogueTranslation } from "@ordelan/ui-mobile/catalogue-copy";
 import type { CatalogueLocale } from "@ordelan/ui-mobile/catalogue-copy";
 import { formatStagingPrice } from "./staging-booking-price";
 import type { BookingFlow } from "./staging-booking-flow";
+import {
+  formatStagingVisitTime,
+  formatStagingVisitWindow,
+} from "./staging-booking-time";
 
 type VisitView = {
   readonly id: string;
@@ -28,18 +32,6 @@ const presentationLocale: Record<CatalogueLocale, string> = {
   "gu-Latn": "en-IN",
 };
 
-function formatVisitTime(
-  locale: CatalogueLocale,
-  value: string,
-  date: boolean,
-) {
-  return new Intl.DateTimeFormat(presentationLocale[locale], {
-    timeStyle: "short",
-    ...(date ? { dateStyle: "medium" } : {}),
-    timeZone: "Asia/Kolkata",
-  }).format(new Date(value));
-}
-
 export function StagingBookingPanel({
   locale,
   flow,
@@ -52,12 +44,19 @@ export function StagingBookingPanel({
   onAction: (type: PanelAction) => void;
 }) {
   const t = getCatalogueTranslation(locale);
+  const formatLocale = presentationLocale[locale];
   const visit =
     flow.phase === "review"
       ? flow.quote
       : flow.phase === "requested" || flow.phase === "confirmed"
         ? flow.booking
         : null;
+  const bookingId =
+    "booking" in flow
+      ? flow.booking.id
+      : "bookingId" in flow
+        ? flow.bookingId
+        : undefined;
   const waiting =
     flow.phase === "loading-quote" ||
     flow.phase === "sending" ||
@@ -99,7 +98,7 @@ export function StagingBookingPanel({
             : ["load-quote", t("getQuote")];
 
   const price = visit
-    ? formatStagingPrice(presentationLocale[locale], visit.pricePaise)
+    ? formatStagingPrice(formatLocale, visit.pricePaise)
     : null;
 
   const detail = (label: string, value: string, selectable = false) => (
@@ -138,29 +137,37 @@ export function StagingBookingPanel({
       >
         {notice}
       </Text>
-      {visit && price !== null && (
+      {((visit && price !== null) || bookingId) && (
         <View style={styles.details}>
-          <Text style={styles.timeNote} accessibilityLanguage={locale}>
-            {t("indiaTimeNote")}
-          </Text>
-          {detail(
-            t("visitTime"),
-            formatVisitTime(locale, visit.startAt, true) +
-              " – " +
-              formatVisitTime(locale, visit.endAt, false),
+          {visit && price !== null && (
+            <>
+              <Text style={styles.timeNote} accessibilityLanguage={locale}>
+                {t("indiaTimeNote")}
+              </Text>
+              {detail(
+                t("visitTime"),
+                formatStagingVisitWindow(
+                  formatLocale,
+                  visit.startAt,
+                  visit.endAt,
+                ),
+              )}
+              {detail(t("totalPrice"), price)}
+              {flow.phase === "review" &&
+                detail(
+                  t("validUntil"),
+                  formatStagingVisitTime(formatLocale, flow.quote.expiresAt),
+                )}
+            </>
           )}
-          {detail(t("totalPrice"), price)}
-          {flow.phase === "review" &&
-            detail(
-              t("validUntil"),
-              formatVisitTime(locale, flow.quote.expiresAt, true),
-            )}
-          {(flow.phase === "requested" || flow.phase === "confirmed") &&
-            detail(t("bookingId"), flow.booking.id, true)}
+          {bookingId && detail(t("bookingId"), bookingId, true)}
           {flow.phase === "requested" &&
             detail(
               t("confirmBy"),
-              formatVisitTime(locale, flow.booking.confirmationDeadline, true),
+              formatStagingVisitTime(
+                formatLocale,
+                flow.booking.confirmationDeadline,
+              ),
             )}
         </View>
       )}

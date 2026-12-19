@@ -6,12 +6,17 @@ import { ScrollView, Text, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { CataloguePreview } from "./catalogue-preview";
 import type { IsolatedBookingConnection } from "./isolated-booking-preview";
+import {
+  bootstrapNativeBooking,
+  NativeBookingBootstrapError,
+} from "./native-booking-bootstrap.local";
 import { createStagingBookingClient } from "./staging-booking-client";
 
 const sessionKey = "ordelan:ci:one-time-booking-session";
 
 async function readConnection(
   raw: string,
+  signal: AbortSignal,
   reportRead: (bookingId: string) => void,
   reportTransport: (state: string) => void,
   reportReplay: (state: string) => void,
@@ -43,6 +48,7 @@ async function readConnection(
   const { origin, bearer, scope, key } = payload;
   const shouldLoseFirstPostResponse =
     "loseFirstResponse" in payload && payload.loseFirstResponse === true;
+  let loseNextStatusResponse = false;
   const lostKey = `ordelan:ci:lost-response:${encodeURIComponent(scope)}`;
 
   // Reserve a generation before display; re-injection preserves this counter.
@@ -50,6 +56,7 @@ async function readConnection(
   const counterKey = `ordelan:ci:key-generation:${encodeURIComponent(scope)}`;
   const generation =
     Number((await AsyncStorage.getItem(counterKey)) ?? "0") + 1;
+  if (signal.aborted) throw new NativeBookingBootstrapError("configure");
   if (!Number.isSafeInteger(generation) || generation < 1)
     throw new Error("Invalid fixture request generation");
   await AsyncStorage.setItem(counterKey, String(generation));
@@ -101,8 +108,19 @@ async function readConnection(
     newRequestKey: () => `${key}-${generation}-${++intent}`,
     client: {
       ...api,
+      async send(input, key) {
+        const booking = await api.send(input, key);
+        // Exercise one status outage after the explicit POST replay succeeds
+        // in this process. A later relaunch reads the assignment normally.
+        loseNextStatusResponse = shouldLoseFirstPostResponse;
+        return booking;
+      },
       async read(id) {
         const booking = await api.read(id);
+        if (loseNextStatusResponse) {
+          loseNextStatusResponse = false;
+          throw new Error("Isolated fixture dropped the status response");
+        }
         if (booking.id === id) reportRead(booking.id);
         return booking;
       },
@@ -140,33 +158,42 @@ class FixtureRenderBoundary extends Component<
 
 function NativeBookingFixture() {
   const [connection, setConnection] = useState<IsolatedBookingConnection>();
-  const [failed, setFailed] = useState(false);
+  const [bootstrapFailure, setBootstrapFailure] = useState<string>();
   const [completedRead, setCompletedRead] = useState<string>();
   const [transport, setTransport] = useState("not-started");
   const [replay, setReplay] = useState("not-started");
   useEffect(() => {
     if (!__DEV__) return;
     let active = true;
-    void (async () => {
-      const raw = await AsyncStorage.getItem(sessionKey);
-      if (raw === null) throw new Error("Local test session not provisioned");
-      await AsyncStorage.removeItem(sessionKey);
-      const localConnection = await readConnection(
-        raw,
-        (id) => {
-          if (active) setCompletedRead(id);
-        },
-        (state) => {
-          if (active) setTransport(state);
-        },
-        (state) => {
-          if (active) setReplay(state);
-        },
-      );
-      if (active) setConnection(localConnection);
-    })().catch(() => {
-      if (active) setFailed(true);
-    });
+    void bootstrapNativeBooking({
+      read: () => AsyncStorage.getItem(sessionKey),
+      consume: () => AsyncStorage.removeItem(sessionKey),
+      configure: (raw, signal) =>
+        readConnection(
+          raw,
+          signal,
+          (id) => {
+            if (active) setCompletedRead(id);
+          },
+          (state) => {
+            if (active) setTransport(state);
+          },
+          (state) => {
+            if (active) setReplay(state);
+          },
+        ),
+    })
+      .then((localConnection) => {
+        if (active) setConnection(localConnection);
+      })
+      .catch((error: unknown) => {
+        if (active)
+          setBootstrapFailure(
+            error instanceof NativeBookingBootstrapError
+              ? error.message
+              : "Test session unavailable",
+          );
+      });
     return () => {
       active = false;
     };
@@ -190,10 +217,10 @@ function NativeBookingFixture() {
     );
   return (
     <ScrollView>
-      <Text>
-        {failed || !__DEV__
-          ? "Test session unavailable"
-          : "Preparing isolated booking test"}
+      <Text testID="isolated-booking-bootstrap">
+        {__DEV__
+          ? (bootstrapFailure ?? "Preparing isolated booking test")
+          : "Test session unavailable"}
       </Text>
     </ScrollView>
   );
