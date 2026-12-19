@@ -186,6 +186,8 @@ jobs:
             point=$(scroll_to_control "$choice" tap)
             read -r x y <<< "$point"
             "${adb[@]}" shell input tap "$x" "$y"
+            # Check the language change in the panel before navigating back.
+            find_control "$next" visible
             "${adb[@]}" shell input keyevent KEYCODE_BACK
             find_control "$next" tap >/dev/null
           }
