@@ -3,6 +3,7 @@
  * It deliberately does not own auth, HTTP payload types, or storage.
  */
 type QuotePointer = { readonly id: string; readonly version: number };
+type ReviewQuote = QuotePointer & { readonly expiresAt: string };
 type BookingPointer = {
   readonly id: string;
   readonly status: "REQUESTED" | "ASSIGNED";
@@ -10,12 +11,13 @@ type BookingPointer = {
 type Attempt = { readonly quote: QuotePointer; readonly key: string };
 
 export type BookingFlow<
-  Quote extends QuotePointer,
+  Quote extends ReviewQuote,
   Booking extends BookingPointer,
 > =
   | { readonly phase: "idle"; readonly operation: number }
   | { readonly phase: "loading-quote"; readonly operation: number }
   | { readonly phase: "quote-unavailable"; readonly operation: number }
+  | { readonly phase: "quote-expired"; readonly operation: number }
   | {
       readonly phase: "review";
       readonly operation: number;
@@ -39,7 +41,7 @@ export type BookingFlow<
     };
 
 export type BookingEvent<
-  Quote extends QuotePointer,
+  Quote extends ReviewQuote,
   Booking extends BookingPointer,
 > =
   | { readonly type: "load-quote" }
@@ -50,7 +52,7 @@ export type BookingEvent<
       readonly quote: Quote;
     }
   | { readonly type: "quote-unavailable"; readonly operation: number }
-  | { readonly type: "send"; readonly key: string }
+  | { readonly type: "send"; readonly key: string; readonly now: number }
   | {
       readonly type: "send-uncertain" | "send-rejected";
       readonly operation: number;
@@ -67,8 +69,16 @@ export type BookingEvent<
 
 export const initialBookingFlow = { phase: "idle", operation: 0 } as const;
 
+function quoteHasExpired(expiresAt: string, now: number): boolean {
+  const deadline = Date.parse(expiresAt);
+  // A validated UTC timestamp can retain digits beyond the preview clock's
+  // millisecond precision. Those digits still order it after this tick.
+  const fraction = /\.\d{3}(\d+)Z$/.exec(expiresAt)?.[1] ?? "";
+  return deadline < now || (deadline === now && !/[1-9]/.test(fraction));
+}
+
 export function reduceBookingFlow<
-  Quote extends QuotePointer,
+  Quote extends ReviewQuote,
   Booking extends BookingPointer,
 >(
   state: BookingFlow<Quote, Booking>,
@@ -85,6 +95,7 @@ export function reduceBookingFlow<
     case "load-quote":
       return state.phase === "idle" ||
         state.phase === "quote-unavailable" ||
+        state.phase === "quote-expired" ||
         state.phase === "send-rejected"
         ? { phase: "loading-quote", operation: next }
         : state;
@@ -97,16 +108,17 @@ export function reduceBookingFlow<
         ? { phase: "quote-unavailable", operation: state.operation }
         : state;
     case "send":
-      return state.phase === "review" && event.key.length > 0
-        ? {
-            phase: "sending",
-            operation: next,
-            attempt: {
-              quote: { id: state.quote.id, version: state.quote.version },
-              key: event.key,
-            },
-          }
-        : state;
+      if (state.phase !== "review" || event.key.length === 0) return state;
+      if (quoteHasExpired(state.quote.expiresAt, event.now))
+        return { phase: "quote-expired", operation: state.operation };
+      return {
+        phase: "sending",
+        operation: next,
+        attempt: {
+          quote: { id: state.quote.id, version: state.quote.version },
+          key: event.key,
+        },
+      };
     case "send-uncertain":
       return state.phase === "sending"
         ? { ...state, phase: "send-uncertain" }

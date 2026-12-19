@@ -134,7 +134,7 @@ export function IsolatedBookingPreview({
       if (action === "send" && previous.phase !== "review") return;
       const pending = transition(
         action === "send"
-          ? { type: "send", key: connection.newRequestKey() }
+          ? { type: "send", key: connection.newRequestKey(), now: Date.now() }
           : { type: "retry-send" },
       );
       if (pending === previous || pending.phase !== "sending") return;

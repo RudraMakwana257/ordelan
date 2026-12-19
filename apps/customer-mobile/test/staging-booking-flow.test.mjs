@@ -5,15 +5,17 @@ import {
   reduceBookingFlow,
 } from "../app/staging-booking-flow.ts";
 
-const quote = { id: "quote-test", version: 2 };
+const expiresAt = "2030-01-02T04:30:00.000Z";
+const beforeExpiry = Date.parse(expiresAt) - 1;
+const quote = { id: "quote-test", version: 2, expiresAt };
 const booking = { id: "booking-test", status: "REQUESTED" };
 
-function review() {
+function review(loadedQuote = quote) {
   const loading = reduceBookingFlow(initialBookingFlow, { type: "load-quote" });
   return reduceBookingFlow(loading, {
     type: "quote-loaded",
     operation: loading.operation,
-    quote,
+    quote: loadedQuote,
   });
 }
 
@@ -21,10 +23,15 @@ test("a request cannot be shown as submitted from a tap or timeout", () => {
   const sending = reduceBookingFlow(review(), {
     type: "send",
     key: "one-request",
+    now: beforeExpiry,
   });
   assert.equal(sending.phase, "sending");
   assert.equal(
-    reduceBookingFlow(sending, { type: "send", key: "different-key" }),
+    reduceBookingFlow(sending, {
+      type: "send",
+      key: "different-key",
+      now: beforeExpiry,
+    }),
     sending,
   );
   const uncertain = reduceBookingFlow(sending, {
@@ -34,7 +41,10 @@ test("a request cannot be shown as submitted from a tap or timeout", () => {
   assert.equal(uncertain.phase, "send-uncertain");
   assert.equal(reduceBookingFlow(uncertain, { type: "reset" }), uncertain);
   const retry = reduceBookingFlow(uncertain, { type: "retry-send" });
-  assert.deepEqual(retry.attempt, { quote, key: "one-request" });
+  assert.deepEqual(retry.attempt, {
+    quote: { id: quote.id, version: quote.version },
+    key: "one-request",
+  });
   assert.equal(
     reduceBookingFlow(retry, {
       type: "send-receipt",
@@ -50,6 +60,37 @@ test("a request cannot be shown as submitted from a tap or timeout", () => {
       booking,
     }),
     { phase: "requested", operation: retry.operation, booking },
+  );
+});
+
+test("a fresh send at or past the quote deadline requires another quote", () => {
+  for (const now of [Date.parse(expiresAt), Date.parse(expiresAt) + 1]) {
+    const current = review();
+    const expired = reduceBookingFlow(current, {
+      type: "send",
+      key: "unused",
+      now,
+    });
+    assert.deepEqual(expired, {
+      phase: "quote-expired",
+      operation: current.operation,
+    });
+    assert.equal(
+      reduceBookingFlow(expired, { type: "load-quote" }).phase,
+      "loading-quote",
+    );
+  }
+  const justBefore = review({
+    ...quote,
+    expiresAt: "2030-01-02T04:30:00.0001Z",
+  });
+  assert.equal(
+    reduceBookingFlow(justBefore, {
+      type: "send",
+      key: "still-valid",
+      now: Date.parse(expiresAt),
+    }).phase,
+    "sending",
   );
 });
 
@@ -94,6 +135,7 @@ test("send receipts and status responses cannot complete each other's operation"
   const sending = reduceBookingFlow(review(), {
     type: "send",
     key: "one-request",
+    now: beforeExpiry,
   });
   const reopening = reduceBookingFlow(initialBookingFlow, {
     type: "reopen",
@@ -136,6 +178,7 @@ test("confirmation needs a matching fresh status read, never an assigned receipt
   const sending = reduceBookingFlow(review(), {
     type: "send",
     key: "one-request",
+    now: beforeExpiry,
   });
   assert.equal(
     reduceBookingFlow(sending, {
