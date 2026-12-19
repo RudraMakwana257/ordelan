@@ -12,6 +12,7 @@ import type { OfferLocale } from "./offer-copy";
 import type { OfferClient } from "./offer-client";
 import { createOfferFlow } from "./offer-flow";
 import type { OfferState } from "./offer-flow";
+import { getOfferTiming } from "./offer-timing";
 
 const languages = {
   en: "English",
@@ -127,7 +128,10 @@ export function OfferScreen({
     closed,
     closedBody,
   ] = supportCopy[locale];
-  const offer = "offer" in state ? state.offer : undefined;
+  const details =
+    "offer" in state
+      ? { offer: state.offer, timing: getOfferTiming(state, locale) }
+      : undefined;
   const [title, intro, notice] =
     state.kind === "open"
       ? open
@@ -184,7 +188,7 @@ export function OfferScreen({
           </Text>
         ) : null}
       </View>
-      {offer ? (
+      {details ? (
         <View style={styles.card}>
           <View style={styles.cardHero}>
             <Text accessibilityLanguage={locale} style={styles.cardLabel}>
@@ -203,16 +207,24 @@ export function OfferScreen({
               {labels[4]}
             </Text>
             <Text accessibilityLanguage={locale} style={styles.detail}>
-              {localTime(offer.startAt, locale)}
+              {localTime(details.offer.startAt, locale)}
               {"\n"}
-              {localTime(offer.endAt, locale)}
+              {localTime(details.offer.endAt, locale)}
             </Text>
             <View style={styles.divider} />
-            <Text accessibilityLanguage={locale} style={styles.subtle}>
-              {labels[5]}
+            <Text
+              accessibilityLanguage={locale}
+              style={styles.subtle}
+              testID="partner-test-offer-timing-label"
+            >
+              {details.timing.label}
             </Text>
-            <Text accessibilityLanguage={locale} style={styles.detail}>
-              {localTime(offer.expiresAt, locale)}
+            <Text
+              accessibilityLanguage={locale}
+              style={styles.detail}
+              testID="partner-test-offer-timing-value"
+            >
+              {localTime(details.timing.timestamp, locale)}
             </Text>
             <View style={styles.divider} />
             <Text accessibilityLanguage={locale} style={styles.subtle}>
