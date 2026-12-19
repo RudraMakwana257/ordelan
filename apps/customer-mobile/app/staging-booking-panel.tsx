@@ -74,7 +74,7 @@ export function StagingBookingPanel({
     idle: t("testOnly"),
     "loading-quote": t("loadingQuote"),
     "quote-unavailable": t("quoteUnavailable"),
-    "quote-expired": t("quoteExpired"),
+    "quote-stale": t("quoteStale"),
     review: t("testOnly"),
     sending: t("sendingRequest"),
     "send-uncertain": t("unknownSend"),

@@ -3,7 +3,6 @@
  * It deliberately does not own auth, HTTP payload types, or storage.
  */
 type QuotePointer = { readonly id: string; readonly version: number };
-type ReviewQuote = QuotePointer & { readonly expiresAt: string };
 type BookingPointer = {
   readonly id: string;
   readonly status: "REQUESTED" | "ASSIGNED";
@@ -11,13 +10,13 @@ type BookingPointer = {
 type Attempt = { readonly quote: QuotePointer; readonly key: string };
 
 export type BookingFlow<
-  Quote extends ReviewQuote,
+  Quote extends QuotePointer,
   Booking extends BookingPointer,
 > =
   | { readonly phase: "idle"; readonly operation: number }
   | { readonly phase: "loading-quote"; readonly operation: number }
   | { readonly phase: "quote-unavailable"; readonly operation: number }
-  | { readonly phase: "quote-expired"; readonly operation: number }
+  | { readonly phase: "quote-stale"; readonly operation: number }
   | {
       readonly phase: "review";
       readonly operation: number;
@@ -41,7 +40,7 @@ export type BookingFlow<
     };
 
 export type BookingEvent<
-  Quote extends ReviewQuote,
+  Quote extends QuotePointer,
   Booking extends BookingPointer,
 > =
   | { readonly type: "load-quote" }
@@ -52,9 +51,9 @@ export type BookingEvent<
       readonly quote: Quote;
     }
   | { readonly type: "quote-unavailable"; readonly operation: number }
-  | { readonly type: "send"; readonly key: string; readonly now: number }
+  | { readonly type: "send"; readonly key: string }
   | {
-      readonly type: "send-uncertain" | "send-rejected";
+      readonly type: "send-uncertain" | "send-rejected" | "quote-stale";
       readonly operation: number;
     }
   | { readonly type: "retry-send" }
@@ -69,16 +68,8 @@ export type BookingEvent<
 
 export const initialBookingFlow = { phase: "idle", operation: 0 } as const;
 
-function quoteHasExpired(expiresAt: string, now: number): boolean {
-  const deadline = Date.parse(expiresAt);
-  // A validated UTC timestamp can retain digits beyond the preview clock's
-  // millisecond precision. Those digits still order it after this tick.
-  const fraction = /\.\d{3}(\d+)Z$/.exec(expiresAt)?.[1] ?? "";
-  return deadline < now || (deadline === now && !/[1-9]/.test(fraction));
-}
-
 export function reduceBookingFlow<
-  Quote extends ReviewQuote,
+  Quote extends QuotePointer,
   Booking extends BookingPointer,
 >(
   state: BookingFlow<Quote, Booking>,
@@ -95,7 +86,7 @@ export function reduceBookingFlow<
     case "load-quote":
       return state.phase === "idle" ||
         state.phase === "quote-unavailable" ||
-        state.phase === "quote-expired" ||
+        state.phase === "quote-stale" ||
         state.phase === "send-rejected"
         ? { phase: "loading-quote", operation: next }
         : state;
@@ -109,8 +100,6 @@ export function reduceBookingFlow<
         : state;
     case "send":
       if (state.phase !== "review" || event.key.length === 0) return state;
-      if (quoteHasExpired(state.quote.expiresAt, event.now))
-        return { phase: "quote-expired", operation: state.operation };
       return {
         phase: "sending",
         operation: next,
@@ -128,8 +117,9 @@ export function reduceBookingFlow<
         ? { ...state, phase: "sending", operation: next }
         : state;
     case "send-rejected":
+    case "quote-stale":
       return state.phase === "sending"
-        ? { phase: "send-rejected", operation: state.operation }
+        ? { phase: event.type, operation: state.operation }
         : state;
     case "reopen": {
       const bookingId = event.bookingId.toLowerCase();

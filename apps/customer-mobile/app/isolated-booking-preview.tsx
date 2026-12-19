@@ -134,7 +134,7 @@ export function IsolatedBookingPreview({
       if (action === "send" && previous.phase !== "review") return;
       const pending = transition(
         action === "send"
-          ? { type: "send", key: connection.newRequestKey(), now: Date.now() }
+          ? { type: "send", key: connection.newRequestKey() }
           : { type: "retry-send" },
       );
       if (pending === previous || pending.phase !== "sending") return;
@@ -175,7 +175,9 @@ export function IsolatedBookingPreview({
         transition({
           type:
             error instanceof StagingBookingRejected
-              ? "send-rejected"
+              ? error.reason === "QUOTE_STALE"
+                ? "quote-stale"
+                : "send-rejected"
               : "send-uncertain",
           operation: pending.operation,
         });

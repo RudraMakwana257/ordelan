@@ -40,7 +40,7 @@ interface CatalogueCopy {
   readonly requestRejected: string;
   readonly requestNeedsCheck: string;
   readonly quoteUnavailable: string;
-  readonly quoteExpired: string;
+  readonly quoteStale: string;
   readonly requested: string;
   readonly notConfirmed: string;
   readonly testVisitConfirmed: string;
@@ -76,7 +76,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     requestNeedsCheck:
       "This test request needs a status check. It won’t be sent again from this screen.",
     quoteUnavailable: "No quote is available right now. Try again.",
-    quoteExpired: "This quote expired. Get a fresh quote.",
+    quoteStale: "This quote is no longer valid. Get a fresh quote.",
     requested: "Test request received",
     notConfirmed: "Your visit is not confirmed.",
     testVisitConfirmed: "Test visit confirmed",
@@ -120,7 +120,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     requestNeedsCheck:
       "इस टेस्ट अनुरोध की स्थिति जाँचनी होगी। इसे इस स्क्रीन से दोबारा नहीं भेजा जाएगा।",
     quoteUnavailable: "अभी कोटेशन नहीं मिला। फिर कोशिश करें।",
-    quoteExpired: "इस कोटेशन की वैधता खत्म हो गई। नया कोटेशन लें।",
+    quoteStale: "यह कोटेशन अब मान्य नहीं है। नया कोटेशन लें।",
     requested: "टेस्ट अनुरोध मिला",
     notConfirmed: "आपकी विज़िट पक्की नहीं है।",
     testVisitConfirmed: "टेस्ट विज़िट की पुष्टि हुई",
@@ -164,7 +164,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     requestNeedsCheck:
       "આ ટેસ્ટ વિનંતીની સ્થિતિ તપાસવી પડશે. આ સ્ક્રીન પરથી તે ફરી મોકલાશે નહીં.",
     quoteUnavailable: "અત્યારે ભાવપત્રક મળ્યું નથી. ફરી પ્રયાસ કરો.",
-    quoteExpired: "આ ભાવપત્રકની મુદત પૂરી થઈ ગઈ છે. નવું ભાવપત્રક મેળવો.",
+    quoteStale: "આ ભાવપત્રક હવે માન્ય નથી. નવું ભાવપત્રક મેળવો.",
     requested: "ટેસ્ટ વિનંતી મળી",
     notConfirmed: "તમારી મુલાકાત નક્કી થઈ નથી.",
     testVisitConfirmed: "ટેસ્ટ મુલાકાતની પુષ્ટિ થઈ",
@@ -208,7 +208,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     requestNeedsCheck:
       "Is test request ka status check karna hoga. Is screen se yeh dobara nahi bheji jayegi.",
     quoteUnavailable: "Abhi quote nahi mila. Phir try karein.",
-    quoteExpired: "Is quote ki validity khatam ho gayi. Naya quote lein.",
+    quoteStale: "Yeh quote ab valid nahi hai. Naya quote lein.",
     requested: "Test request mil gayi",
     notConfirmed: "Aapki visit confirm nahi hai.",
     testVisitConfirmed: "Test visit confirm ho gayi",
@@ -252,7 +252,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     requestNeedsCheck:
       "Aa test vinanti no status tapasvo padshe. Aa screen parthi te fari moklashe nahi.",
     quoteUnavailable: "Atyare quote malyo nathi. Fari try karo.",
-    quoteExpired: "Aa quote ni mudat puri thai gai chhe. Navo quote melavo.",
+    quoteStale: "Aa quote have maanya nathi. Navo quote melavo.",
     requested: "Test vinanti mali",
     notConfirmed: "Tamari visit confirm nathi.",
     testVisitConfirmed: "Test visit confirm thai",

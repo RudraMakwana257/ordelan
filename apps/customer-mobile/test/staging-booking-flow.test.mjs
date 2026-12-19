@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  createStagingBookingClient,
+  StagingBookingRejected,
+} from "../app/staging-booking-client.ts";
+import {
   initialBookingFlow,
   reduceBookingFlow,
 } from "../app/staging-booking-flow.ts";
+import {
+  createBookingRecovery,
+  sendRecoverableBooking,
+} from "../app/staging-booking-recovery.ts";
 
 const expiresAt = "2030-01-02T04:30:00.000Z";
-const beforeExpiry = Date.parse(expiresAt) - 1;
 const quote = { id: "quote-test", version: 2, expiresAt };
 const booking = { id: "booking-test", status: "REQUESTED" };
 
@@ -23,14 +30,12 @@ test("a request cannot be shown as submitted from a tap or timeout", () => {
   const sending = reduceBookingFlow(review(), {
     type: "send",
     key: "one-request",
-    now: beforeExpiry,
   });
   assert.equal(sending.phase, "sending");
   assert.equal(
     reduceBookingFlow(sending, {
       type: "send",
       key: "different-key",
-      now: beforeExpiry,
     }),
     sending,
   );
@@ -63,35 +68,97 @@ test("a request cannot be shown as submitted from a tap or timeout", () => {
   );
 });
 
-test("a fresh send at or past the quote deadline requires another quote", () => {
-  for (const now of [Date.parse(expiresAt), Date.parse(expiresAt) + 1]) {
-    const current = review();
-    const expired = reduceBookingFlow(current, {
-      type: "send",
-      key: "unused",
-      now,
-    });
-    assert.deepEqual(expired, {
-      phase: "quote-expired",
-      operation: current.operation,
-    });
-    assert.equal(
-      reduceBookingFlow(expired, { type: "load-quote" }).phase,
-      "loading-quote",
-    );
-  }
-  const justBefore = review({
-    ...quote,
-    expiresAt: "2030-01-02T04:30:00.0001Z",
-  });
-  assert.equal(
-    reduceBookingFlow(justBefore, {
-      type: "send",
-      key: "still-valid",
-      now: Date.parse(expiresAt),
-    }).phase,
-    "sending",
+test("only a current server stale-quote rejection opens a fresh quote", () => {
+  // The preview clock can be ahead. A quoted deadline alone must not
+  // prevent submission to the server that owns the expiry decision.
+  const sending = reduceBookingFlow(
+    review({ ...quote, expiresAt: "2000-01-01T00:00:00.000Z" }),
+    { type: "send", key: "original" },
   );
+  assert.equal(sending.phase, "sending");
+  const uncertain = reduceBookingFlow(sending, {
+    type: "send-uncertain",
+    operation: sending.operation,
+  });
+  assert.equal(reduceBookingFlow(uncertain, { type: "load-quote" }), uncertain);
+  const retry = reduceBookingFlow(uncertain, { type: "retry-send" });
+  assert.deepEqual(retry.attempt, sending.attempt);
+  assert.equal(
+    reduceBookingFlow(retry, {
+      type: "quote-stale",
+      operation: sending.operation,
+    }),
+    retry,
+  );
+  const stale = reduceBookingFlow(retry, {
+    type: "quote-stale",
+    operation: retry.operation,
+  });
+  assert.deepEqual(stale, { phase: "quote-stale", operation: retry.operation });
+  assert.equal(
+    reduceBookingFlow(stale, { type: "load-quote" }).phase,
+    "loading-quote",
+  );
+  assert.equal(reduceBookingFlow(stale, { type: "retry-send" }), stale);
+});
+
+test("an incomplete stale conflict keeps the same key until verified rejection", async () => {
+  const quoteId = "30000000-0000-4000-8000-000000000001";
+  const attempt = { quote: { id: quoteId, version: 2 }, key: "same-attempt" };
+  const responses = [
+    { code: "QUOTE_STALE" },
+    { code: "QUOTE_STALE", requestId: "verified-stale" },
+  ];
+  const keys = [];
+  const client = createStagingBookingClient({
+    origin: "https://localhost:55435",
+    getAccessToken: async () => "signed.test.session",
+    async fetchRequest(_url, init) {
+      keys.push(init.headers["Idempotency-Key"]);
+      assert.deepEqual(JSON.parse(init.body), { quoteId, quoteVersion: 2 });
+      return globalThis.Response.json(
+        { error: responses.shift() },
+        { status: 409 },
+      );
+    },
+  });
+  const values = new Map();
+  const recovery = createBookingRecovery(
+    {
+      getItem: async (key) => values.get(key) ?? null,
+      setItem: async (key, value) => {
+        values.set(key, value);
+      },
+      removeItem: async (key) => {
+        values.delete(key);
+      },
+    },
+    "issuer:api:stale-quote-fixture",
+  );
+  const send = (mode) =>
+    sendRecoverableBooking(
+      recovery,
+      attempt,
+      mode,
+      ({ quote, key }) =>
+        client.send({ quoteId: quote.id, quoteVersion: quote.version }, key),
+      (error) => error instanceof StagingBookingRejected,
+    );
+  await assert.rejects(
+    send("fresh"),
+    (error) => !(error instanceof StagingBookingRejected),
+  );
+  assert.deepEqual(await recovery.load(), { kind: "retryable", attempt });
+  await assert.rejects(
+    send("retry"),
+    (error) =>
+      error instanceof StagingBookingRejected && error.reason === "QUOTE_STALE",
+  );
+  assert.deepEqual(keys, [attempt.key, attempt.key]);
+  assert.deepEqual(await recovery.load(), {
+    kind: "rejected",
+    key: attempt.key,
+  });
 });
 
 test("reopen accepts only the result matching the requested booking ID", () => {
@@ -135,7 +202,6 @@ test("send receipts and status responses cannot complete each other's operation"
   const sending = reduceBookingFlow(review(), {
     type: "send",
     key: "one-request",
-    now: beforeExpiry,
   });
   const reopening = reduceBookingFlow(initialBookingFlow, {
     type: "reopen",
@@ -178,7 +244,6 @@ test("confirmation needs a matching fresh status read, never an assigned receipt
   const sending = reduceBookingFlow(review(), {
     type: "send",
     key: "one-request",
-    now: beforeExpiry,
   });
   assert.equal(
     reduceBookingFlow(sending, {
