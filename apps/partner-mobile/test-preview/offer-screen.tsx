@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { getCatalogueTranslation } from "@ordelan/ui-mobile/catalogue-copy";
 import {
   ActivityIndicator,
   Pressable,
@@ -226,6 +227,22 @@ export function OfferScreen({
             >
               {localTime(details.timing.timestamp, locale)}
             </Text>
+            {state.kind === "accepted" ? (
+              <>
+                <View style={styles.divider} />
+                <Text accessibilityLanguage={locale} style={styles.subtle}>
+                  {getCatalogueTranslation(locale)("bookingId")}
+                </Text>
+                <Text
+                  accessibilityLanguage={locale}
+                  selectable
+                  style={styles.detail}
+                  testID="partner-test-accepted-booking-id"
+                >
+                  {state.receipt.bookingId}
+                </Text>
+              </>
+            ) : null}
             <View style={styles.divider} />
             <Text accessibilityLanguage={locale} style={styles.subtle}>
               {labels[6]}
