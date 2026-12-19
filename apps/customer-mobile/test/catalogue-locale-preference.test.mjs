@@ -40,17 +40,27 @@ test("a late storage read cannot replace a newly selected language", async () =>
 
 test("unmount cancels a pending restore", async () => {
   const read = Promise.withResolvers();
+  let reads = 0;
+  let restored = 0;
   const pref = createCatalogueLocalePreference(
     {
-      getItem: () => read.promise,
+      getItem: () => {
+        reads += 1;
+        return read.promise;
+      },
       setItem: async () => {},
     },
     () => assert.fail("unexpected storage warning"),
   );
-  const pending = pref.restore(() => assert.fail("cancelled read was applied"));
+  const pending = pref.restore(() => {
+    restored += 1;
+  });
+  await Promise.resolve();
+  assert.equal(reads, 1);
   pending.cancel();
   read.resolve("hi");
   await pending.done;
+  assert.equal(restored, 0);
 });
 
 test("writes stay ordered and recover after a failed first save", async () => {
