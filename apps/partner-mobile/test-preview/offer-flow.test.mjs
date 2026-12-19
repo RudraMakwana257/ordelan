@@ -218,6 +218,38 @@ test("an invalid acceptance time stays uncertain; a valid leap-day retry can con
   assert.equal(writes, 2);
 });
 
+test("only a receipt strictly before the offer cutoff can confirm", async () => {
+  const expiring = { ...offer, expiresAt: "2030-01-02T03:30:00.000200Z" };
+  const valid = { ...receipt, acceptedAt: "2030-01-02T03:30:00.0001Z" };
+  const replies = [
+    { ...receipt, acceptedAt: "2030-01-02T03:30:00.0002Z" },
+    { ...receipt, acceptedAt: "2030-01-02T03:30:00.000201Z" },
+    valid,
+  ];
+  const writes = [];
+  const client = createOfferClient(options, async (_url, init) => {
+    if (init.method === "GET")
+      return globalThis.Response.json({ offers: [expiring] });
+    writes.push(init.headers["Idempotency-Key"]);
+    return globalThis.Response.json(replies.shift());
+  });
+  const states = [];
+  const flow = createOfferFlow(client, key, (state) => states.push(state));
+  await flow.refresh();
+  for (const label of ["at cutoff", "after cutoff"]) {
+    await flow.submit();
+    assert.equal(states.at(-1).kind, "uncertain", label);
+  }
+  await flow.submit();
+  assert.deepEqual(states.at(-1), {
+    kind: "accepted",
+    offer: expiring,
+    receipt: valid,
+  });
+  assert.equal(writes.length, 3);
+  assert.equal(new Set(writes).size, 1);
+});
+
 test("consume the fixture before exposure and never reload it across processes", async () => {
   let stored = "synthetic session";
   let consumes = 0;
