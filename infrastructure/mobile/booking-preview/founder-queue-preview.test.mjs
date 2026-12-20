@@ -322,6 +322,139 @@ test("a refreshed booking version requires submitting its updated founder form",
   assert.equal((await journal.readReceipt()).bookingVersion, 2);
 });
 
+test("a rejected offer with a stuck journal requires a new form after cleanup", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ordelan-founder-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const journal = createFounderOfferJournal(
+    join(directory, "offer.json"),
+    fixture,
+  );
+  const clear = journal.clear;
+  let canClear = false;
+  const cleanup = t.mock.method(journal, "clear", async () => {
+    if (!canClear) throw new Error("Simulated journal cleanup failure");
+    await clear();
+  });
+  let reads = 0;
+  let posts = 0;
+  const client = createFounderQueueClient(fixture, async (_url, init) => {
+    if (init.method === "GET") {
+      reads++;
+      return globalThis.Response.json({ requests: [row] });
+    }
+    posts++;
+    if (posts === 2) {
+      return globalThis.Response.json(
+        {
+          id: offerId,
+          bookingId,
+          partnerId,
+          version: 1,
+          status: "OPEN",
+          expiresAt: row.confirmationDeadline,
+        },
+        { status: 201 },
+      );
+    }
+    return globalThis.Response.json(
+      {
+        error: {
+          code: "PARTNER_UNAVAILABLE",
+          message: "The fixture Partner is unavailable",
+          requestId: "synthetic-request",
+        },
+      },
+      { status: 409 },
+    );
+  });
+  const { server, origin, accessCode } = await startFounderQueuePreview(
+    client,
+    journal,
+  );
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const authorization =
+    "Basic " + Buffer.from("founder:" + accessCode).toString("base64");
+  const refresh = () =>
+    globalThis.fetch(origin, { headers: { authorization } });
+  const page = await (await refresh()).text();
+  const nonce = /name="nonce" value="([^"]+)"/.exec(page)?.[1];
+  assert.ok(nonce);
+  const submit = (formNonce = nonce) =>
+    globalThis.fetch(origin + "/offer", {
+      method: "POST",
+      headers: { origin, authorization },
+      body: new URLSearchParams({
+        nonce: formNonce,
+        bookingId,
+        bookingVersion: String(row.bookingVersion),
+      }),
+    });
+
+  const rejected = await submit();
+  assert.equal(rejected.status, 503);
+  const rejectedPage = await rejected.text();
+  assert.match(rejectedPage, /Test offer not sent/);
+  assert.match(rejectedPage, /Refresh queue/);
+  assert.doesNotMatch(rejectedPage, /<form|Offer result unverified/);
+  assert.deepEqual(await journal.read(), row);
+
+  const repeated = await submit();
+  assert.equal(repeated.status, 503);
+  await repeated.text();
+  assert.equal(posts, 1);
+  assert.equal(cleanup.mock.callCount(), 1);
+
+  const stillBlocked = await refresh();
+  assert.equal(stillBlocked.status, 503);
+  assert.doesNotMatch(await stillBlocked.text(), /<form/);
+  assert.equal(reads, 1);
+  assert.equal(cleanup.mock.callCount(), 2);
+
+  canClear = true;
+  const recovered = await refresh();
+  assert.equal(recovered.status, 200);
+  const freshPage = await recovered.text();
+  assert.match(freshPage, /Send test offer/);
+  const freshNonce = /name="nonce" value="([^"]+)"/.exec(freshPage)?.[1];
+  assert.ok(freshNonce);
+  const staleSubmission = await submit();
+  assert.equal(staleSubmission.status, 403);
+  await staleSubmission.text();
+  assert.equal(await journal.read(), null);
+  assert.equal(await journal.readReceipt(), null);
+  assert.equal(reads, 2);
+  assert.equal(posts, 1);
+  assert.equal(cleanup.mock.callCount(), 3);
+
+  const sent = await submit(freshNonce);
+  assert.equal(sent.status, 200);
+  assert.match(await sent.text(), /Test offer sent/);
+  assert.equal(posts, 2);
+  assert.equal((await journal.readReceipt()).offerId, offerId);
+});
+
+test("only one live preview may own a fixture journal", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ordelan-founder-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "offer.json");
+  const client = createFounderQueueClient(fixture, () => {
+    assert.fail("Starting a preview must not contact dispatch");
+  });
+  const start = () =>
+    startFounderQueuePreview(client, createFounderOfferJournal(path, fixture));
+  const close = ({ server }) => new Promise((resolve) => server.close(resolve));
+  const first = await start();
+  try {
+    await assert.rejects(async () => close(await start()), {
+      code: "EADDRINUSE",
+    });
+  } finally {
+    await close(first);
+  }
+
+  await close(await start());
+});
+
 test("a saved receipt from an older fixture still opens without an offer reference", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "ordelan-founder-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
