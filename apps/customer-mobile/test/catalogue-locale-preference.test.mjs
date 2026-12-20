@@ -138,7 +138,7 @@ test("a remounted catalogue restores after an earlier pending save", async () =>
   assert.deepEqual(restored, ["hi-Latn"]);
 });
 
-test("a restore refreshes its read if another catalogue saves meanwhile", async () => {
+test("a restore refreshes a successful read if another catalogue saves meanwhile", async () => {
   const started = Promise.withResolvers();
   const oldRead = Promise.withResolvers();
   let saved = "en";
@@ -166,4 +166,36 @@ test("a restore refreshes its read if another catalogue saves meanwhile", async 
   await restoring.done;
   assert.equal(reads, 2);
   assert.deepEqual(restored, ["gu-Latn"]);
+});
+
+test("a restore retries a failed read superseded by another catalogue save", async () => {
+  const started = Promise.withResolvers();
+  const oldRead = Promise.withResolvers();
+  let saved = "en";
+  let reads = 0;
+  const storage = {
+    async getItem() {
+      if (reads++ === 0) {
+        started.resolve();
+        return oldRead.promise;
+      }
+      return saved;
+    },
+    async setItem(_key, language) {
+      saved = language;
+    },
+  };
+  const warnings = [];
+  const restored = [];
+  const warn = (operation) => warnings.push(operation);
+  const restoring = createCatalogueLocalePreference(storage, warn).restore(
+    (value) => restored.push(value),
+  );
+  await started.promise;
+  await createCatalogueLocalePreference(storage, warn).save("hi-Latn");
+  oldRead.reject(new Error("Earlier fixture read failed"));
+  await restoring.done;
+  assert.equal(reads, 2);
+  assert.deepEqual(restored, ["hi-Latn"]);
+  assert.deepEqual(warnings, []);
 });

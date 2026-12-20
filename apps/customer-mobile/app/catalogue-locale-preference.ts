@@ -25,8 +25,14 @@ export function createCatalogueLocalePreference(
             await pending;
             if (!active || selected) return;
 
-            const saved = await storage.getItem(preferenceKey);
             // Another catalogue can save while this storage read is pending.
+            let saved: string | null;
+            try {
+              saved = await storage.getItem(preferenceKey);
+            } catch (error) {
+              if (pending !== pendingWrites.get(storage)) continue;
+              throw error;
+            }
             if (pending !== pendingWrites.get(storage)) continue;
             if (active && !selected) apply(saved);
             return;
