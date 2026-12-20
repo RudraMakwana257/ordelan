@@ -44,6 +44,8 @@ export function createSafetyLocaleStorage({
       selectLocale(next);
       reportSaveUnavailable(false);
       pendingWrite = pendingWrite.then(async () => {
+        // Keep the active write serialized, but skip choices superseded while waiting.
+        if (request !== latestSelection) return;
         try {
           await storage.setItem(localeStorageKey, next);
         } catch {
