@@ -38,6 +38,8 @@ test("all five draft locales distinguish the six execution states and four Partn
       "start",
       "submit-completion",
     ]);
-    assert.ok(copy.confirm && copy.refresh && copy.testOnly);
+    assert.ok(
+      copy.confirm && copy.refresh && copy.testOnly && copy.lastVerifiedStatus,
+    );
   }
 });

@@ -34,7 +34,7 @@ export type BookingFlow<
       readonly phase: "reopening" | "read-unavailable";
       readonly operation: number;
       readonly bookingId: string;
-      readonly lastRequested: Booking | undefined;
+      readonly lastVerified: Booking | undefined;
     }
   | {
       readonly phase: "requested" | "confirmed";
@@ -69,7 +69,7 @@ export type BookingEvent<
   | {
       readonly type: "read-unavailable";
       readonly operation: number;
-      readonly retainLastRequest?: boolean;
+      readonly retainLastBooking?: boolean;
     }
   | { readonly type: "reset" };
 
@@ -136,13 +136,13 @@ export function reduceBookingFlow<
           state.booking.id.toLowerCase() === bookingId) ||
         (state.phase === "read-unavailable" && state.bookingId === bookingId);
       if (!eligible || bookingId.length === 0) return state;
-      const lastRequested =
-        state.phase === "requested"
+      const lastVerified =
+        state.phase === "requested" || state.phase === "confirmed"
           ? state.booking
           : state.phase === "read-unavailable"
-            ? state.lastRequested
+            ? state.lastVerified
             : undefined;
-      return { phase: "reopening", operation: next, bookingId, lastRequested };
+      return { phase: "reopening", operation: next, bookingId, lastVerified };
     }
     case "send-receipt":
     case "status-read": {
@@ -165,8 +165,8 @@ export function reduceBookingFlow<
         ? {
             ...state,
             phase: "read-unavailable",
-            lastRequested: event.retainLastRequest
-              ? state.lastRequested
+            lastVerified: event.retainLastBooking
+              ? state.lastVerified
               : undefined,
           }
         : state;

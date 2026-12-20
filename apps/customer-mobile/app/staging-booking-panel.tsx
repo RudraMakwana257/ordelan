@@ -55,18 +55,22 @@ export function StagingBookingPanel({
   const t = getCatalogueTranslation(locale);
   const execution = executionCopy[locale];
   const formatLocale = presentationLocale[locale];
-  const lastRequested =
+  const lastVerified =
     flow.phase === "reopening" || flow.phase === "read-unavailable"
-      ? flow.lastRequested
+      ? flow.lastVerified
       : undefined;
   const pendingRequest =
-    flow.phase === "requested" ? flow.booking : lastRequested;
+    flow.phase === "requested"
+      ? flow.booking
+      : lastVerified?.status === "REQUESTED"
+        ? lastVerified
+        : undefined;
   const visit =
     flow.phase === "review"
       ? flow.quote
       : flow.phase === "confirmed"
         ? flow.booking
-        : pendingRequest;
+        : (pendingRequest ?? lastVerified);
   const bookingId =
     "booking" in flow
       ? flow.booking.id
@@ -88,7 +92,7 @@ export function StagingBookingPanel({
             flow.booking.status !== "ASSIGNED"
             ? execution.states[flow.booking.status]
             : t("testVisitConfirmed")
-          : lastRequested
+          : lastVerified
             ? t("lastKnownRequest")
             : t("bookingHeading");
 
@@ -194,6 +198,12 @@ export function StagingBookingPanel({
             </>
           )}
           {bookingId && detail(t("bookingId"), bookingId, true)}
+          {lastVerified &&
+            lastVerified.status !== "REQUESTED" &&
+            detail(
+              execution.lastVerifiedStatus,
+              execution.states[lastVerified.status],
+            )}
           {pendingRequest &&
             detail(
               t("confirmBy"),

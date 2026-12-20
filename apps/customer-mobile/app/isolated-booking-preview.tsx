@@ -232,7 +232,7 @@ export function IsolatedBookingPreview({
         transition({
           type: "read-unavailable",
           operation: pending.operation,
-          retainLastRequest: error instanceof StagingBookingReadUnavailable,
+          retainLastBooking: error instanceof StagingBookingReadUnavailable,
         });
       }
     }

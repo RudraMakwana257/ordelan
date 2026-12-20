@@ -39,6 +39,7 @@ export function partnerAction(
 type Copy = {
   title: string;
   refresh: string;
+  lastVerifiedStatus: string;
   confirm: string;
   loading: string;
   unavailable: string;
@@ -51,6 +52,7 @@ export const executionCopy: Record<CatalogueLocale, Copy> = {
   en: {
     title: "Test visit progress",
     refresh: "Check latest status",
+    lastVerifiedStatus: "Last verified test status",
     confirm: "Confirm test completion",
     loading: "Checking test visit…",
     unavailable:
@@ -75,6 +77,7 @@ export const executionCopy: Record<CatalogueLocale, Copy> = {
   hi: {
     title: "टेस्ट विज़िट की प्रगति",
     refresh: "नई स्थिति देखें",
+    lastVerifiedStatus: "टेस्ट की पिछली सत्यापित स्थिति",
     confirm: "टेस्ट काम पूरा होने की पुष्टि करें",
     loading: "टेस्ट विज़िट जाँच रहे हैं…",
     unavailable:
@@ -99,6 +102,7 @@ export const executionCopy: Record<CatalogueLocale, Copy> = {
   gu: {
     title: "ટેસ્ટ મુલાકાતની પ્રગતિ",
     refresh: "નવી સ્થિતિ જુઓ",
+    lastVerifiedStatus: "ટેસ્ટની છેલ્લી ચકાસેલી સ્થિતિ",
     confirm: "ટેસ્ટ કામ પૂર્ણ થયાની પુષ્ટિ કરો",
     loading: "ટેસ્ટ મુલાકાત તપાસી રહ્યા છીએ…",
     unavailable:
@@ -123,6 +127,7 @@ export const executionCopy: Record<CatalogueLocale, Copy> = {
   "hi-Latn": {
     title: "Test visit ki progress",
     refresh: "Latest status dekhein",
+    lastVerifiedStatus: "Test ka pichhla verified status",
     confirm: "Test kaam complete hone ki pushti karein",
     loading: "Test visit check ho rahi hai…",
     unavailable:
@@ -147,6 +152,7 @@ export const executionCopy: Record<CatalogueLocale, Copy> = {
   "gu-Latn": {
     title: "Test visit ni progress",
     refresh: "Latest status juo",
+    lastVerifiedStatus: "Test no chhello verified status",
     confirm: "Test kaam puru thayani pushti karo",
     loading: "Test visit check thai rahi chhe…",
     unavailable:
