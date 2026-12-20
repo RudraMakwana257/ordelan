@@ -38,7 +38,10 @@ for (const [name, signalHandler, expected] of [
            test -f "$3/ready"
            status=0
            stop_fixture_host "$pid" 5 20 || status=$?
-           ! fixture_host_active "$pid"
+           if fixture_host_active "$pid"; then
+             printf '%s\\n' 'Fixture host is still active after shutdown.' >&2
+             exit 1
+           fi
            printf '%s\\n' "$status"
            printf '%s\\n' 'runner cleanup continued'`,
           "test",
