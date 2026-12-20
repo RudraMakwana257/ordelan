@@ -78,6 +78,16 @@ async function readForm(request) {
 
 /** Loopback-only server. The client owns the signed founder token, not HTML. */
 export async function startFounderQueuePreview(client, journal) {
+  const release = await journal.acquire();
+  try {
+    return await startPreview(client, journal, release);
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+async function startPreview(client, journal, release) {
   let origin;
   const sent = await journal.readReceipt();
   // Receipts written before the preview stored offer references have no offerId.
@@ -96,7 +106,12 @@ export async function startFounderQueuePreview(client, journal) {
   let pending = resumed?.bookingId ?? null;
   let rejectedIntent = false;
   let busy = false;
+  let closed = false;
   let nonce = randomUUID();
+  const finishRequest = () => {
+    busy = false;
+    if (closed) release();
+  };
   async function clearRejectedIntent() {
     try {
       await journal.clear();
@@ -207,7 +222,7 @@ export async function startFounderQueuePreview(client, journal) {
             ),
           );
         } finally {
-          busy = false;
+          finishRequest();
         }
         return;
       }
@@ -332,9 +347,13 @@ export async function startFounderQueuePreview(client, journal) {
           }
         }
       } finally {
-        busy = false;
+        finishRequest();
       }
     })().catch(() => send(400, "Invalid preview request."));
+  });
+  server.once("close", () => {
+    closed = true;
+    if (!busy) release();
   });
   await new Promise((resolve, reject) => {
     server.once("error", reject);

@@ -433,6 +433,28 @@ test("a rejected offer with a stuck journal requires a new form after cleanup", 
   assert.equal((await journal.readReceipt()).offerId, offerId);
 });
 
+test("only one live preview may own a fixture journal", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ordelan-founder-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "offer.json");
+  const client = createFounderQueueClient(fixture, () => {
+    assert.fail("Starting a preview must not contact dispatch");
+  });
+  const start = () =>
+    startFounderQueuePreview(client, createFounderOfferJournal(path, fixture));
+  const close = ({ server }) => new Promise((resolve) => server.close(resolve));
+  const first = await start();
+  try {
+    await assert.rejects(async () => close(await start()), {
+      code: "EADDRINUSE",
+    });
+  } finally {
+    await close(first);
+  }
+
+  await close(await start());
+});
+
 test("a saved receipt from an older fixture still opens without an offer reference", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "ordelan-founder-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
