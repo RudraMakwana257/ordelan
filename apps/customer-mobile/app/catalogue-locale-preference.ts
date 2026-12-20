@@ -7,25 +7,34 @@ type LocaleStorage = {
 
 // Do not change the independently selected Safety Help language.
 const preferenceKey = "ordelan.catalogue-preview.locale";
+const pendingWrites = new WeakMap<LocaleStorage, Promise<void>>();
 
 export function createCatalogueLocalePreference(
   storage: LocaleStorage,
   warn: (operation: "read" | "write") => void,
 ) {
   let selected = false;
-  let pendingWrite = Promise.resolve();
 
   return {
     restore(apply: (saved: string | null) => void) {
       let active = true;
-      const done = Promise.resolve()
-        .then(() => storage.getItem(preferenceKey))
-        .then((saved) => {
-          if (active && !selected) apply(saved);
-        })
-        .catch(() => {
-          if (active) warn("read");
-        });
+      const done = (async () => {
+        try {
+          while (active && !selected) {
+            const pending = pendingWrites.get(storage);
+            await pending;
+            if (!active || selected) return;
+
+            const saved = await storage.getItem(preferenceKey);
+            // Another catalogue can save while this storage read is pending.
+            if (pending !== pendingWrites.get(storage)) continue;
+            if (active && !selected) apply(saved);
+            return;
+          }
+        } catch {
+          if (active && !selected) warn("read");
+        }
+      })();
 
       return {
         done,
@@ -37,14 +46,17 @@ export function createCatalogueLocalePreference(
     save(locale: CatalogueLocale) {
       // A slow launch read cannot override a deliberate selection.
       selected = true;
-      pendingWrite = pendingWrite.then(async () => {
+      // A remount uses the same storage object and joins earlier saves.
+      const previous = pendingWrites.get(storage) ?? Promise.resolve();
+      const pending = previous.then(async () => {
         try {
           await storage.setItem(preferenceKey, locale);
         } catch {
           warn("write");
         }
       });
-      return pendingWrite;
+      pendingWrites.set(storage, pending);
+      return pending;
     },
   };
 }

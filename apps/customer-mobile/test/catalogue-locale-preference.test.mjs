@@ -89,3 +89,81 @@ test("writes stay ordered and recover after a failed first save", async () => {
   await Promise.all([first, last]);
   assert.deepEqual(writes, ["read", "hi", "write", "gu-Latn"]);
 });
+
+test("a remounted catalogue saves after every older queued selection", async () => {
+  const firstWrite = Promise.withResolvers();
+  const writes = [];
+  let saved = "en";
+  const storage = {
+    getItem: async () => saved,
+    async setItem(_key, language) {
+      writes.push(language);
+      if (language === "hi") await firstWrite.promise;
+      saved = language;
+    },
+  };
+  const warn = () => assert.fail("unexpected storage warning");
+  const previous = createCatalogueLocalePreference(storage, warn);
+  const first = previous.save("hi");
+  const second = previous.save("gu");
+  await Promise.resolve();
+
+  const remounted = createCatalogueLocalePreference(storage, warn);
+  const latest = remounted.save("gu-Latn");
+  await Promise.resolve();
+  firstWrite.resolve();
+  await Promise.all([first, second, latest]);
+  assert.deepEqual(writes, ["hi", "gu", "gu-Latn"]);
+  assert.equal(saved, "gu-Latn");
+});
+
+test("a remounted catalogue restores after an earlier pending save", async () => {
+  const delayedWrite = Promise.withResolvers();
+  let saved = "en";
+  const storage = {
+    getItem: async () => saved,
+    async setItem(_key, language) {
+      await delayedWrite.promise;
+      saved = language;
+    },
+  };
+  const warn = () => assert.fail("unexpected storage warning");
+  const saving = createCatalogueLocalePreference(storage, warn).save("hi-Latn");
+  const remounted = createCatalogueLocalePreference(storage, warn);
+  const restored = [];
+  const restoring = remounted.restore((value) => restored.push(value));
+  await Promise.resolve();
+  delayedWrite.resolve();
+  await Promise.all([saving, restoring.done]);
+  assert.deepEqual(restored, ["hi-Latn"]);
+});
+
+test("a restore refreshes its read if another catalogue saves meanwhile", async () => {
+  const started = Promise.withResolvers();
+  const oldRead = Promise.withResolvers();
+  let saved = "en";
+  let reads = 0;
+  const storage = {
+    async getItem() {
+      if (reads++ === 0) {
+        started.resolve();
+        return oldRead.promise;
+      }
+      return saved;
+    },
+    async setItem(_key, language) {
+      saved = language;
+    },
+  };
+  const warn = () => assert.fail("unexpected storage warning");
+  const restored = [];
+  const restoring = createCatalogueLocalePreference(storage, warn).restore(
+    (value) => restored.push(value),
+  );
+  await started.promise;
+  await createCatalogueLocalePreference(storage, warn).save("gu-Latn");
+  oldRead.resolve("en");
+  await restoring.done;
+  assert.equal(reads, 2);
+  assert.deepEqual(restored, ["gu-Latn"]);
+});
