@@ -117,25 +117,49 @@ test("a remounted catalogue saves after every older queued selection", async () 
   assert.equal(saved, "gu-Latn");
 });
 
-test("a remounted catalogue restores after an earlier pending save", async () => {
+test("a remounted catalogue restores the live language during a stalled save", async () => {
   const delayedWrite = Promise.withResolvers();
+  const writes = [];
+  let reads = 0;
   let saved = "en";
   const storage = {
-    getItem: async () => saved,
+    async getItem() {
+      reads++;
+      return saved;
+    },
     async setItem(_key, language) {
-      await delayedWrite.promise;
+      writes.push(language);
+      if (language === "hi-Latn") await delayedWrite.promise;
       saved = language;
     },
   };
   const warn = () => assert.fail("unexpected storage warning");
-  const saving = createCatalogueLocalePreference(storage, warn).save("hi-Latn");
+  const previous = createCatalogueLocalePreference(storage, warn);
+  const first = previous.save("hi-Latn");
+  const latest = previous.save("gu-Latn");
   const remounted = createCatalogueLocalePreference(storage, warn);
   const restored = [];
   const restoring = remounted.restore((value) => restored.push(value));
-  await Promise.resolve();
-  delayedWrite.resolve();
-  await Promise.all([saving, restoring.done]);
-  assert.deepEqual(restored, ["hi-Latn"]);
+
+  try {
+    await Promise.resolve();
+    assert.deepEqual(restored, ["gu-Latn"]);
+    assert.deepEqual(writes, ["hi-Latn"]);
+    assert.equal(reads, 0);
+    assert.equal(saved, "en");
+  } finally {
+    delayedWrite.resolve();
+    await Promise.all([first, latest, restoring.done]);
+  }
+
+  assert.deepEqual(writes, ["hi-Latn", "gu-Latn"]);
+  assert.equal(saved, "gu-Latn");
+  const persisted = [];
+  await createCatalogueLocalePreference(storage, warn).restore((value) =>
+    persisted.push(value),
+  ).done;
+  assert.deepEqual(persisted, ["gu-Latn"]);
+  assert.equal(reads, 1);
 });
 
 test("a restore refreshes a successful read if another catalogue saves meanwhile", async () => {
