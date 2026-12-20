@@ -167,14 +167,15 @@ test("an authorized capacity decision can stop retrying, unlike an ambiguous fai
 test("only an interrupted or temporarily unavailable status read allows showing a stale request", async () => {
   const { client } = mockClient(
     new Error("Network disconnected"),
-    { status: 503, body: {} },
+    ...[500, 502, 503, 504].map((status) => ({ status, body: {} })),
     { status: 401, body: {} },
     { status: 403, body: {} },
     { status: 404, body: {} },
     { status: 200, body: { ...booking, id: quoteId } },
   );
-  await assert.rejects(client.read(bookingId), StagingBookingReadUnavailable);
-  await assert.rejects(client.read(bookingId), StagingBookingReadUnavailable);
+  for (let i = 0; i < 5; i += 1) {
+    await assert.rejects(client.read(bookingId), StagingBookingReadUnavailable);
+  }
   for (let i = 0; i < 4; i += 1) {
     await assert.rejects(
       client.read(bookingId),

@@ -186,7 +186,7 @@ export function createStagingBookingClient({
       if (response.redirected || (response.url && response.url !== url))
         throw new Error("Unexpected test booking endpoint");
       if (isStatusRead && response.status !== success) {
-        if (response.status === 503)
+        if ([500, 502, 503, 504].includes(response.status))
           throw new StagingBookingReadUnavailable(
             "Test booking status is temporarily unavailable",
           );
