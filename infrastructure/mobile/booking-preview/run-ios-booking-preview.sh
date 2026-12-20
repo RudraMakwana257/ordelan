@@ -16,6 +16,7 @@ test ! -e apps/customer-mobile/app/native-booking-bootstrap.local.ts
 test ! -e apps/api/scripts/isolated-booking-host.mjs
 d=$(mktemp -d "$RUNNER_TEMP/ordelan-booking.XXXXXXXX")
 root=$PWD
+source "$SUPPORT_DIR/fixture-host-shutdown.sh"
 device=
 metro=
 host=
@@ -55,7 +56,10 @@ SQL
 cleanup() {
   local status=$?
   trap - EXIT
-  if [[ -n "$host" ]]; then kill "$host" 2>/dev/null || true; wait "$host" 2>/dev/null || true; fi
+  if [[ -n "$host" ]] && ! stop_fixture_host "$host"; then
+    printf '%s\n' 'Disposable fixture host did not shut down cleanly.' >&2
+    if [[ "$status" -eq 0 ]]; then status=1; fi
+  fi
   if [[ -n "$metro" ]]; then kill "$metro" 2>/dev/null || true; wait "$metro" 2>/dev/null || true; fi
   if [[ -n "$device" ]]; then xcrun simctl shutdown "$device" 2>/dev/null || true; xcrun simctl delete "$device" || true; fi
   if [[ "$status" -ne 0 && "$fixture_db_ready" = true ]]; then
@@ -77,7 +81,7 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
-node --test "$SUPPORT_DIR/native-booking-bootstrap.test.mjs"
+node --test "$SUPPORT_DIR"/{native-booking-bootstrap,fixture-host-shutdown}.test.mjs
 if [[ "$partner_ui" = true ]]; then
   node --test "$SUPPORT_DIR"/{founder-queue-client,founder-queue-preview,native-partner-offer,execution-session-refresh}.test.mjs
 fi

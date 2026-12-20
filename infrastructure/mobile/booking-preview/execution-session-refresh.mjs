@@ -13,7 +13,7 @@ const phases = [
 export function createExecutionSessionRefresher(
   root,
   issue,
-  removeTemporary = unlink,
+  { removeTemporary = unlink, removeFinal = unlink } = {},
 ) {
   let next = 0;
   let issuing = false;
@@ -72,7 +72,7 @@ export function createExecutionSessionRefresher(
     async dispose() {
       closed = true;
       await Promise.allSettled([...pending]);
-      await Promise.all(written.map((path) => unlink(path)));
+      await Promise.all(written.map((path) => removeFinal(path)));
     },
   };
 }

@@ -82,18 +82,26 @@ test("a visible credential acknowledges the phase even if its temporary cleanup 
   });
   const roles = [];
   let removals = 0;
+  const finalRemovals = [];
   const refresh = createExecutionSessionRefresher(
     root,
     async (role) => {
       roles.push(role);
       return { role, bearer: `synthetic-${roles.length}` };
     },
-    async (path) => {
-      if (++removals === 1) {
-        sawCleanup();
-        await cleanupGate;
-      }
-      await unlink(path);
+    {
+      async removeTemporary(path) {
+        if (++removals === 1) {
+          sawCleanup();
+          await cleanupGate;
+        }
+        await unlink(path);
+      },
+      async removeFinal(path) {
+        // Record entry synchronously, before performing any asynchronous IO.
+        finalRemovals.push(path);
+        await unlink(path);
+      },
     },
   );
   try {
@@ -110,15 +118,14 @@ test("a visible credential acknowledges the phase even if its temporary cleanup 
     await refresh.issueNext();
     assert.deepEqual(roles, ["partner", "customer", "customer"]);
     assert.throws(() => refresh.issueNext(), /Unexpected/);
-    let disposed = false;
-    const disposal = refresh.dispose().then(() => {
-      disposed = true;
-    });
-    await Promise.resolve();
-    assert.equal(disposed, false);
+    const disposal = refresh.dispose();
+    // Without the pending-operation wait, removeFinal is invoked before
+    // dispose returns its promise. Asserting entry, not completion, is decisive.
+    assert.deepEqual(finalRemovals, []);
     releaseCleanup();
     await first;
     await disposal;
+    assert.equal(finalRemovals.length, 3);
     assert.deepEqual(await readdir(root), []);
   } finally {
     releaseCleanup();
