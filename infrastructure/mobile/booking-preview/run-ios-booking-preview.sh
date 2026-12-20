@@ -79,7 +79,7 @@ cleanup() {
 trap cleanup EXIT
 node --test "$SUPPORT_DIR/native-booking-bootstrap.test.mjs"
 if [[ "$partner_ui" = true ]]; then
-  node --test "$SUPPORT_DIR"/{founder-queue-client,founder-queue-preview,native-partner-offer}.test.mjs
+  node --test "$SUPPORT_DIR"/{founder-queue-client,founder-queue-preview,native-partner-offer,execution-session-refresh}.test.mjs
 fi
 cp apps/customer-mobile/package.json "$d/app-package.json"
 cp "$SUPPORT_DIR/isolated-booking-host.mjs" apps/api/scripts/
@@ -201,7 +201,19 @@ printf '%s\n' 'Disposable runner verified host-side loopback HTTPS.'
 provision() {
   local container
   container=$(xcrun simctl get_app_container "$device" "$bundle" data)
-  python3 "$SUPPORT_DIR/provision-ios-simulator-booking.py" "$d/simulator-session.json" "$container"
+  python3 "$SUPPORT_DIR/provision-ios-simulator-booking.py" "${1:-$d/simulator-session.json}" "$container"
+}
+refresh_execution_session() {
+  local session="$d/$1-session.json"
+  test "$fixture_mode" = --disposable-simulator-execution-fixture
+  test ! -e "$session"
+  kill -USR2 "$host"
+  for _ in $(seq 1 100); do
+    [[ ! -f "$session" ]] || break
+    kill -0 "$host"
+    sleep .1
+  done
+  test -f "$session"
 }
 phase() {
   local method=$1
@@ -281,10 +293,13 @@ SQL
 fi
 
 if [[ "$fixture_mode" = --disposable-simulator-execution-fixture ]]; then
-  run_native_partner_execution
-  provision
+  refresh_execution_session partner-execution
+  run_native_partner_execution "$d/partner-execution-session.json"
+  refresh_execution_session customer-confirmation
+  provision "$d/customer-confirmation-session.json"
   phase testRelaunchConfirmsCompletedTestVisit
-  provision
+  refresh_execution_session customer-final-read
+  provision "$d/customer-final-read-session.json"
   phase testRelaunchShowsCompletedTestVisit
   finished_id=$("$PG_BIN/psql" -X -At -v ON_ERROR_STOP=1 <<'SQL'
 SELECT h.booking_id FROM ordelan.synthetic_execution_history h

@@ -48,12 +48,12 @@ run_native_partner() {
   start_preview_metro apps/customer-mobile
 }
 
-# Explicitly re-provision the one-time test session after the original offer
-# test proved it was consumed. No automatic reuse by the installed app.
+# Explicitly provision a newly issued, one-time test session after the offer
+# test proved the original was consumed. No automatic reuse by the installed app.
 run_native_partner_execution() {
-  local container
+  local session=$1 container
   container=$(xcrun simctl get_app_container "$device" "$partner_bundle" data)
-  python3 "$SUPPORT_DIR/provision-ios-simulator-booking.py" --partner "$d/partner-session.json" "$container"
+  python3 "$SUPPORT_DIR/provision-ios-simulator-booking.py" --partner "$session" "$container"
   stop_preview_metro
   start_preview_metro "$partner_app_dir"
   (cd "$partner_app_dir/ios"

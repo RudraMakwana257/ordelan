@@ -92,9 +92,13 @@ The fixture retains its original request receipt and reservation. It does not
 implement real visit timing rules, cancellation, extra work, payments, support
 intake, or public deployment. The UI copy is draft in all five locales.
 
-The combined simulator workflow explicitly re-provisions the consumed disposable
+The combined simulator workflow explicitly provisions a newly signed disposable
 Partner session after verifying assignment, exercises the four Partner actions,
-then uses the installed Customer to confirm and reopen completion. Its database
+then uses independently renewed Customer sessions to confirm and reopen completion.
+Each of the three handoff stages receives its own 20-minute credential for the same
+fixture actor through private, bounded runner-to-host signalling, with no network
+refresh route and no change to the booking, recovery scope or database. A failed
+run is still discard-only. Its database
 assertion requires the original booking ID, exactly five execution history entries
 and seven ordered aggregate events. The test uses no real visits, physical phone
 or provider account. Do not interpret fixture completion as real payment or field

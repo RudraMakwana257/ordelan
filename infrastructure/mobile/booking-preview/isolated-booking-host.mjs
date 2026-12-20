@@ -20,6 +20,7 @@ import { PostgresIsolatedExecution } from "../dist/booking/postgres-isolated-exe
 import { IsolatedStagingExecution } from "../dist/booking/isolated-staging-execution.js";
 import { IsolatedBookingExecutionRead } from "../dist/booking/isolated-booking-execution-read.js";
 import { PostgresIsolatedDispatch } from "../dist/booking/postgres-isolated-dispatch.js";
+import { createExecutionSessionRefresher } from "../../../infrastructure/mobile/booking-preview/execution-session-refresh.mjs";
 
 function localDatabase(value, role) {
   if (typeof value !== "string")
@@ -192,23 +193,22 @@ async function main() {
   };
   const issuerBase = "https://ordelan-simulator-fixture.invalid";
   const issuer = issuerBase + "/auth/v1";
-  const tokens = await Promise.all(
-    actors.map(({ subject, sessionId, role }) =>
-      new SignJWT({
-        iss: issuer,
-        aud: "authenticated",
-        sub: subject,
-        session_id: sessionId,
-        aal: role === "admin" ? "aal2" : "aal1",
-        role: "authenticated",
-        is_anonymous: false,
-      })
-        .setIssuedAt()
-        .setExpirationTime("20m")
-        .setProtectedHeader({ alg: "ES256", kid: jwk.kid })
-        .sign(keys.privateKey),
-    ),
-  );
+  function signActor({ subject, sessionId, role }) {
+    return new SignJWT({
+      iss: issuer,
+      aud: "authenticated",
+      sub: subject,
+      session_id: sessionId,
+      aal: role === "admin" ? "aal2" : "aal1",
+      role: "authenticated",
+      is_anonymous: false,
+    })
+      .setIssuedAt()
+      .setExpirationTime("20m")
+      .setProtectedHeader({ alg: "ES256", kid: jwk.kid })
+      .sign(keys.privateKey);
+  }
+  const tokens = await Promise.all(actors.map(signActor));
   const pool = new Pool({
     connectionString: runtimeUrl.href,
     connectionTimeoutMillis: 2000,
@@ -279,6 +279,8 @@ async function main() {
   let app;
   let wroteSession = false;
   let wroteDispatchSession = false;
+  let executionSessions;
+  let refreshExecutionSession;
   let tcpConnections = 0;
   let tlsConnections = 0;
   let certificateAlerts = 0;
@@ -346,19 +348,52 @@ async function main() {
       );
       wroteDispatchSession = true;
     }
+    const customerSession = {
+      origin,
+      bearer: tokens[0],
+      scope: `ordelan-simulator:${userId}`,
+      key: randomUUID(),
+      ...(withExecution ? { executionEnabled: true } : {}),
+      fixture: { serviceId: fixture.serviceId, slotId: fixture.slotId },
+    };
+    if (withExecution) {
+      // The runner requests fresh short-lived credentials from this already
+      // running fixture via a bounded, private process signal. Preserve the same
+      // actor, database, recovery scope and booking, never open an auth endpoint.
+      const executionPartnerKey = randomUUID();
+      executionSessions = createExecutionSessionRefresher(
+        root,
+        async (role) => {
+          const bearer = await signActor(
+            role === "partner" ? actors[2] : actors[0],
+          );
+          return role === "partner"
+            ? {
+                origin,
+                bearer,
+                serviceId: fixture.serviceId,
+                key: executionPartnerKey,
+                executionEnabled: true,
+              }
+            : { ...customerSession, bearer };
+        },
+      );
+      refreshExecutionSession = () => {
+        try {
+          void executionSessions
+            .issueNext()
+            .catch(() => process.kill(process.pid, "SIGTERM"));
+        } catch {
+          process.kill(process.pid, "SIGTERM");
+        }
+      };
+      process.on("SIGUSR2", refreshExecutionSession);
+    }
     const pendingSession = join(root, "native-session.pending");
-    await writeFile(
-      pendingSession,
-      JSON.stringify({
-        origin,
-        bearer: tokens[0],
-        scope: `ordelan-simulator:${userId}`,
-        key: randomUUID(),
-        ...(withExecution ? { executionEnabled: true } : {}),
-        fixture: { serviceId: fixture.serviceId, slotId: fixture.slotId },
-      }),
-      { flag: "wx", mode: 0o600 },
-    );
+    await writeFile(pendingSession, JSON.stringify(customerSession), {
+      flag: "wx",
+      mode: 0o600,
+    });
     try {
       await link(pendingSession, readyFile);
       wroteSession = true;
@@ -368,6 +403,9 @@ async function main() {
     await halted;
   } finally {
     try {
+      if (refreshExecutionSession)
+        process.off("SIGUSR2", refreshExecutionSession);
+      await executionSessions?.dispose();
       if (wroteSession) await unlink(readyFile);
       if (wroteDispatchSession) await unlink(dispatchFile);
     } finally {

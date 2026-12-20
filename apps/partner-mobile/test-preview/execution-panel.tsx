@@ -6,11 +6,9 @@ import {
 } from "@ordelan/ui-mobile/execution-preview";
 import { getCatalogueTranslation } from "@ordelan/ui-mobile/catalogue-copy";
 import type { CatalogueLocale } from "@ordelan/ui-mobile/catalogue-copy";
-import type { ExecutionJob, PartnerExecutionClient } from "./offer-client";
-
-type State =
-  | { kind: "loading" | "unavailable" | "empty" }
-  | { kind: "ready"; job: ExecutionJob };
+import type { PartnerExecutionClient } from "./offer-client";
+import { createExecutionFlow } from "./execution-flow";
+import type { ExecutionState } from "./execution-flow";
 
 /** A fresh signed job read, not the offer receipt, controls the next action. */
 export function ExecutionPartnerPanel({
@@ -22,73 +20,25 @@ export function ExecutionPartnerPanel({
   locale: CatalogueLocale;
   expectedBookingId?: string | undefined;
 }) {
-  const [state, setState] = useState<State>({ kind: "loading" });
-  const current = useRef<State>({ kind: "loading" });
-  const controller = useRef<{ active: boolean; busy: boolean } | undefined>(
+  const [state, setState] = useState<ExecutionState>({ kind: "loading" });
+  const controller = useRef<ReturnType<typeof createExecutionFlow> | undefined>(
     undefined,
   );
   const copy = executionCopy[locale];
-  function apply(next: State, lifetime: { active: boolean }) {
-    if (lifetime.active) {
-      current.current = next;
-      setState(next);
-    }
-  }
   useEffect(() => {
-    const lifetime = { active: true, busy: false };
-    controller.current = lifetime;
-    async function initialRead() {
-      lifetime.busy = true;
-      try {
-        const job = await client.listJobs();
-        if (expectedBookingId && job?.bookingId !== expectedBookingId)
-          throw new Error("Unexpected test job");
-        apply(job ? { kind: "ready", job } : { kind: "empty" }, lifetime);
-      } catch {
-        apply({ kind: "unavailable" }, lifetime);
-      } finally {
-        lifetime.busy = false;
-      }
-    }
-    apply({ kind: "loading" }, lifetime);
-    void initialRead();
-    return () => {
-      lifetime.active = false;
-    };
+    const flow = createExecutionFlow(client, expectedBookingId, setState);
+    controller.current = flow;
+    void flow.refresh();
+    return () => flow.dispose();
   }, [client, expectedBookingId]);
-  async function refresh(advance = false) {
-    const lifetime = controller.current;
-    if (!lifetime?.active || lifetime.busy) return;
-    const selected = current.current;
-    if (
-      advance &&
-      (selected.kind !== "ready" || !partnerAction(selected.job.status))
-    )
-      return;
-    lifetime.busy = true;
-    apply({ kind: "loading" }, lifetime);
-    try {
-      if (advance && selected.kind === "ready") {
-        // No automatic replay: even a failed response can have committed.
-        // Re-read the signed current state before offering another action.
-        try {
-          await client.advanceJob(selected.job);
-        } catch {
-          /* Reconcile by read below. */
-        }
-      }
-      const job = await client.listJobs();
-      if (expectedBookingId && job?.bookingId !== expectedBookingId)
-        throw new Error("Unexpected test job");
-      apply(job ? { kind: "ready", job } : { kind: "empty" }, lifetime);
-    } catch {
-      apply({ kind: "unavailable" }, lifetime);
-    } finally {
-      lifetime.busy = false;
-    }
-  }
-  const action =
-    state.kind === "ready" ? partnerAction(state.job.status) : undefined;
+  const flow = controller.current;
+  const readyJob = state.kind === "ready" ? state.job : undefined;
+  const lastVerified =
+    state.kind === "loading" || state.kind === "unavailable"
+      ? state.lastVerified
+      : undefined;
+  const visibleJob = readyJob ?? lastVerified;
+  const action = readyJob ? partnerAction(readyJob.status) : undefined;
   const t = getCatalogueTranslation(locale);
   return (
     <View style={styles.card}>
@@ -109,8 +59,13 @@ export function ExecutionPartnerPanel({
           ? copy.states[state.job.status]
           : copy[state.kind]}
       </Text>
-      {state.kind === "ready" ? (
+      {visibleJob ? (
         <>
+          {lastVerified ? (
+            <Text accessibilityLanguage={locale} style={styles.note}>
+              {copy.lastVerifiedStatus}: {copy.states[lastVerified.status]}
+            </Text>
+          ) : null}
           {!expectedBookingId ? (
             <>
               <Text accessibilityLanguage={locale} style={styles.note}>
@@ -121,17 +76,17 @@ export function ExecutionPartnerPanel({
                 style={styles.status}
                 testID="partner-test-execution-booking-id"
               >
-                {state.job.bookingId}
+                {visibleJob.bookingId}
               </Text>
             </>
           ) : null}
-          {action ? (
+          {action && readyJob ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLanguage={locale}
               testID={`partner-test-execution-${action}`}
               style={styles.primary}
-              onPress={() => void refresh(true)}
+              onPress={() => void flow?.refresh({ job: readyJob, action })}
             >
               <Text style={styles.button}>{copy.actions[action]}</Text>
             </Pressable>
@@ -144,7 +99,7 @@ export function ExecutionPartnerPanel({
           accessibilityLanguage={locale}
           testID="partner-test-execution-refresh"
           style={styles.secondary}
-          onPress={() => void refresh()}
+          onPress={() => void flow?.refresh()}
         >
           <Text style={styles.secondaryText}>{copy.refresh}</Text>
         </Pressable>
