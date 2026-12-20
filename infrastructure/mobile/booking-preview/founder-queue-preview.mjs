@@ -94,7 +94,17 @@ export async function startFounderQueuePreview(client, journal) {
   const resumed = existing ? client.restoreSelection(existing) : null;
   let listed = resumed ? [resumed] : [];
   let pending = resumed?.bookingId ?? null;
+  let rejectedIntent = false;
   let busy = false;
+  async function clearRejectedIntent() {
+    try {
+      await journal.clear();
+    } catch (error) {
+      if (error?.code !== "ENOENT") return false;
+    }
+    rejectedIntent = false;
+    return true;
+  }
   const sentPage = () =>
     render(
       [],
@@ -104,6 +114,14 @@ export async function startFounderQueuePreview(client, journal) {
         (receipt.offerId ? ". Offer reference: " + receipt.offerId : ""),
     );
   const nonce = randomUUID();
+  const cleanupPage = () =>
+    render(
+      [],
+      nonce,
+      "Test offer not sent. Could not clear its local record. Refresh the queue to try cleanup again.",
+      null,
+      true,
+    );
   const accessCode = randomBytes(32).toString("base64url");
   const credential = Buffer.from(
     "Basic " + Buffer.from("founder:" + accessCode).toString("base64"),
@@ -168,6 +186,10 @@ export async function startFounderQueuePreview(client, journal) {
         }
         busy = true;
         try {
+          if (rejectedIntent && !(await clearRejectedIntent())) {
+            send(503, cleanupPage());
+            return;
+          }
           listed = await client.list();
           send(200, render(listed, nonce));
         } catch {
@@ -211,10 +233,16 @@ export async function startFounderQueuePreview(client, journal) {
           form.get("nonce") !== nonce ||
           !form.has("bookingVersion") ||
           !id ||
-          !uuid.test(id) ||
-          (pending && pending !== id) ||
-          (!replayingReceipt && !selected)
+          !uuid.test(id)
         ) {
+          send(403, "Select a pending request from the local preview.");
+          return;
+        }
+        if (rejectedIntent) {
+          send(503, cleanupPage());
+          return;
+        }
+        if ((pending && pending !== id) || (!replayingReceipt && !selected)) {
           send(403, "Select a pending request from the local preview.");
           return;
         }
@@ -274,13 +302,21 @@ export async function startFounderQueuePreview(client, journal) {
           send(200, sentPage());
         } catch (error) {
           if (error instanceof FounderOfferUnavailable) {
-            await journal.clear();
             pending = null;
             listed = listed.filter((row) => row.bookingId !== id);
-            send(
-              409,
-              render(listed, nonce, "Test offer not sent. Refresh the queue."),
-            );
+            rejectedIntent = true;
+            if (await clearRejectedIntent()) {
+              send(
+                409,
+                render(
+                  listed,
+                  nonce,
+                  "Test offer not sent. Refresh the queue.",
+                ),
+              );
+            } else {
+              send(503, cleanupPage());
+            }
           } else {
             send(
               503,

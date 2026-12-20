@@ -322,6 +322,92 @@ test("a refreshed booking version requires submitting its updated founder form",
   assert.equal((await journal.readReceipt()).bookingVersion, 2);
 });
 
+test("a rejected offer with a stuck journal only retries local cleanup", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ordelan-founder-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const journal = createFounderOfferJournal(
+    join(directory, "offer.json"),
+    fixture,
+  );
+  const clear = journal.clear;
+  let canClear = false;
+  const cleanup = t.mock.method(journal, "clear", async () => {
+    if (!canClear) throw new Error("Simulated journal cleanup failure");
+    await clear();
+  });
+  let reads = 0;
+  let posts = 0;
+  const client = createFounderQueueClient(fixture, async (_url, init) => {
+    if (init.method === "GET") {
+      reads++;
+      return globalThis.Response.json({ requests: reads === 1 ? [row] : [] });
+    }
+    posts++;
+    return globalThis.Response.json(
+      {
+        error: {
+          code: "BOOKING_CONFLICT",
+          message: "The request has closed",
+          requestId: "synthetic-request",
+        },
+      },
+      { status: 409 },
+    );
+  });
+  const { server, origin, accessCode } = await startFounderQueuePreview(
+    client,
+    journal,
+  );
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const authorization =
+    "Basic " + Buffer.from("founder:" + accessCode).toString("base64");
+  const refresh = () =>
+    globalThis.fetch(origin, { headers: { authorization } });
+  const page = await (await refresh()).text();
+  const nonce = /name="nonce" value="([^"]+)"/.exec(page)?.[1];
+  assert.ok(nonce);
+  const submit = () =>
+    globalThis.fetch(origin + "/offer", {
+      method: "POST",
+      headers: { origin, authorization },
+      body: new URLSearchParams({
+        nonce,
+        bookingId,
+        bookingVersion: String(row.bookingVersion),
+      }),
+    });
+
+  const rejected = await submit();
+  assert.equal(rejected.status, 503);
+  const rejectedPage = await rejected.text();
+  assert.match(rejectedPage, /Test offer not sent/);
+  assert.match(rejectedPage, /Refresh queue/);
+  assert.doesNotMatch(rejectedPage, /<form|Offer result unverified/);
+  assert.deepEqual(await journal.read(), row);
+
+  const repeated = await submit();
+  assert.equal(repeated.status, 503);
+  await repeated.text();
+  assert.equal(posts, 1);
+  assert.equal(cleanup.mock.callCount(), 1);
+
+  const stillBlocked = await refresh();
+  assert.equal(stillBlocked.status, 503);
+  assert.doesNotMatch(await stillBlocked.text(), /<form/);
+  assert.equal(reads, 1);
+  assert.equal(cleanup.mock.callCount(), 2);
+
+  canClear = true;
+  const recovered = await refresh();
+  assert.equal(recovered.status, 200);
+  assert.match(await recovered.text(), /No pending synthetic requests to show/);
+  assert.equal(await journal.read(), null);
+  assert.equal(await journal.readReceipt(), null);
+  assert.equal(reads, 2);
+  assert.equal(posts, 1);
+  assert.equal(cleanup.mock.callCount(), 3);
+});
+
 test("a saved receipt from an older fixture still opens without an offer reference", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "ordelan-founder-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
