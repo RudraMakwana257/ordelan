@@ -184,6 +184,29 @@ test("only an interrupted or temporarily unavailable status read allows showing 
   }
 });
 
+test("interrupted status bodies keep the snapshot, but malformed JSON does not", async () => {
+  const dropped = new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.error(new Error("Disconnected while reading status"));
+      },
+    }),
+  );
+  const replies = [dropped, new Response("{broken"), Response.json(booking)];
+  const client = createStagingBookingClient({
+    origin,
+    getAccessToken: async () => token,
+    fetchRequest: async () => {
+      const response = replies.shift();
+      assert.ok(response);
+      return response;
+    },
+  });
+  await assert.rejects(client.read(bookingId), StagingBookingReadUnavailable);
+  await assert.rejects(client.read(bookingId), SyntaxError);
+  assert.deepEqual(await client.read(bookingId), booking);
+});
+
 test("only the same-ID current status read can return the exact assigned version", async () => {
   const assigned = { ...booking, status: "ASSIGNED", version: 2 };
   const { client } = mockClient(

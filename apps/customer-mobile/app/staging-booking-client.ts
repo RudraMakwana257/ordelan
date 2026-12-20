@@ -192,7 +192,18 @@ export function createStagingBookingClient({
           );
         throw new Error("Test booking outcome is not available");
       }
-      const data: unknown = await response.json();
+      let data: unknown;
+      if (isStatusRead) {
+        const text = await response.text().catch((cause: unknown) => {
+          throw new StagingBookingReadUnavailable(
+            "Test booking status is temporarily unavailable",
+            { cause },
+          );
+        });
+        data = JSON.parse(text);
+      } else {
+        data = await response.json();
+      }
       if (response.status === success) return data;
       const error =
         isRecord(data) && isRecord(data.error) ? data.error : undefined;
