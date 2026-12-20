@@ -26,12 +26,14 @@ export function createCatalogueLocalePreference(
     restore(apply: (saved: string | null) => void) {
       let active = true;
       const done = Promise.resolve().then(async () => {
+        let provisional = false;
         try {
           while (active && !selected) {
             const latest = latestSaves.get(storage);
             // Use the live choice while native storage is still writing it.
             if (latest?.pending) {
               apply(latest.locale);
+              provisional = true;
               await latest.done;
               if (latest.persisted && latest === latestSaves.get(storage))
                 return;
@@ -51,7 +53,10 @@ export function createCatalogueLocalePreference(
             return;
           }
         } catch {
-          if (active && !selected) warn("read");
+          if (active && !selected) {
+            warn("read");
+            if (provisional) apply(null);
+          }
         }
       });
 

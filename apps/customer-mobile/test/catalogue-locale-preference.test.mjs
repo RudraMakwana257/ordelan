@@ -193,12 +193,19 @@ test("a restore refreshes a successful read if another catalogue saves meanwhile
 });
 
 test("a remounted catalogue reconciles a provisional language after a failed save", async () => {
-  for (const stored of ["gu", null]) {
+  for (const stored of [
+    "gu",
+    null,
+    new Error("Synthetic storage read failure"),
+  ]) {
     const write = Promise.withResolvers();
     const restored = [];
     const warnings = [];
     const storage = {
-      getItem: async () => stored,
+      async getItem() {
+        if (stored instanceof Error) throw stored;
+        return stored;
+      },
       setItem: () => write.promise,
     };
     const warn = (operation) => warnings.push(operation);
@@ -212,8 +219,9 @@ test("a remounted catalogue reconciles a provisional language after a failed sav
 
     write.reject(new Error("Synthetic storage write failure"));
     await Promise.all([saving, restoring.done]);
-    assert.deepEqual(restored, ["hi-Latn", stored]);
-    assert.deepEqual(warnings, ["write"]);
+    const readFailed = stored instanceof Error;
+    assert.deepEqual(restored, ["hi-Latn", readFailed ? null : stored]);
+    assert.deepEqual(warnings, readFailed ? ["write", "read"] : ["write"]);
   }
 });
 
