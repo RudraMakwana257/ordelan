@@ -96,6 +96,7 @@ export async function startFounderQueuePreview(client, journal) {
   let pending = resumed?.bookingId ?? null;
   let rejectedIntent = false;
   let busy = false;
+  let nonce = randomUUID();
   async function clearRejectedIntent() {
     try {
       await journal.clear();
@@ -103,6 +104,8 @@ export async function startFounderQueuePreview(client, journal) {
       if (error?.code !== "ENOENT") return false;
     }
     rejectedIntent = false;
+    // Require a fresh form even if the queue still lists the same version.
+    nonce = randomUUID();
     return true;
   }
   const sentPage = () =>
@@ -113,7 +116,6 @@ export async function startFounderQueuePreview(client, journal) {
         receipt.bookingId +
         (receipt.offerId ? ". Offer reference: " + receipt.offerId : ""),
     );
-  const nonce = randomUUID();
   const cleanupPage = () =>
     render(
       [],

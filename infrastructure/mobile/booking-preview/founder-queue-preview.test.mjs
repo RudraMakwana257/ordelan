@@ -322,7 +322,7 @@ test("a refreshed booking version requires submitting its updated founder form",
   assert.equal((await journal.readReceipt()).bookingVersion, 2);
 });
 
-test("a rejected offer with a stuck journal only retries local cleanup", async (t) => {
+test("a rejected offer with a stuck journal requires a new form after cleanup", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "ordelan-founder-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const journal = createFounderOfferJournal(
@@ -340,14 +340,27 @@ test("a rejected offer with a stuck journal only retries local cleanup", async (
   const client = createFounderQueueClient(fixture, async (_url, init) => {
     if (init.method === "GET") {
       reads++;
-      return globalThis.Response.json({ requests: reads === 1 ? [row] : [] });
+      return globalThis.Response.json({ requests: [row] });
     }
     posts++;
+    if (posts === 2) {
+      return globalThis.Response.json(
+        {
+          id: offerId,
+          bookingId,
+          partnerId,
+          version: 1,
+          status: "OPEN",
+          expiresAt: row.confirmationDeadline,
+        },
+        { status: 201 },
+      );
+    }
     return globalThis.Response.json(
       {
         error: {
-          code: "BOOKING_CONFLICT",
-          message: "The request has closed",
+          code: "PARTNER_UNAVAILABLE",
+          message: "The fixture Partner is unavailable",
           requestId: "synthetic-request",
         },
       },
@@ -366,12 +379,12 @@ test("a rejected offer with a stuck journal only retries local cleanup", async (
   const page = await (await refresh()).text();
   const nonce = /name="nonce" value="([^"]+)"/.exec(page)?.[1];
   assert.ok(nonce);
-  const submit = () =>
+  const submit = (formNonce = nonce) =>
     globalThis.fetch(origin + "/offer", {
       method: "POST",
       headers: { origin, authorization },
       body: new URLSearchParams({
-        nonce,
+        nonce: formNonce,
         bookingId,
         bookingVersion: String(row.bookingVersion),
       }),
@@ -400,12 +413,24 @@ test("a rejected offer with a stuck journal only retries local cleanup", async (
   canClear = true;
   const recovered = await refresh();
   assert.equal(recovered.status, 200);
-  assert.match(await recovered.text(), /No pending synthetic requests to show/);
+  const freshPage = await recovered.text();
+  assert.match(freshPage, /Send test offer/);
+  const freshNonce = /name="nonce" value="([^"]+)"/.exec(freshPage)?.[1];
+  assert.ok(freshNonce);
+  const staleSubmission = await submit();
+  assert.equal(staleSubmission.status, 403);
+  await staleSubmission.text();
   assert.equal(await journal.read(), null);
   assert.equal(await journal.readReceipt(), null);
   assert.equal(reads, 2);
   assert.equal(posts, 1);
   assert.equal(cleanup.mock.callCount(), 3);
+
+  const sent = await submit(freshNonce);
+  assert.equal(sent.status, 200);
+  assert.match(await sent.text(), /Test offer sent/);
+  assert.equal(posts, 2);
+  assert.equal((await journal.readReceipt()).offerId, offerId);
 });
 
 test("a saved receipt from an older fixture still opens without an offer reference", async (t) => {
