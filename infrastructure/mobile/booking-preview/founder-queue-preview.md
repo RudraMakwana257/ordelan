@@ -21,7 +21,9 @@ press **Send test offer** to use the existing intended-Partner dispatch route.
 Only one live founder preview can own a fixture journal. Stop the old preview
 before opening another for that fixture. A loopback port reserves ownership
 until the preview and its in-flight work stop. The operating system releases
-the port if the preview process exits.
+the port if the preview process exits. If another listener occupies the port,
+free that port before reopening the same fixture. The saved offer record remains
+available for recovery once the port is free.
 
 The server selects the Partner and preserves the retry key. If the result
 is uncertain, retry the same request. The preview remembers the selected booking
