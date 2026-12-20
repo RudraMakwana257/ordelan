@@ -14,8 +14,12 @@ export async function consumeOutboxEvent(
   receipt: { readonly consumer: string; readonly eventId: string },
   applyLocalEffect: (transaction: TransactionClient) => Promise<void>,
 ): Promise<boolean> {
-  await client.query("BEGIN");
   try {
+    // A failed acknowledgement can leave BEGIN active on the connection.
+    const begin = await client.query("BEGIN");
+    if (begin.command !== "BEGIN") {
+      throw new Error("Outbox consumer transaction did not begin");
+    }
     const result = await client.query(
       `INSERT INTO ordelan.consumed_events (consumer, event_id)
        VALUES ($1, $2) ON CONFLICT DO NOTHING`,
@@ -34,7 +38,12 @@ export async function consumeOutboxEvent(
     return applied;
   } catch (error) {
     try {
-      await client.query("ROLLBACK");
+      const rollback = await client.query("ROLLBACK");
+      if (rollback.command !== "ROLLBACK") {
+        throw new Error("Outbox consumer transaction did not roll back", {
+          cause: error,
+        });
+      }
     } catch (rollbackError) {
       throw new AggregateError(
         [error, rollbackError],

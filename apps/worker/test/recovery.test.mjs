@@ -387,6 +387,37 @@ test(
           ]);
         };
 
+        const beginError = new Error("Synthetic lost BEGIN acknowledgement");
+        await assert.rejects(
+          consumeOutboxEvent(
+            {
+              async query(sql, values) {
+                const result = await worker.query(sql, values);
+                if (sql === "BEGIN") throw beginError;
+                return result;
+              },
+            },
+            { consumer, eventId },
+            () => assert.fail("Unconfirmed transaction ran the projection"),
+          ),
+          (error) => error === beginError,
+        );
+        await until(
+          async () => {
+            const { rows } = await admin.query(
+              `SELECT state = 'idle' AND xact_start IS NULL AS idle
+             FROM pg_stat_activity WHERE pid = $1`,
+              [worker.processID],
+            );
+            return rows[0]?.idle;
+          },
+          (idle) => idle === true,
+        );
+        await assertEffect(0);
+        t.diagnostic(
+          "The worker connection is idle after losing a real BEGIN acknowledgement",
+        );
+
         const failedEffect = new Error(
           "Synthetic effect failed after its database write",
         );
