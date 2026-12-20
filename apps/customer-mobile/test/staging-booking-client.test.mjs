@@ -185,14 +185,18 @@ test("only an interrupted or temporarily unavailable status read allows showing 
 });
 
 test("interrupted status bodies keep the snapshot, but malformed JSON does not", async () => {
-  const dropped = new Response(
-    new ReadableStream({
+  const dropped = new globalThis.Response(
+    new globalThis.ReadableStream({
       start(controller) {
         controller.error(new Error("Disconnected while reading status"));
       },
     }),
   );
-  const replies = [dropped, new Response("{broken"), Response.json(booking)];
+  const replies = [
+    dropped,
+    new globalThis.Response("{broken"),
+    globalThis.Response.json(booking),
+  ];
   const client = createStagingBookingClient({
     origin,
     getAccessToken: async () => token,
