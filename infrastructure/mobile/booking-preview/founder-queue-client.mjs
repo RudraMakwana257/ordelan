@@ -70,9 +70,9 @@ export function createFounderQueueClient(
       // The preview clears its saved intent only for a complete dispatch error.
       if (
         typeof error?.requestId === "string" &&
-        error.requestId.length > 0 &&
+        error.requestId.trim().length > 0 &&
         typeof error.message === "string" &&
-        error.message.length > 0 &&
+        error.message.trim().length > 0 &&
         ["BOOKING_CONFLICT", "PARTNER_UNAVAILABLE"].includes(error.code)
       )
         throw new FounderOfferUnavailable(
