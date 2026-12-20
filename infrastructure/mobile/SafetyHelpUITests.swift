@@ -109,16 +109,21 @@ final class SafetyHelpUITests: XCTestCase {
         let previous = heading.exists ? heading.label : nil
         let identifier = "safety-help-language-\(id)"
         let choice = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
-        scrollTo(in: app) { choice.isHittable }
+        scrollTo(in: app) { isWithinViewport(choice, in: app) && choice.isHittable }
+        XCTAssertTrue(isWithinViewport(choice, in: app), "The exact \(id) control must be fully visible")
         XCTAssertTrue(choice.isHittable, "The exact \(id) control must be reachable")
         XCTAssertEqual(choice.identifier, identifier)
         XCTAssertEqual(choice.label, label)
-        choice.tap()
+        // XCTest exposes the React Native radio control as Other. Tap the
+        // center of the verified control instead of its inferred hit point.
+        let center = choice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.tap()
         if !waitForLabel(expectedHeading, on: heading, timeout: 4),
            let previous, heading.exists, heading.label == previous,
-           choice.exists, choice.isHittable, choice.identifier == identifier, choice.label == label {
+           isWithinViewport(choice, in: app), choice.isHittable,
+           choice.identifier == identifier, choice.label == label {
             XCTContext.runActivity(named: "Retry the unchanged \(id) language selection") { _ in
-                choice.tap()
+                center.tap()
             }
         }
     }
@@ -136,10 +141,10 @@ final class SafetyHelpUITests: XCTestCase {
         }
     }
 
-    private func isWithinViewport(_ label: XCUIElement, in app: XCUIApplication) -> Bool {
+    private func isWithinViewport(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
         let scrollView = app.scrollViews.firstMatch
-        guard scrollView.exists, label.exists else { return false }
-        let frame = label.frame
+        guard scrollView.exists, element.exists else { return false }
+        let frame = element.frame
         return !frame.isEmpty && scrollView.frame.contains(frame)
     }
 
