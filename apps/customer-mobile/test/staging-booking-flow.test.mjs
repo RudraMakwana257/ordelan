@@ -202,6 +202,59 @@ test("reopen accepts only the result matching the requested booking ID", () => {
   );
 });
 
+test("a temporary status failure keeps the verified request until a fresh response or reset", () => {
+  const loaded = reduceBookingFlow(initialBookingFlow, {
+    type: "reopen",
+    bookingId: booking.id,
+  });
+  const requested = reduceBookingFlow(loaded, {
+    type: "status-read",
+    operation: loaded.operation,
+    booking,
+  });
+  const checking = reduceBookingFlow(requested, {
+    type: "reopen",
+    bookingId: booking.id,
+  });
+  assert.equal(checking.lastRequested, booking);
+  const offline = reduceBookingFlow(checking, {
+    type: "read-unavailable",
+    operation: checking.operation,
+    retainLastRequest: true,
+  });
+  assert.equal(offline.phase, "read-unavailable");
+  assert.equal(offline.lastRequested, booking);
+  const retry = reduceBookingFlow(offline, {
+    type: "reopen",
+    bookingId: booking.id,
+  });
+  assert.equal(retry.lastRequested, booking);
+  assert.equal(
+    reduceBookingFlow(retry, {
+      type: "status-read",
+      operation: checking.operation,
+      booking: { ...booking, status: "ASSIGNED" },
+    }),
+    retry,
+  );
+  const confirmed = reduceBookingFlow(retry, {
+    type: "status-read",
+    operation: retry.operation,
+    booking: { ...booking, status: "ASSIGNED" },
+  });
+  assert.equal(confirmed.phase, "confirmed");
+  assert.equal(confirmed.lastRequested, undefined);
+  const denied = reduceBookingFlow(retry, {
+    type: "read-unavailable",
+    operation: retry.operation,
+  });
+  assert.equal(denied.lastRequested, undefined);
+  assert.equal(
+    reduceBookingFlow(offline, { type: "reset" }).lastRequested,
+    undefined,
+  );
+});
+
 test("send receipts and status responses cannot complete each other's operation", () => {
   const sending = reduceBookingFlow(review(), {
     type: "send",

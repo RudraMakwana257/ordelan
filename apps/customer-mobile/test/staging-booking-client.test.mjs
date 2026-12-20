@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   createStagingBookingClient,
+  StagingBookingReadUnavailable,
   StagingBookingRejected,
 } from "../app/staging-booking-client.ts";
 
@@ -161,6 +162,53 @@ test("an authorized capacity decision can stop retrying, unlike an ambiguous fai
       (error) => !(error instanceof StagingBookingRejected),
     );
   }
+});
+
+test("only an interrupted or temporarily unavailable status read allows showing a stale request", async () => {
+  const { client } = mockClient(
+    new Error("Network disconnected"),
+    ...[500, 502, 503, 504].map((status) => ({ status, body: {} })),
+    { status: 401, body: {} },
+    { status: 403, body: {} },
+    { status: 404, body: {} },
+    { status: 200, body: { ...booking, id: quoteId } },
+  );
+  for (let i = 0; i < 5; i += 1) {
+    await assert.rejects(client.read(bookingId), StagingBookingReadUnavailable);
+  }
+  for (let i = 0; i < 4; i += 1) {
+    await assert.rejects(
+      client.read(bookingId),
+      (error) => !(error instanceof StagingBookingReadUnavailable),
+    );
+  }
+});
+
+test("interrupted status bodies keep the snapshot, but malformed JSON does not", async () => {
+  const dropped = new globalThis.Response(
+    new globalThis.ReadableStream({
+      start(controller) {
+        controller.error(new Error("Disconnected while reading status"));
+      },
+    }),
+  );
+  const replies = [
+    dropped,
+    new globalThis.Response("{broken"),
+    globalThis.Response.json(booking),
+  ];
+  const client = createStagingBookingClient({
+    origin,
+    getAccessToken: async () => token,
+    fetchRequest: async () => {
+      const response = replies.shift();
+      assert.ok(response);
+      return response;
+    },
+  });
+  await assert.rejects(client.read(bookingId), StagingBookingReadUnavailable);
+  await assert.rejects(client.read(bookingId), SyntaxError);
+  assert.deepEqual(await client.read(bookingId), booking);
 });
 
 test("only the same-ID current status read can return the exact assigned version", async () => {

@@ -51,6 +51,7 @@ interface CatalogueCopy {
   readonly resumeTestRequest: string;
   readonly reopeningRequest: string;
   readonly readUnavailable: string;
+  readonly lastKnownRequest: string;
 }
 
 // Offline design fixtures, not an approved catalogue, quote, or availability source.
@@ -88,6 +89,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     resumeTestRequest: "Resume test request",
     reopeningRequest: "Checking request…",
     readUnavailable: "We couldn’t check the request. Try again.",
+    lastKnownRequest: "Last known test request details",
     language: "Preview language",
     preview: "DEVELOPMENT PREVIEW",
     heading: "Carpentry, made simple.",
@@ -132,6 +134,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     resumeTestRequest: "टेस्ट अनुरोध फिर खोलें",
     reopeningRequest: "अनुरोध की स्थिति देख रहे हैं…",
     readUnavailable: "अनुरोध की स्थिति नहीं मिल सकी। फिर कोशिश करें।",
+    lastKnownRequest: "टेस्ट अनुरोध की पिछली जानकारी",
     language: "प्रीव्यू की भाषा",
     preview: "ऐप का प्रीव्यू",
     heading: "बढ़ई का काम, आसान तरीके से।",
@@ -176,6 +179,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     resumeTestRequest: "ટેસ્ટ વિનંતી ફરી ખોલો",
     reopeningRequest: "વિનંતીની સ્થિતિ તપાસી રહ્યા છીએ…",
     readUnavailable: "વિનંતીની સ્થિતિ જાણી શકાઈ નહીં. ફરી પ્રયાસ કરો.",
+    lastKnownRequest: "ટેસ્ટ વિનંતીની છેલ્લી જાણીતી વિગતો",
     language: "પૂર્વદર્શનની ભાષા",
     preview: "ઍપનું પૂર્વદર્શન",
     heading: "સુથારનું કામ, સરળ રીતે.",
@@ -220,6 +224,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     resumeTestRequest: "Test request phir se kholein",
     reopeningRequest: "Request check kar rahe hain…",
     readUnavailable: "Request ka status nahi mila. Phir try karein.",
+    lastKnownRequest: "Test request ki pichhli details",
     language: "Preview ki bhasha",
     preview: "APP PREVIEW",
     heading: "Carpentry ka kaam, ab aasaan.",
@@ -264,6 +269,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     resumeTestRequest: "Test vinanti fari kholo",
     reopeningRequest: "Vinanti no status tapasi rahya chhiye…",
     readUnavailable: "Vinanti no status malyo nathi. Fari try karo.",
+    lastKnownRequest: "Test vinanti ni chhelli jaaneli vigato",
     language: "Preview ni bhasha",
     preview: "APP PREVIEW",
     heading: "Suthaar nu kaam, saral rite.",
