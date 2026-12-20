@@ -163,11 +163,21 @@ final class BookingPreviewUITests: XCTestCase {
         let freshRead = app.staticTexts.matching(identifier: "isolated-booking-read-completed").firstMatch
         XCTAssertFalse(freshRead.exists)
         tapVisible(status, named: "Check request status")
-        if !confirmed.waitForExistence(timeout: 15) {
+        let unavailable = app.staticTexts["We couldn’t check the request. Try again."]
+        var confirmationVisible = confirmed.waitForExistence(timeout: 15)
+        if !confirmationVisible,
+           !freshRead.exists, unavailable.exists, status.exists,
+           fixtureText("isolated-booking-transport", allowed: ["network-error"]) == "network-error" {
+            // Retry only the explicit status read, after the fixture reports a transport failure.
+            XCTContext.runActivity(named: "Retry the assignment read after a network failure") { _ in
+                self.tapVisible(status, named: "Check request status")
+            }
+            confirmationVisible = confirmed.waitForExistence(timeout: 15)
+        }
+        if !confirmationVisible {
             let transport = fixtureText("isolated-booking-transport", allowed: ["not-started", "waiting", "network-error", "HTTP 200", "HTTP 401", "HTTP 403", "HTTP 404", "HTTP 503"])
             let render = fixtureText("isolated-booking-render-error", allowed: ["type-error", "range-error", "other-error"])
-            let unavailable = app.staticTexts["We couldn’t check the request. Try again."].exists
-            XCTFail("Assignment receipt missing; transport=\(transport), readCompleted=\(freshRead.exists), retryVisible=\(status.exists), unavailable=\(unavailable), render=\(render)")
+            XCTFail("Assignment receipt missing; transport=\(transport), readCompleted=\(freshRead.exists), retryVisible=\(status.exists), unavailable=\(unavailable.exists), render=\(render)")
         }
         XCTAssertTrue(app.staticTexts["Confirmed for this test only. No real visit is scheduled."].exists)
         XCTAssertTrue(freshRead.exists)
