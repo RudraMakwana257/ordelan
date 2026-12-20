@@ -311,7 +311,12 @@ test("a refreshed booking version requires submitting its updated founder form",
   assert.match(refreshed, /Request details changed/);
   const current = formFields(refreshed);
   assert.equal((await submit(current)).status, 200);
-  assert.equal((await submit(earlier)).status, 409);
+  const staleAfterSending = await submit(earlier);
+  assert.equal(staleAfterSending.status, 409);
+  assert.match(
+    await staleAfterSending.text(),
+    new RegExp(`Offer reference: ${offerId}`),
+  );
   assert.equal((await submit(current)).status, 200);
   assert.deepEqual(posts, [{ bookingVersion: 2, partnerId }]);
   assert.equal((await journal.readReceipt()).bookingVersion, 2);

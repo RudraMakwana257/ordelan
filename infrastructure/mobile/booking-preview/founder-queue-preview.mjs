@@ -223,12 +223,14 @@ export async function startFounderQueuePreview(client, journal) {
         if (form.get("bookingVersion") !== String(expectedVersion)) {
           send(
             409,
-            render(
-              listed,
-              nonce,
-              "Request details changed. Review the current request before continuing.",
-              pending,
-            ),
+            replayingReceipt
+              ? sentPage()
+              : render(
+                  listed,
+                  nonce,
+                  "Request details changed. Review the current request before continuing.",
+                  pending,
+                ),
           );
           return;
         }
