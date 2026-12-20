@@ -9,6 +9,7 @@ type LocaleSave = {
   readonly locale: CatalogueLocale;
   readonly done: Promise<void>;
   pending: boolean;
+  persisted: boolean;
 };
 
 // Do not change the independently selected Safety Help language.
@@ -31,7 +32,10 @@ export function createCatalogueLocalePreference(
             // Use the live choice while native storage is still writing it.
             if (latest?.pending) {
               apply(latest.locale);
-              return;
+              await latest.done;
+              if (latest.persisted && latest === latestSaves.get(storage))
+                return;
+              continue;
             }
 
             // Another catalogue can save while this storage read is pending.
@@ -66,9 +70,11 @@ export function createCatalogueLocalePreference(
       const current: LocaleSave = {
         locale,
         pending: true,
+        persisted: false,
         done: previous.then(async () => {
           try {
             await storage.setItem(preferenceKey, locale);
+            current.persisted = true;
           } catch {
             warn("write");
           } finally {
