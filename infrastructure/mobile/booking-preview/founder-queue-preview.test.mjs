@@ -127,7 +127,11 @@ test("only the private browser can read or offer; explicit retry survives a rest
     globalThis.fetch(live.origin + "/offer", {
       method: "POST",
       headers: { origin: originHeader, authorization },
-      body: new URLSearchParams({ nonce, bookingId: id }),
+      body: new URLSearchParams({
+        nonce,
+        bookingId: id,
+        bookingVersion: String(row.bookingVersion),
+      }),
     });
   const nonceOf = (html) => /name="nonce" value="([^"]+)"/.exec(html)?.[1];
 
@@ -244,6 +248,78 @@ test("only the private browser can read or offer; explicit retry survives a rest
   assert.doesNotMatch(receipt, /Retry same test offer|Send test offer/);
   assert.equal(reads, 1);
   assert.equal(posts.length, 3);
+});
+
+test("a refreshed booking version requires submitting its updated founder form", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ordelan-founder-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const journal = createFounderOfferJournal(
+    join(directory, "offer.json"),
+    fixture,
+  );
+  let version = 1;
+  const posts = [];
+  const client = createFounderQueueClient(fixture, async (_url, init) => {
+    if (init.method === "GET")
+      return globalThis.Response.json({
+        requests: [{ ...row, bookingVersion: version }],
+      });
+    posts.push(JSON.parse(init.body));
+    return globalThis.Response.json(
+      {
+        id: offerId,
+        bookingId,
+        partnerId,
+        version: 1,
+        status: "OPEN",
+        expiresAt: row.confirmationDeadline,
+      },
+      { status: 201 },
+    );
+  });
+  const { server, origin, accessCode } = await startFounderQueuePreview(
+    client,
+    journal,
+  );
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const authorization =
+    "Basic " + Buffer.from("founder:" + accessCode).toString("base64");
+  const formFields = (page) =>
+    new URLSearchParams(
+      Array.from(
+        page.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g),
+        ([, name, value]) => [name, value],
+      ),
+    );
+  const loadPage = async () =>
+    (await globalThis.fetch(origin, { headers: { authorization } })).text();
+  const submit = (body) =>
+    globalThis.fetch(origin + "/offer", {
+      method: "POST",
+      headers: { origin, authorization },
+      body,
+    });
+
+  const earlier = formFields(await loadPage());
+  version = 2;
+  await loadPage();
+  const stale = await submit(earlier);
+  assert.equal(stale.status, 409);
+  assert.deepEqual(posts, []);
+  assert.equal(await journal.read(), null);
+  const refreshed = await stale.text();
+  assert.match(refreshed, /Request details changed/);
+  const current = formFields(refreshed);
+  assert.equal((await submit(current)).status, 200);
+  const staleAfterSending = await submit(earlier);
+  assert.equal(staleAfterSending.status, 409);
+  assert.match(
+    await staleAfterSending.text(),
+    new RegExp(`Offer reference: ${offerId}`),
+  );
+  assert.equal((await submit(current)).status, 200);
+  assert.deepEqual(posts, [{ bookingVersion: 2, partnerId }]);
+  assert.equal((await journal.readReceipt()).bookingVersion, 2);
 });
 
 test("a saved receipt from an older fixture still opens without an offer reference", async (t) => {

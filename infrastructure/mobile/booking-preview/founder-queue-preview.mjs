@@ -37,6 +37,7 @@ function render(rows, nonce, message, pending, queueUnavailable = false) {
         <form method="post" action="/offer">
           <input type="hidden" name="nonce" value="${html(nonce)}">
           <input type="hidden" name="bookingId" value="${html(row.bookingId)}">
+          <input type="hidden" name="bookingVersion" value="${html(row.bookingVersion)}">
           <button type="submit" ${pending && pending !== row.bookingId ? "disabled" : ""}>
             ${pending ? "Retry same test offer" : "Send test offer"}
           </button>
@@ -206,14 +207,31 @@ export async function startFounderQueuePreview(client, journal) {
         const replayingReceipt = receipt?.bookingId === id;
         const selected = listed.find((row) => row.bookingId === id);
         if (
-          form.size !== 2 ||
+          form.size !== 3 ||
           form.get("nonce") !== nonce ||
+          !form.has("bookingVersion") ||
           !id ||
           !uuid.test(id) ||
           (pending && pending !== id) ||
           (!replayingReceipt && !selected)
         ) {
           send(403, "Select a pending request from the local preview.");
+          return;
+        }
+        const expectedVersion = (replayingReceipt ? receipt : selected)
+          .bookingVersion;
+        if (form.get("bookingVersion") !== String(expectedVersion)) {
+          send(
+            409,
+            replayingReceipt
+              ? sentPage()
+              : render(
+                  listed,
+                  nonce,
+                  "Request details changed. Review the current request before continuing.",
+                  pending,
+                ),
+          );
           return;
         }
         if (replayingReceipt) {
