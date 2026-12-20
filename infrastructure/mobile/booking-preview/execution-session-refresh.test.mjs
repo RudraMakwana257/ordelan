@@ -5,6 +5,7 @@ import {
   readdir,
   rm,
   stat,
+  unlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -65,6 +66,62 @@ test("a pre-existing phase file is never replaced", async () => {
     await refresh.dispose();
     assert.equal(await readFile(path, "utf8"), "previous");
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a visible credential acknowledges the phase even if its temporary cleanup is delayed", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ordelan-session-"));
+  let releaseCleanup;
+  let sawCleanup;
+  const cleanupGate = new Promise((resolve) => {
+    releaseCleanup = resolve;
+  });
+  const cleanupStarted = new Promise((resolve) => {
+    sawCleanup = resolve;
+  });
+  const roles = [];
+  let removals = 0;
+  const refresh = createExecutionSessionRefresher(
+    root,
+    async (role) => {
+      roles.push(role);
+      return { role, bearer: `synthetic-${roles.length}` };
+    },
+    async (path) => {
+      if (++removals === 1) {
+        sawCleanup();
+        await cleanupGate;
+      }
+      await unlink(path);
+    },
+  );
+  try {
+    const first = refresh.issueNext();
+    await cleanupStarted;
+    const firstFile = join(root, "partner-execution-session.json");
+    assert.equal(
+      JSON.parse(await readFile(firstFile, "utf8")).bearer,
+      "synthetic-1",
+    );
+    // The private runner can already see the first acknowledgment and finish
+    // its native phase while that file's temporary cleanup is still pending.
+    await refresh.issueNext();
+    await refresh.issueNext();
+    assert.deepEqual(roles, ["partner", "customer", "customer"]);
+    assert.throws(() => refresh.issueNext(), /Unexpected/);
+    let disposed = false;
+    const disposal = refresh.dispose().then(() => {
+      disposed = true;
+    });
+    await Promise.resolve();
+    assert.equal(disposed, false);
+    releaseCleanup();
+    await first;
+    await disposal;
+    assert.deepEqual(await readdir(root), []);
+  } finally {
+    releaseCleanup();
     await rm(root, { recursive: true, force: true });
   }
 });
