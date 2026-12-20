@@ -73,4 +73,36 @@ final class PartnerOfferUITests: XCTestCase {
         XCTAssertFalse(button.exists)
         XCTAssertFalse(bookingReference.exists)
     }
+    func testAdvancesAssignedTestVisit() {
+        let app = XCUIApplication()
+        app.launch()
+        let status = app.staticTexts["partner-test-execution-status"]
+        XCTAssertTrue(waitForTitle("Test visit confirmed", on: status, timeout: 45))
+        let reference = app.staticTexts["partner-test-execution-booking-id"]
+        XCTAssertTrue(reference.waitForExistence(timeout: 15))
+        let id = reference.label
+        XCTAssertNotNil(UUID(uuidString: id))
+        let steps = [
+            ("en-route", "Mark en route (test)", "Partner on the way (test)"),
+            ("arrive", "Mark arrived (test)", "Partner arrived (test)"),
+            ("start", "Start test work", "Work in progress (test)"),
+            ("submit-completion", "Request test completion", "Waiting for customer confirmation (test)")
+        ]
+        for (action, label, expected) in steps {
+            let button = app.buttons["partner-test-execution-\(action)"]
+            XCTAssertTrue(button.waitForExistence(timeout: 15))
+            for _ in 0..<4 {
+                if button.isHittable { break }
+                app.swipeUp()
+            }
+            XCTAssertTrue(button.isHittable)
+            XCTAssertEqual(button.label, label)
+            button.tap()
+            XCTAssertTrue(waitForTitle(expected, on: status, timeout: 25))
+            XCTAssertEqual(reference.label, id)
+        }
+        XCTAssertFalse(app.buttons["partner-test-execution-confirm-completion"].exists)
+        app.terminate()
+    }
+
 }

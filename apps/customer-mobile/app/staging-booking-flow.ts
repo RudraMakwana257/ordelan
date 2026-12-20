@@ -1,3 +1,5 @@
+import type { ExecutionStatus } from "@ordelan/ui-mobile/execution-preview";
+
 /**
  * Customer presentation state for the approved isolated booking slice.
  * It deliberately does not own auth, HTTP payload types, or storage.
@@ -5,7 +7,7 @@
 type QuotePointer = { readonly id: string; readonly version: number };
 type BookingPointer = {
   readonly id: string;
-  readonly status: "REQUESTED" | "ASSIGNED";
+  readonly status: "REQUESTED" | ExecutionStatus;
 };
 type Attempt = { readonly quote: QuotePointer; readonly key: string };
 
@@ -130,7 +132,7 @@ export function reduceBookingFlow<
       const bookingId = event.bookingId.toLowerCase();
       const eligible =
         state.phase === "idle" ||
-        (state.phase === "requested" &&
+        ((state.phase === "requested" || state.phase === "confirmed") &&
           state.booking.id.toLowerCase() === bookingId) ||
         (state.phase === "read-unavailable" && state.bookingId === bookingId);
       if (!eligible || bookingId.length === 0) return state;
@@ -152,7 +154,7 @@ export function reduceBookingFlow<
       return expected
         ? {
             phase:
-              event.booking.status === "ASSIGNED" ? "confirmed" : "requested",
+              event.booking.status === "REQUESTED" ? "requested" : "confirmed",
             operation: state.operation,
             booking: event.booking,
           }

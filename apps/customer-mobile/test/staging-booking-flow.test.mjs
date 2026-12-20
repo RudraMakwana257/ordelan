@@ -337,3 +337,34 @@ test("confirmation needs a matching fresh status read, never an assigned receipt
   assert.equal(confirmed.phase, "confirmed");
   assert.equal(confirmed.booking.id, booking.id);
 });
+
+test("the confirmed booking can refresh into the next execution state without accepting a stale receipt", () => {
+  const id = booking.id;
+  const reopen = reduceBookingFlow(initialBookingFlow, {
+    type: "reopen",
+    bookingId: id,
+  });
+  const assigned = reduceBookingFlow(reopen, {
+    type: "status-read",
+    operation: reopen.operation,
+    booking: { ...booking, status: "ASSIGNED" },
+  });
+  const next = reduceBookingFlow(assigned, { type: "reopen", bookingId: id });
+  assert.equal(next.phase, "reopening");
+  const completed = { ...booking, status: "COMPLETED" };
+  assert.equal(
+    reduceBookingFlow(next, {
+      type: "status-read",
+      operation: assigned.operation,
+      booking: completed,
+    }),
+    next,
+  );
+  const fresh = reduceBookingFlow(next, {
+    type: "status-read",
+    operation: next.operation,
+    booking: completed,
+  });
+  assert.equal(fresh.phase, "confirmed");
+  assert.equal(fresh.booking.status, "COMPLETED");
+});

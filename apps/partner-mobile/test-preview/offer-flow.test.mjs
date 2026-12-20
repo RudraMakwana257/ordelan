@@ -358,3 +358,46 @@ test("a failed fixture removal never exposes a session", async () => {
   await assert.rejects(first, /fixture removal failed/);
   assert.equal(read(), first);
 });
+
+test("execution commands use the freshly read version, reject status mismatches and retain the retry key", async () => {
+  const job = {
+    bookingId: offer.bookingId,
+    version: 2,
+    status: "ASSIGNED",
+    serviceId: offer.serviceId,
+    startAt: offer.startAt,
+    endAt: offer.endAt,
+  };
+  const requests = [];
+  const responses = [
+    { jobs: [{ ...job, version: 3 }] },
+    { jobs: [job] },
+    new Error("lost response"),
+    { bookingId: job.bookingId, version: 3, status: "EN_ROUTE" },
+    { jobs: [{ ...job, version: 3, status: "EN_ROUTE" }] },
+  ];
+  const client = createOfferClient(options, async (url, init) => {
+    requests.push({ url, ...init });
+    const body = responses.shift();
+    if (body instanceof Error) throw body;
+    return globalThis.Response.json(body);
+  });
+  await assert.rejects(client.listJobs(), /Invalid test visit/);
+  assert.deepEqual(await client.listJobs(), job);
+  await assert.rejects(
+    client.advanceJob({ ...job, version: 6, status: "AWAITING_CONFIRMATION" }),
+    /Invalid test execution intent/,
+  );
+  await assert.rejects(client.advanceJob(job), /lost response/);
+  await client.advanceJob(job);
+  assert.equal(
+    requests[2].headers["Idempotency-Key"],
+    requests[3].headers["Idempotency-Key"],
+  );
+  assert.equal(
+    requests[2].url,
+    `${options.origin}/v1/bookings/${job.bookingId}/en-route`,
+  );
+  assert.deepEqual(JSON.parse(requests[2].body), { bookingVersion: 2 });
+  assert.equal((await client.listJobs()).status, "EN_ROUTE");
+});

@@ -16,6 +16,9 @@ import { StagingBookingModule } from "../dist/booking/staging-booking.module.js"
 import { IsolatedBookingDispatchRead } from "../dist/booking/isolated-booking-dispatch-read.js";
 import { PostgresIsolatedFounderQueue } from "../dist/booking/isolated-founder-queue.js";
 import { IsolatedStagingDispatch } from "../dist/booking/isolated-staging-dispatch.js";
+import { PostgresIsolatedExecution } from "../dist/booking/postgres-isolated-execution.js";
+import { IsolatedStagingExecution } from "../dist/booking/isolated-staging-execution.js";
+import { IsolatedBookingExecutionRead } from "../dist/booking/isolated-booking-execution-read.js";
 import { PostgresIsolatedDispatch } from "../dist/booking/postgres-isolated-dispatch.js";
 
 function localDatabase(value, role) {
@@ -36,7 +39,13 @@ function localDatabase(value, role) {
   return url;
 }
 
-async function seed(connectionString, fixture, actorIds, dispatchSql) {
+async function seed(
+  connectionString,
+  fixture,
+  actorIds,
+  dispatchSql,
+  executionSql,
+) {
   const setup = new Client({
     connectionString,
     connectionTimeoutMillis: 2000,
@@ -61,6 +70,7 @@ async function seed(connectionString, fixture, actorIds, dispatchSql) {
     if (dispatchSql !== null) {
       await setup.query("SET LOCAL ordelan.synthetic_dispatch_fixture = 'on'");
       await setup.query(dispatchSql);
+      if (executionSql !== null) await setup.query(executionSql);
     }
     const guard = randomUUID();
     await setup.query(
@@ -105,7 +115,9 @@ async function seed(connectionString, fixture, actorIds, dispatchSql) {
 
 async function main() {
   const [marker, directory] = process.argv.slice(2);
-  const withDispatch = marker === "--disposable-simulator-dispatch-fixture";
+  const withExecution = marker === "--disposable-simulator-execution-fixture";
+  const withDispatch =
+    withExecution || marker === "--disposable-simulator-dispatch-fixture";
   if (
     (!withDispatch && marker !== "--disposable-simulator-fixture") ||
     !directory ||
@@ -125,26 +137,37 @@ async function main() {
     throw new Error("Fixture database ports differ");
   const readyFile = join(root, "simulator-session.json");
   const dispatchFile = join(root, "dispatch-operator-session.json");
-  const [key, cert, fixtureText, dispatchSql] = await Promise.all([
-    readFile(join(root, "key.pem")),
-    readFile(join(root, "cert.pem")),
-    readFile(
-      new URL(
-        "../../../packages/contracts/staging-booking-fixture.json",
-        import.meta.url,
+  const [key, cert, fixtureText, dispatchSql, executionSql] = await Promise.all(
+    [
+      readFile(join(root, "key.pem")),
+      readFile(join(root, "cert.pem")),
+      readFile(
+        new URL(
+          "../../../packages/contracts/staging-booking-fixture.json",
+          import.meta.url,
+        ),
+        "utf8",
       ),
-      "utf8",
-    ),
-    withDispatch
-      ? readFile(
-          new URL(
-            "../../../infrastructure/mobile/booking-preview/isolated-dispatch-schema.sql",
-            import.meta.url,
-          ),
-          "utf8",
-        )
-      : null,
-  ]);
+      withDispatch
+        ? readFile(
+            new URL(
+              "../../../infrastructure/mobile/booking-preview/isolated-dispatch-schema.sql",
+              import.meta.url,
+            ),
+            "utf8",
+          )
+        : null,
+      withExecution
+        ? readFile(
+            new URL(
+              "../../../infrastructure/mobile/booking-preview/isolated-execution-schema.sql",
+              import.meta.url,
+            ),
+            "utf8",
+          )
+        : null,
+    ],
+  );
   const fixture = JSON.parse(fixtureText);
   const roles = withDispatch ? ["customer", "admin", "partner"] : ["customer"];
   const actors = roles.map((role) => ({
@@ -159,6 +182,7 @@ async function main() {
     fixture,
     actors.map((actor) => actor.userId),
     dispatchSql,
+    executionSql,
   );
   const keys = await generateKeyPair("ES256");
   const jwk = {
@@ -208,6 +232,13 @@ async function main() {
           slotId: fixture.slotId,
         })
       : undefined;
+  const execution = withExecution
+    ? new IsolatedStagingExecution(new PostgresIsolatedExecution(pool), {
+        customerId: userId,
+        partnerId: actors[2].userId,
+        slotId: fixture.slotId,
+      })
+    : undefined;
   class SimulatorBookingFixture {}
   Module({
     imports: [
@@ -228,9 +259,11 @@ async function main() {
             },
           },
         },
-        store
-          ? new IsolatedBookingDispatchRead(booking, store, fixture.slotId)
-          : booking,
+        execution
+          ? new IsolatedBookingExecutionRead(booking, execution)
+          : store
+            ? new IsolatedBookingDispatchRead(booking, store, fixture.slotId)
+            : booking,
         dispatch,
         withDispatch
           ? new PostgresIsolatedFounderQueue(pool, {
@@ -239,6 +272,7 @@ async function main() {
               slotId: fixture.slotId,
             })
           : undefined,
+        execution,
       ),
     ],
   })(SimulatorBookingFixture);
@@ -320,6 +354,7 @@ async function main() {
         bearer: tokens[0],
         scope: `ordelan-simulator:${userId}`,
         key: randomUUID(),
+        ...(withExecution ? { executionEnabled: true } : {}),
         fixture: { serviceId: fixture.serviceId, slotId: fixture.slotId },
       }),
       { flag: "wx", mode: 0o600 },

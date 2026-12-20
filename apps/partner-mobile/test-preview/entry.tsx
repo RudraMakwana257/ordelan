@@ -25,16 +25,20 @@ async function readFixture() {
     typeof payload.key !== "string"
   )
     throw new Error("No valid disposable Partner session");
+  const client = createOfferClient(
+    {
+      origin: payload.origin,
+      bearer: payload.bearer,
+      serviceId: payload.serviceId,
+    },
+    globalThis.fetch,
+  );
   return {
-    client: createOfferClient(
-      {
-        origin: payload.origin,
-        bearer: payload.bearer,
-        serviceId: payload.serviceId,
-      },
-      globalThis.fetch,
-    ),
+    client,
     key: payload.key,
+    ...("executionEnabled" in payload && payload.executionEnabled === true
+      ? { execution: client }
+      : {}),
   };
 }
 

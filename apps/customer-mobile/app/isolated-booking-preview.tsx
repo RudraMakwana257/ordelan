@@ -116,7 +116,12 @@ export function IsolatedBookingPreview({
   }
 
   async function perform(
-    action: "load-quote" | "send" | "retry-send" | "reopen",
+    action:
+      | "load-quote"
+      | "send"
+      | "retry-send"
+      | "reopen"
+      | "confirm-completion",
   ) {
     if (restore !== "ready") return;
     const previous = current.current;
@@ -187,7 +192,7 @@ export function IsolatedBookingPreview({
       }
     } else {
       const selectedId =
-        previous.phase === "requested"
+        previous.phase === "requested" || previous.phase === "confirmed"
           ? previous.booking.id
           : previous.phase === "read-unavailable"
             ? previous.bookingId
@@ -195,10 +200,26 @@ export function IsolatedBookingPreview({
               ? idleReopenId
               : undefined;
       if (!selectedId) return;
+      if (
+        action === "confirm-completion" &&
+        (previous.phase !== "confirmed" ||
+          previous.booking.status !== "AWAITING_CONFIRMATION" ||
+          !connection.client.confirmCompletion)
+      )
+        return;
       const bookingId = selectedId.toLowerCase();
       const pending = transition({ type: "reopen", bookingId });
       if (pending === previous || pending.phase !== "reopening") return;
       try {
+        if (action === "confirm-completion" && previous.phase === "confirmed") {
+          // The mutation may commit before a response is received. Only a
+          // fresh owner read shows completion, and a retry uses the same key.
+          try {
+            await connection.client.confirmCompletion?.(previous.booking);
+          } catch {
+            /* Reconcile below; no automatic replay. */
+          }
+        }
         const booking = await connection.client.read(bookingId);
         if (booking.id.toLowerCase() !== bookingId)
           throw new Error("Unexpected booking response");
@@ -245,6 +266,7 @@ export function IsolatedBookingPreview({
         locale={locale}
         flow={flow}
         hasReceipt={!!idleReopenId}
+        executionEnabled={!!connection.client.confirmCompletion}
         onAction={(action) => {
           void perform(action);
         }}
