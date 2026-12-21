@@ -117,15 +117,11 @@ export function preferredReopenId(
   return (explicit ?? settled)?.toLowerCase();
 }
 
-function sameAttempt(
-  current: BookingRecovery | null,
-  attempt: RecoverableAttempt,
-) {
+function sameAttempt(current: RecoverableAttempt, attempt: RecoverableAttempt) {
   return (
-    current?.kind === "retryable" &&
-    current.attempt.key === attempt.key &&
-    current.attempt.quote.id === attempt.quote.id.toLowerCase() &&
-    current.attempt.quote.version === attempt.quote.version
+    current.key === attempt.key &&
+    current.quote.id === attempt.quote.id.toLowerCase() &&
+    current.quote.version === attempt.quote.version
   );
 }
 
@@ -194,7 +190,11 @@ export async function sendRecoverableBooking<Booking extends { id: string }>(
       throw new BookingPreparationStorageBlocked(cause);
     }
     if (mode === "retry") {
-      if (!sameAttempt(current, attempt)) throw new BookingRecoveryOccupied();
+      if (
+        current?.kind !== "retryable" ||
+        !sameAttempt(current.attempt, attempt)
+      )
+        throw new BookingRecoveryOccupied();
     } else {
       if (
         current !== null &&
@@ -240,6 +240,21 @@ export async function sendRecoverableBooking<Booking extends { id: string }>(
     try {
       await recovery.save({ kind: "receipt", bookingId: receipt.id });
     } catch (error) {
+      // A rejected write may already have stored the receipt. Reconcile it
+      // under the same scope lock before permitting another send.
+      let stored: BookingRecovery | null;
+      try {
+        stored = await recovery.load();
+      } catch {
+        throw new BookingRecoveryOccupied();
+      }
+      if (
+        stored?.kind === "receipt" &&
+        stored.bookingId === receipt.id.toLowerCase()
+      )
+        return receipt;
+      if (stored?.kind !== "locked" || !sameAttempt(stored.attempt, attempt))
+        throw new BookingRecoveryOccupied();
       await authorizeRetry();
       throw error;
     }
