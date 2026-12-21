@@ -1,4 +1,9 @@
 import type { operations } from "@ordelan/api-client/staging-booking";
+import {
+  executionKey,
+  executionVersions,
+  isExecutionStatus,
+} from "@ordelan/ui-mobile/execution-preview";
 
 type QuoteOperation = operations["createStagingQuote"];
 type RequestOperation = operations["createStagingBooking"];
@@ -18,6 +23,7 @@ export interface StagingBookingClient {
   quote(input: StagingQuoteInput): Promise<StagingQuote>;
   send(input: BookingInput, key: string): Promise<StagingBookingReceipt>;
   read(id: string): Promise<StagingBooking>;
+  confirmCompletion?(booking: StagingBooking): Promise<void>;
 }
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -109,10 +115,12 @@ export function createStagingBookingClient({
   origin,
   getAccessToken,
   fetchRequest,
+  executionEnabled = false,
 }: {
   origin: string;
   getAccessToken: () => Promise<string | null>;
   fetchRequest: typeof fetch;
+  executionEnabled?: boolean;
 }): StagingBookingClient {
   const base = new URL(origin);
   if (
@@ -230,7 +238,10 @@ export function createStagingBookingClient({
       !isRecord(data) ||
       !(
         (data.status === "REQUESTED" && visit.version === 1) ||
-        (data.status === "ASSIGNED" && visit.version === 2)
+        (data.status === "ASSIGNED" && visit.version === 2) ||
+        (executionEnabled &&
+          isExecutionStatus(data.status) &&
+          executionVersions[data.status] === visit.version)
       ) ||
       !validTime(data.confirmationDeadline) ||
       !precedes(data.confirmationDeadline, visit.startAt)
@@ -244,6 +255,31 @@ export function createStagingBookingClient({
   }
 
   return {
+    ...(executionEnabled
+      ? {
+          async confirmCompletion(booking: StagingBooking) {
+            if (
+              !uuid.test(booking.id) ||
+              booking.status !== "AWAITING_CONFIRMATION" ||
+              booking.version !== executionVersions.AWAITING_CONFIRMATION
+            )
+              throw new Error("Invalid test completion intent");
+            const data = await request(
+              `/v1/bookings/${booking.id}/confirm-completion`,
+              200,
+              { bookingVersion: booking.version },
+              executionKey(booking.id, booking.version),
+            );
+            if (
+              !isRecord(data) ||
+              data.bookingId !== booking.id ||
+              data.status !== "COMPLETED" ||
+              data.version !== executionVersions.COMPLETED
+            )
+              throw new Error("Invalid test completion receipt");
+          },
+        }
+      : {}),
     async quote(input) {
       const data = await request("/v1/quotes", 201, input);
       const visit = parseVisit(data);

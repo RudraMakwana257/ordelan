@@ -6,6 +6,7 @@ import process from "node:process";
 import test from "node:test";
 import { URL } from "node:url";
 import { Client, Pool } from "pg";
+import { createOfferClient } from "../../partner-mobile/test-preview/offer-client.ts";
 import { createStagingBookingClient } from "../../customer-mobile/app/staging-booking-client.ts";
 import {
   createBookingRecovery,
@@ -15,7 +16,9 @@ import { Module } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { IsolatedBookingDispatchRead } from "../dist/booking/isolated-booking-dispatch-read.js";
+import { IsolatedBookingExecutionRead } from "../dist/booking/isolated-booking-execution-read.js";
+import { IsolatedStagingExecution } from "../dist/booking/isolated-staging-execution.js";
+import { PostgresIsolatedExecution } from "../dist/booking/postgres-isolated-execution.js";
 import { StagingBookingModule } from "../dist/booking/staging-booking.module.js";
 import { IsolatedStagingDispatch } from "../dist/booking/isolated-staging-dispatch.js";
 import { PostgresIsolatedDispatch } from "../dist/booking/postgres-isolated-dispatch.js";
@@ -86,6 +89,15 @@ test("disposable PostgreSQL releases pending capacity on assignment and blocks o
     assert.equal(baseline.rows[0].can_release, false);
     await setup.query(schema);
     await setup.query(
+      await readFile(
+        new URL(
+          "../../../infrastructure/mobile/booking-preview/isolated-execution-schema.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    await setup.query(
       "INSERT INTO ordelan.users (id, status) SELECT i, 'active' FROM unnest($1::uuid[]) AS i",
       [[customerId, adminId, partnerId, otherId]],
     );
@@ -130,11 +142,26 @@ test("disposable PostgreSQL releases pending capacity on assignment and blocks o
   const bookings = new PostgresStagingBooking(pool, { guardId, partnerId });
 
   const store = new PostgresIsolatedDispatch(pool, customerId);
-  const communication = new IsolatedBookingDispatchRead(
-    bookings,
-    store,
-    slotId,
+  const executionStore = new PostgresIsolatedExecution(pool);
+  let executionBeforeCommit;
+  const executionScope = { customerId, partnerId, slotId };
+  const execution = new IsolatedStagingExecution(
+    {
+      list: (scope) => executionStore.list(scope),
+      read: (id, scope) => executionStore.read(id, scope),
+      transaction(work) {
+        const gate = executionBeforeCommit;
+        executionBeforeCommit = undefined;
+        return executionStore.transaction(async (tx) => {
+          const receipt = await work(tx);
+          if (gate) await gate();
+          return receipt;
+        });
+      },
+    },
+    executionScope,
   );
+  const communication = new IsolatedBookingExecutionRead(bookings, execution);
   let gateBeforeCommit;
   const dispatch = new IsolatedStagingDispatch(
     {
@@ -207,6 +234,8 @@ test("disposable PostgreSQL releases pending capacity on assignment and blocks o
         },
         communication,
         dispatch,
+        undefined,
+        execution,
       ),
     ],
   })(SyntheticDispatchFixture);
@@ -261,6 +290,28 @@ test("disposable PostgreSQL releases pending capacity on assignment and blocks o
       });
     },
   });
+  // Real app adapters use the same signed HTTP routes and PostgreSQL state.
+  async function executionFetch(raw, init) {
+    const url = new URL(raw);
+    assert.equal(url.origin, "https://127.0.0.1:55436");
+    const reply = await adapter.getInstance().inject({
+      method: init.method,
+      url: url.pathname,
+      headers: init.headers,
+      payload: init.body,
+    });
+    return globalThis.Response.json(reply.json(), { status: reply.statusCode });
+  }
+  const executionMobile = createStagingBookingClient({
+    origin: "https://127.0.0.1:55436",
+    getAccessToken: async () => users[0].token,
+    fetchRequest: executionFetch,
+    executionEnabled: true,
+  });
+  const partnerMobile = createOfferClient(
+    { origin: "https://127.0.0.1:55436", bearer: users[2].token, serviceId },
+    executionFetch,
+  );
   const quote = await mobile.quote({ serviceId, slotId });
   const requestInput = { quoteId: quote.id, quoteVersion: quote.version };
   const persisted = new Map();
@@ -491,6 +542,215 @@ test("disposable PostgreSQL releases pending capacity on assignment and blocks o
     admissions: 0,
     reservations: 1,
     sequences: [1, 2],
+  });
+  // Explicit test-only execution on the committed original booking.
+  const executionUrl = (action) => `/v1/bookings/${bookingId}/${action}`;
+  const jobsUrl = "/v1/partners/me/jobs";
+  const listAssigned = await call(2, "GET", jobsUrl, 200);
+  assert.deepEqual(listAssigned.jobs, [
+    {
+      bookingId,
+      version: 2,
+      status: "ASSIGNED",
+      serviceId,
+      startAt: receipt.startAt,
+      endAt: receipt.endAt,
+    },
+  ]);
+  assert.deepEqual(await partnerMobile.listJobs(), listAssigned.jobs[0]);
+  await call(0, "GET", jobsUrl, 403);
+  await call(
+    0,
+    "POST",
+    executionUrl("en-route"),
+    403,
+    { bookingVersion: 2 },
+    "wrong-role",
+  );
+  await call(
+    2,
+    "POST",
+    executionUrl("start"),
+    409,
+    { bookingVersion: 2 },
+    "skip-start",
+  );
+  await call(
+    2,
+    "POST",
+    executionUrl("en-route"),
+    400,
+    { bookingVersion: 2, actorId: customerId },
+    "extra-field",
+  );
+  await call(
+    2,
+    "POST",
+    `/v1/bookings/${randomUUID()}/en-route`,
+    404,
+    { bookingVersion: 2 },
+    "wrong-booking",
+  );
+  await call(
+    2,
+    "POST",
+    executionUrl("en-route"),
+    409,
+    { bookingVersion: 1 },
+    "stale-version",
+  );
+  const beforeAdvance = Promise.withResolvers();
+  const finishAdvance = Promise.withResolvers();
+  executionBeforeCommit = async () => {
+    beforeAdvance.resolve();
+    await finishAdvance.promise;
+  };
+  const route = call(
+    2,
+    "POST",
+    executionUrl("en-route"),
+    200,
+    { bookingVersion: 2 },
+    "execution-en-route",
+  );
+  let duplicateRoute;
+  try {
+    await Promise.race([
+      beforeAdvance.promise,
+      route.then(() => assert.fail("Execution committed before gate")),
+    ]);
+    assert.equal((await call(0, "GET", ownerUrl, 200)).status, "ASSIGNED");
+    duplicateRoute = call(
+      2,
+      "POST",
+      executionUrl("en-route"),
+      200,
+      { bookingVersion: 2 },
+      "execution-en-route",
+    );
+  } finally {
+    finishAdvance.resolve();
+  }
+  const routeReceipt = { bookingId, version: 3, status: "EN_ROUTE" };
+  assert.deepEqual(await route, routeReceipt);
+  assert.deepEqual(await duplicateRoute, routeReceipt);
+  assert.equal((await call(2, "GET", jobsUrl, 200)).jobs[0].status, "EN_ROUTE");
+  // A thrown transaction after append cannot expose an arrived receipt.
+  executionBeforeCommit = async () => {
+    throw new Error("synthetic rollback before commit");
+  };
+  await call(
+    2,
+    "POST",
+    executionUrl("arrive"),
+    503,
+    { bookingVersion: 3 },
+    "execution-arrive",
+  );
+  assert.equal((await call(0, "GET", ownerUrl, 200)).status, "EN_ROUTE");
+  const arrived = await call(
+    2,
+    "POST",
+    executionUrl("arrive"),
+    200,
+    { bookingVersion: 3 },
+    "execution-arrive",
+  );
+  assert.deepEqual(arrived, { bookingId, version: 4, status: "ARRIVED" });
+  for (const [previous, next, version] of [
+    ["ARRIVED", "IN_PROGRESS", 5],
+    ["IN_PROGRESS", "AWAITING_CONFIRMATION", 6],
+  ]) {
+    const job = await partnerMobile.listJobs();
+    assert.equal(job.status, previous);
+    await partnerMobile.advanceJob(job);
+    assert.deepEqual(await executionMobile.read(bookingId), {
+      ...receipt,
+      version,
+      status: next,
+    });
+  }
+  await assert.rejects(mobile.read(bookingId), /Invalid test booking status/);
+  await call(
+    2,
+    "POST",
+    executionUrl("confirm-completion"),
+    403,
+    { bookingVersion: 6 },
+    "not-customer",
+  );
+  await call(
+    3,
+    "POST",
+    executionUrl("confirm-completion"),
+    404,
+    { bookingVersion: 6 },
+    "not-owner",
+  );
+  const waitingForCustomer = await executionMobile.read(bookingId);
+  assert.equal(waitingForCustomer.status, "AWAITING_CONFIRMATION");
+  await Promise.all([
+    executionMobile.confirmCompletion(waitingForCustomer),
+    executionMobile.confirmCompletion(waitingForCustomer),
+  ]);
+  assert.deepEqual(await executionMobile.read(bookingId), {
+    ...receipt,
+    version: 7,
+    status: "COMPLETED",
+  });
+  assert.equal((await call(0, "GET", ownerUrl, 200)).status, "COMPLETED");
+  assert.equal(
+    (await call(2, "GET", jobsUrl, 200)).jobs[0].status,
+    "COMPLETED",
+  );
+  assert.deepEqual(
+    await call(
+      2,
+      "POST",
+      executionUrl("en-route"),
+      200,
+      { bookingVersion: 2 },
+      "execution-en-route",
+    ),
+    routeReceipt,
+  );
+  assert.equal(
+    (
+      await call(
+        2,
+        "POST",
+        executionUrl("en-route"),
+        409,
+        { bookingVersion: 3 },
+        "execution-en-route",
+      )
+    ).error.code,
+    "IDEMPOTENCY_CONFLICT",
+  );
+  assert.deepEqual(
+    await call(
+      0,
+      "POST",
+      "/v1/bookings",
+      201,
+      requestInput,
+      "customer-request",
+    ),
+    receipt,
+  );
+  const executionDurable = await setup.query(
+    `SELECT
+    (SELECT count(*)::int FROM ordelan.synthetic_execution_history) AS history,
+    (SELECT count(*)::int FROM ordelan.synthetic_execution_commands) AS claims,
+    (SELECT count(*)::int FROM ordelan.synthetic_dispatch_reservations) AS reservations,
+    (SELECT array_agg(sequence::int ORDER BY sequence) FROM ordelan.outbox_events WHERE aggregate_id = $1) AS sequences`,
+    [bookingId],
+  );
+  assert.deepEqual(executionDurable.rows[0], {
+    history: 5,
+    claims: 5,
+    reservations: 1,
+    sequences: [1, 2, 3, 4, 5, 6, 7],
   });
   const nextReceipt = await call(
     0,

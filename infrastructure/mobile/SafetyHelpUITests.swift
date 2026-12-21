@@ -71,11 +71,22 @@ final class SafetyHelpUITests: XCTestCase {
 
     private func closePanel(in app: XCUIApplication, backLabel: String, title: String) {
         let back = app.buttons["safety-help-back"]
-        scrollTo(in: app) { back.isHittable }
+        let trigger = app.buttons["safety-help-trigger"]
+        let heading = app.staticTexts["safety-help-panel-heading"]
+        scrollTo(in: app) { isWithinViewport(back, in: app) && back.isHittable }
+        XCTAssertTrue(isWithinViewport(back, in: app), "The Safety Help Back control must be fully visible")
         XCTAssertTrue(back.isHittable, "The Safety Help Back control must be reachable")
         XCTAssertEqual(back.label, backLabel)
-        back.tap()
-        assertLabel(title, on: app.buttons["safety-help-trigger"])
+        let center = back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.tap()
+        if !waitForLabel(title, on: trigger, timeout: 4),
+           !trigger.exists, heading.exists, heading.label == title,
+           isWithinViewport(back, in: app), back.isHittable, back.label == backLabel {
+            XCTContext.runActivity(named: "Retry the unchanged Safety Help Back control") { _ in
+                center.tap()
+            }
+        }
+        assertLabel(title, on: trigger)
         XCTAssertFalse(app.staticTexts["safety-help-language-heading"].exists)
     }
 

@@ -1,0 +1,110 @@
+import { createHash } from "node:crypto";
+import {
+  ExecutionFailure,
+  StagingExecutionPort,
+} from "./staging-execution.port.js";
+import type {
+  ExecutionCommand,
+  ExecutionInput,
+  ExecutionJob,
+  ExecutionReceipt,
+  ExecutionStatus,
+} from "./staging-execution.port.js";
+
+type Scope = Readonly<{
+  customerId: string;
+  partnerId: string;
+  slotId: string;
+}>;
+export type ExecutionClaim = Readonly<{
+  actorId: string;
+  operation: ExecutionCommand;
+  key: string;
+  hash: string;
+}>;
+export interface ExecutionTransaction {
+  claim(command: ExecutionClaim): Promise<ExecutionReceipt | null>;
+  lockJob(bookingId: string, scope: Scope): Promise<ExecutionJob | null>;
+  append(
+    command: ExecutionClaim,
+    current: ExecutionJob,
+    next: ExecutionStatus,
+  ): Promise<ExecutionReceipt>;
+}
+export interface ExecutionStore {
+  transaction<T>(work: (tx: ExecutionTransaction) => Promise<T>): Promise<T>;
+  list(scope: Scope): Promise<[] | [ExecutionJob]>;
+  read(bookingId: string, scope: Scope): Promise<ExecutionJob | null>;
+}
+const transitions: Record<
+  ExecutionCommand,
+  readonly [ExecutionStatus, ExecutionStatus]
+> = {
+  "en-route": ["ASSIGNED", "EN_ROUTE"],
+  arrive: ["EN_ROUTE", "ARRIVED"],
+  start: ["ARRIVED", "IN_PROGRESS"],
+  "submit-completion": ["IN_PROGRESS", "AWAITING_CONFIRMATION"],
+  "confirm-completion": ["AWAITING_CONFIRMATION", "COMPLETED"],
+};
+
+/** One fixture booking; no extra work, payment, cancellation or real visit policy. */
+export class IsolatedStagingExecution extends StagingExecutionPort {
+  constructor(
+    private readonly store: ExecutionStore,
+    private readonly scope: Scope,
+  ) {
+    super();
+  }
+
+  async list(partnerId: string) {
+    if (partnerId !== this.scope.partnerId)
+      throw new ExecutionFailure("FORBIDDEN");
+    return { jobs: await this.store.list(this.scope) };
+  }
+
+  async readCustomer(customerId: string, bookingId: string) {
+    if (customerId !== this.scope.customerId)
+      throw new ExecutionFailure("NOT_FOUND");
+    return this.store.read(bookingId, this.scope);
+  }
+
+  async advance(
+    actorId: string,
+    operation: ExecutionCommand,
+    input: ExecutionInput,
+  ) {
+    const requiredActor =
+      operation === "confirm-completion"
+        ? this.scope.customerId
+        : this.scope.partnerId;
+    if (actorId !== requiredActor) throw new ExecutionFailure("NOT_FOUND");
+    const [previousStatus, nextStatus] = transitions[operation];
+    return this.store.transaction(async (tx) => {
+      const command: ExecutionClaim = {
+        actorId,
+        operation,
+        key: input.key,
+        hash: createHash("sha256")
+          .update(JSON.stringify([input.bookingId, input.bookingVersion]))
+          .digest("hex"),
+      };
+      const previous = await tx.claim(command);
+      const current = await tx.lockJob(input.bookingId, this.scope);
+      // Reauthorize the object even on replay. A historical receipt is never
+      // returned to a different actor, booking or fixture.
+      if (!current) throw new ExecutionFailure("NOT_FOUND");
+      if (previous) {
+        if (previous.bookingId !== current.bookingId)
+          throw new ExecutionFailure("SERVICE_UNAVAILABLE");
+        return previous;
+      }
+      if (
+        current.status !== previousStatus ||
+        current.version !== input.bookingVersion
+      ) {
+        throw new ExecutionFailure("EXECUTION_CONFLICT");
+      }
+      return tx.append(command, current, nextStatus);
+    });
+  }
+}

@@ -22,7 +22,14 @@ import {
 } from "./safety-text";
 import type { SafetyLocale } from "./safety-text";
 
-export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
+export function SafetyHelp({
+  storage,
+  guidanceOnly = false,
+}: {
+  storage: LocaleStorage;
+  // Disposable fixture screens must not launch a real phone dialer.
+  guidanceOnly?: boolean;
+}) {
   const [isOpen, setIsOpen] = useState(false);
   const pendingFocus = useRef<"heading" | "trigger" | null>(null);
   const headingRef = useRef<HostInstance>(null);
@@ -123,23 +130,26 @@ export function SafetyHelp({ storage }: { storage: LocaleStorage }) {
       <Text accessibilityLanguage={locale} style={styles.body}>
         {t("guidance", { emergencyNumber })}
       </Text>
-      <Pressable
-        accessibilityLanguage={locale}
-        accessibilityRole="button"
-        accessibilityState={{ busy: openingDialer, disabled: openingDialer }}
-        disabled={openingDialer}
-        onPress={() => void dialer.open()}
-        style={[
-          styles.button,
-          styles.emergencyButton,
-          openingDialer && styles.pendingEmergencyButton,
-        ]}
-      >
-        <Text style={styles.emergencyButtonText}>
-          {t("dial", { emergencyNumber })}
-        </Text>
-      </Pressable>
-      {dialerState === "unavailable" && (
+      {!guidanceOnly && (
+        <Pressable
+          accessibilityLanguage={locale}
+          accessibilityRole="button"
+          testID="safety-help-dialer"
+          accessibilityState={{ busy: openingDialer, disabled: openingDialer }}
+          disabled={openingDialer}
+          onPress={() => void dialer.open()}
+          style={[
+            styles.button,
+            styles.emergencyButton,
+            openingDialer && styles.pendingEmergencyButton,
+          ]}
+        >
+          <Text style={styles.emergencyButtonText}>
+            {t("dial", { emergencyNumber })}
+          </Text>
+        </Pressable>
+      )}
+      {!guidanceOnly && dialerState === "unavailable" && (
         <Text
           accessibilityLanguage={locale}
           accessibilityRole="alert"

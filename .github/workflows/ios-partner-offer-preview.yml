@@ -36,6 +36,7 @@ jobs:
       EXPO_OFFLINE: "1"
       ORDELAN_ENABLE_SYNTHETIC_DISPATCH: "yes"
       ORDELAN_ENABLE_PARTNER_OFFER_UI: "yes"
+      ORDELAN_ENABLE_SYNTHETIC_EXECUTION: "yes"
       EXPO_NO_TELEMETRY: "1"
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
       SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
@@ -50,7 +51,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .node-version
-      - name: Install both apps and accept one synthetic offer in Partner
+      - name: Install both apps and complete one synthetic booking
         shell: bash
         run: |
           export HOMEBREW_NO_AUTO_UPDATE=1
