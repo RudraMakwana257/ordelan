@@ -41,7 +41,12 @@ def provision(fixture_path: Path, container: Path, partner: bool = False) -> Non
     values = json.loads(manifest.read_text()) if manifest.exists() else {}
     if not isinstance(values, dict):
         raise ValueError("Existing test storage is not an AsyncStorage manifest")
-    values[PARTNER_SESSION_KEY if partner else SESSION_KEY] = seed
+    session_key = PARTNER_SESSION_KEY if partner else SESSION_KEY
+    if session_key in values:
+        if values[session_key] != seed:
+            raise ValueError("Unconsumed test session belongs to another fixture")
+        return
+    values[session_key] = seed
     fd, pending = tempfile.mkstemp(dir=folder, prefix=".booking-fixture.")
     try:
         with os.fdopen(fd, "w") as output:
