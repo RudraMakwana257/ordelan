@@ -401,3 +401,45 @@ test("execution commands use the freshly read version, reject status mismatches 
   assert.deepEqual(JSON.parse(requests[2].body), { bookingVersion: 2 });
   assert.equal((await client.listJobs()).status, "EN_ROUTE");
 });
+
+for (const field of ["requestId", "message"]) {
+  test(`a whitespace-only offer conflict ${field} cannot retire the acceptance intent`, async () => {
+    const history = [];
+    const states = [];
+    let accepts = 0;
+    const api = createOfferClient(options, async (url, init) => {
+      history.push({ url, init });
+      if (init.method === "GET")
+        return globalThis.Response.json({ offers: [offer] });
+      if (++accepts === 1)
+        return globalThis.Response.json(
+          {
+            error: {
+              code: "OFFER_CONFLICT",
+              requestId: "synthetic-request",
+              message: "The offer is no longer open",
+              [field]: " \t\n",
+            },
+          },
+          { status: 409 },
+        );
+      return globalThis.Response.json(receipt);
+    });
+    const flow = createOfferFlow(api, key, (state) => states.push(state));
+    await flow.refresh();
+    await flow.submit();
+    assert.deepEqual(states.at(-1), { kind: "uncertain", offer });
+    await flow.refresh();
+    assert.equal(history.length, 2, "Ambiguity cannot reopen the inbox");
+    await flow.submit();
+    assert.deepEqual(states.at(-1), { kind: "accepted", offer, receipt });
+    assert.equal(history.length, 3);
+    const [first, retry] = history.slice(1);
+    assert.equal(retry.url, first.url);
+    assert.equal(retry.init.body, first.init.body);
+    assert.equal(
+      retry.init.headers["Idempotency-Key"],
+      first.init.headers["Idempotency-Key"],
+    );
+  });
+}

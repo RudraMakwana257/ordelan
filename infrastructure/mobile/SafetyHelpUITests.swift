@@ -34,7 +34,15 @@ final class SafetyHelpUITests: XCTestCase {
     private func waitForLabel(
         _ expected: String, on element: XCUIElement, timeout: TimeInterval
     ) -> Bool {
-        let predicate = NSPredicate(format: "exists == true AND label == %@", expected)
+        return waitForOneOfLabels([expected], on: element, timeout: timeout)
+    }
+
+    private func waitForOneOfLabels(
+        _ expected: [String], on element: XCUIElement, timeout: TimeInterval
+    ) -> Bool {
+        let predicate = NSCompoundPredicate(orPredicateWithSubpredicates: expected.map {
+            NSPredicate(format: "exists == true AND label == %@", $0)
+        })
         let labelChange = XCTNSPredicateExpectation(predicate: predicate, object: element)
         return XCTWaiter.wait(for: [labelChange], timeout: timeout) == .completed
     }
@@ -50,23 +58,34 @@ final class SafetyHelpUITests: XCTestCase {
     }
 
     private func openPanel(in app: XCUIApplication, title: String) {
+        openPanel(in: app, titles: [title])
+    }
+
+    private func openPanel(in app: XCUIApplication, titles: [String]) {
         let trigger = app.buttons["safety-help-trigger"]
-        assertLabel(title, on: trigger, timeout: 15)
+        guard waitForOneOfLabels(titles, on: trigger, timeout: 15) ||
+            (trigger.exists && titles.contains(trigger.label)) else {
+            XCTFail("Expected one of the supported Safety Help trigger titles: \(titles)")
+            return
+        }
         scrollTo(in: app) { isWithinViewport(trigger, in: app) && trigger.isHittable }
         XCTAssertTrue(isWithinViewport(trigger, in: app), "The Safety Help trigger must be fully visible")
         XCTAssertTrue(trigger.isHittable, "The Safety Help trigger must be reachable")
         let heading = app.staticTexts["safety-help-panel-heading"]
         let center = trigger.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         center.tap()
-        if waitForLabel(title, on: heading, timeout: 4) { return }
-        // A scroll or a busy simulator can consume a tap. Only retry while
-        // the same trigger is reachable and the panel is still closed.
-        if !heading.exists, isWithinViewport(trigger, in: app), trigger.isHittable, trigger.label == title {
+        if waitForOneOfLabels(titles, on: heading, timeout: 4) { return }
+        // Only retry while the panel is still closed and the same trigger
+        // remains reachable with an allowed title (locale restore may finish).
+        if !heading.exists, isWithinViewport(trigger, in: app), trigger.isHittable,
+           titles.contains(trigger.label) {
             XCTContext.runActivity(named: "Retry the unchanged Safety Help trigger") { _ in
                 center.tap()
             }
         }
-        assertLabel(title, on: heading)
+        guard !waitForOneOfLabels(titles, on: heading, timeout: 10) else { return }
+        let observed = heading.exists ? heading.label : "missing element"
+        XCTAssertTrue(titles.contains(observed), "Expected Safety Help heading in \(titles), got \(observed)")
     }
 
     private func closePanel(in app: XCUIApplication, backLabel: String, title: String) {
@@ -176,15 +195,9 @@ final class SafetyHelpUITests: XCTestCase {
             XCTFail("The Safety Help trigger must be reachable at maximum text size")
             return
         }
-        let supportedTitle = NSPredicate(
-            format: "exists == true AND (label == %@ OR label == %@)", englishTitle, hindiTitle
-        )
-        let initialTitle = XCTNSPredicateExpectation(predicate: supportedTitle, object: trigger)
-        guard XCTWaiter.wait(for: [initialTitle], timeout: 15) == .completed else {
-            XCTFail("Expected the English or Hindi Safety Help trigger before opening")
-            return
-        }
-        openPanel(in: app, title: trigger.label)
+        // Keep both supported titles valid through the actual panel open.
+        // A late locale restoration can change the label after the first read.
+        openPanel(in: app, titles: [englishTitle, hindiTitle])
         let heading = app.staticTexts["safety-help-panel-heading"]
         if heading.label != hindiTitle { selectHindi(in: app) }
 
