@@ -16,6 +16,33 @@ export function isExecutionStatus(value: unknown): value is ExecutionStatus {
     Object.prototype.hasOwnProperty.call(executionVersions, value)
   );
 }
+// This is an ordinal step of the verified synthetic lifecycle, not elapsed
+// time, work percentage, or an estimate of any real appointment.
+export const executionOrder = [
+  "ASSIGNED",
+  "EN_ROUTE",
+  "ARRIVED",
+  "IN_PROGRESS",
+  "AWAITING_CONFIRMATION",
+  "COMPLETED",
+] as const satisfies readonly ExecutionStatus[];
+
+export function executionStage(
+  status: ExecutionStatus,
+  locale: CatalogueLocale,
+) {
+  const total = executionOrder.length;
+  const step = executionOrder.indexOf(status) + 1;
+  const labels: Record<CatalogueLocale, string> = {
+    en: `Step ${step} of ${total}`,
+    hi: `चरण ${step} / ${total}`,
+    gu: `પગલું ${step} / ${total}`,
+    "hi-Latn": `Step ${step} / ${total}`,
+    "gu-Latn": `Paglu ${step} / ${total}`,
+  };
+  return { step, total, label: labels[locale] };
+}
+
 export function executionKey(id: string, version: number) {
   // Exact same command/booking/version gets the same scoped key after a retry.
   return `execution-${id}-${version}`;
