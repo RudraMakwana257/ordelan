@@ -36,7 +36,11 @@ class ProvisionSessionTests(unittest.TestCase):
 
                 provisioner["provision"](fixture, container, partner)
                 initial_manifest = manifest.read_bytes()
+                before_retry = manifest.stat()
                 provisioner["provision"](fixture, container, partner)
+                after_retry = manifest.stat()
+                self.assertEqual(after_retry.st_ino, before_retry.st_ino)
+                self.assertEqual(after_retry.st_mtime_ns, before_retry.st_mtime_ns)
                 self.assertEqual(manifest.read_bytes(), initial_manifest)
 
                 session["bearer"] = "synthetic.next.session"
