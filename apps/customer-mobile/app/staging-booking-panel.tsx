@@ -1,5 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { getCatalogueTranslation } from "@ordelan/ui-mobile/catalogue-copy";
+import { executionCopy } from "@ordelan/ui-mobile/execution-preview";
+import type { ExecutionStatus } from "@ordelan/ui-mobile/execution-preview";
 import type { CatalogueLocale } from "@ordelan/ui-mobile/catalogue-copy";
 import { formatStagingPrice } from "./staging-booking-price";
 import type { BookingFlow } from "./staging-booking-flow";
@@ -19,10 +21,15 @@ type Quote = VisitView & {
   readonly expiresAt: string;
 };
 type Booking = VisitView & {
-  readonly status: "REQUESTED" | "ASSIGNED";
+  readonly status: "REQUESTED" | ExecutionStatus;
   readonly confirmationDeadline: string;
 };
-type PanelAction = "load-quote" | "send" | "retry-send" | "reopen";
+type PanelAction =
+  | "load-quote"
+  | "send"
+  | "retry-send"
+  | "reopen"
+  | "confirm-completion";
 
 const presentationLocale: Record<CatalogueLocale, string> = {
   en: "en-IN",
@@ -37,26 +44,33 @@ export function StagingBookingPanel({
   flow,
   onAction,
   hasReceipt,
+  executionEnabled = false,
 }: {
   locale: CatalogueLocale;
   hasReceipt: boolean;
+  executionEnabled?: boolean;
   flow: BookingFlow<Quote, Booking>;
   onAction: (type: PanelAction) => void;
 }) {
   const t = getCatalogueTranslation(locale);
+  const execution = executionCopy[locale];
   const formatLocale = presentationLocale[locale];
-  const lastRequested =
+  const lastVerified =
     flow.phase === "reopening" || flow.phase === "read-unavailable"
-      ? flow.lastRequested
+      ? flow.lastVerified
       : undefined;
   const pendingRequest =
-    flow.phase === "requested" ? flow.booking : lastRequested;
+    flow.phase === "requested"
+      ? flow.booking
+      : lastVerified?.status === "REQUESTED"
+        ? lastVerified
+        : undefined;
   const visit =
     flow.phase === "review"
       ? flow.quote
       : flow.phase === "confirmed"
         ? flow.booking
-        : pendingRequest;
+        : (pendingRequest ?? lastVerified);
   const bookingId =
     "booking" in flow
       ? flow.booking.id
@@ -73,8 +87,12 @@ export function StagingBookingPanel({
       : flow.phase === "requested"
         ? t("requested")
         : flow.phase === "confirmed"
-          ? t("testVisitConfirmed")
-          : lastRequested
+          ? executionEnabled &&
+            flow.booking.status !== "REQUESTED" &&
+            flow.booking.status !== "ASSIGNED"
+            ? execution.states[flow.booking.status]
+            : t("testVisitConfirmed")
+          : lastVerified
             ? t("lastKnownRequest")
             : t("bookingHeading");
 
@@ -90,12 +108,22 @@ export function StagingBookingPanel({
     reopening: t("reopeningRequest"),
     "read-unavailable": t("readUnavailable"),
     requested: t("notConfirmed"),
-    confirmed: t("testConfirmationOnly"),
+    confirmed:
+      executionEnabled &&
+      flow.phase === "confirmed" &&
+      flow.booking.status !== "ASSIGNED"
+        ? execution.testOnly
+        : t("testConfirmationOnly"),
   }[flow.phase];
 
-  const action: [PanelAction, string] | undefined =
-    waiting || flow.phase === "confirmed"
-      ? undefined
+  const action: [PanelAction, string] | undefined = waiting
+    ? undefined
+    : flow.phase === "confirmed"
+      ? executionEnabled
+        ? flow.booking.status === "AWAITING_CONFIRMATION"
+          ? ["confirm-completion", execution.confirm]
+          : ["reopen", execution.refresh]
+        : undefined
       : flow.phase === "review"
         ? ["send", t("sendRequest")]
         : flow.phase === "send-uncertain"
@@ -170,6 +198,12 @@ export function StagingBookingPanel({
             </>
           )}
           {bookingId && detail(t("bookingId"), bookingId, true)}
+          {lastVerified &&
+            lastVerified.status !== "REQUESTED" &&
+            detail(
+              execution.lastVerifiedStatus,
+              execution.states[lastVerified.status],
+            )}
           {pendingRequest &&
             detail(
               t("confirmBy"),

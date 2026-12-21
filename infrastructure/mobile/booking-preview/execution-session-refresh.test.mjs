@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import {
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { createExecutionSessionRefresher } from "./execution-session-refresh.mjs";
+
+test("private phase renewal is bounded, ordered, non-overwriting and cleans up", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ordelan-session-"));
+  let sequence = 0;
+  let release;
+  const blocker = new Promise((resolve) => {
+    release = resolve;
+  });
+  const refresh = createExecutionSessionRefresher(root, async (role) => {
+    if (!sequence) await blocker;
+    return { role, bearer: `synthetic-${++sequence}` };
+  });
+  try {
+    const first = refresh.issueNext();
+    assert.throws(() => refresh.issueNext(), /Unexpected/);
+    assert.deepEqual(await readdir(root), []);
+    release();
+    await first;
+    for (let i = 0; i < 2; i++) await refresh.issueNext();
+    const files = [
+      ["partner-execution", "partner", 1],
+      ["customer-confirmation", "customer", 2],
+      ["customer-final-read", "customer", 3],
+    ];
+    for (const [phase, role, n] of files) {
+      const path = join(root, phase + "-session.json");
+      assert.equal((await stat(path)).mode & 0o777, 0o600);
+      assert.deepEqual(JSON.parse(await readFile(path, "utf8")), {
+        role,
+        bearer: `synthetic-${n}`,
+      });
+    }
+    assert.throws(() => refresh.issueNext(), /Unexpected/);
+    await refresh.dispose();
+    assert.deepEqual(await readdir(root), []);
+    assert.throws(() => refresh.issueNext(), /Unexpected/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a pre-existing phase file is never replaced", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ordelan-session-"));
+  const path = join(root, "partner-execution-session.json");
+  await writeFile(path, "previous", { mode: 0o600 });
+  const refresh = createExecutionSessionRefresher(root, async () => ({
+    bearer: "never published",
+  }));
+  try {
+    await assert.rejects(refresh.issueNext(), { code: "EEXIST" });
+    assert.equal(await readFile(path, "utf8"), "previous");
+    await refresh.dispose();
+    assert.equal(await readFile(path, "utf8"), "previous");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a visible credential acknowledges the phase even if its temporary cleanup is delayed", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ordelan-session-"));
+  let releaseCleanup;
+  let sawCleanup;
+  const cleanupGate = new Promise((resolve) => {
+    releaseCleanup = resolve;
+  });
+  const cleanupStarted = new Promise((resolve) => {
+    sawCleanup = resolve;
+  });
+  const roles = [];
+  let removals = 0;
+  const finalRemovals = [];
+  const refresh = createExecutionSessionRefresher(
+    root,
+    async (role) => {
+      roles.push(role);
+      return { role, bearer: `synthetic-${roles.length}` };
+    },
+    {
+      async removeTemporary(path) {
+        if (++removals === 1) {
+          sawCleanup();
+          await cleanupGate;
+        }
+        await unlink(path);
+      },
+      async removeFinal(path) {
+        // Record entry synchronously, before performing any asynchronous IO.
+        finalRemovals.push(path);
+        await unlink(path);
+      },
+    },
+  );
+  try {
+    const first = refresh.issueNext();
+    await cleanupStarted;
+    const firstFile = join(root, "partner-execution-session.json");
+    assert.equal(
+      JSON.parse(await readFile(firstFile, "utf8")).bearer,
+      "synthetic-1",
+    );
+    // The private runner can already see the first acknowledgment and finish
+    // its native phase while that file's temporary cleanup is still pending.
+    await refresh.issueNext();
+    await refresh.issueNext();
+    assert.deepEqual(roles, ["partner", "customer", "customer"]);
+    assert.throws(() => refresh.issueNext(), /Unexpected/);
+    const disposal = refresh.dispose();
+    // Without the pending-operation wait, removeFinal is invoked before
+    // dispose returns its promise. Asserting entry, not completion, is decisive.
+    assert.deepEqual(finalRemovals, []);
+    releaseCleanup();
+    await first;
+    await disposal;
+    assert.equal(finalRemovals.length, 3);
+    assert.deepEqual(await readdir(root), []);
+  } finally {
+    releaseCleanup();
+    await rm(root, { recursive: true, force: true });
+  }
+});

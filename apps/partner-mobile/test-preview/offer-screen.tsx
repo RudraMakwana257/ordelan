@@ -10,6 +10,8 @@ import {
 } from "react-native";
 import { offerCopy } from "./offer-copy";
 import type { OfferLocale } from "./offer-copy";
+import { ExecutionPartnerPanel } from "./execution-panel";
+import type { PartnerExecutionClient } from "./offer-client";
 import type { OfferClient } from "./offer-client";
 import { createOfferFlow } from "./offer-flow";
 import type { OfferState } from "./offer-flow";
@@ -88,13 +90,18 @@ function localTime(value: string, locale: OfferLocale) {
   return time.format(new Date(value)) + " IST";
 }
 
-export type FixtureSession = { client: OfferClient; key: string };
+export type FixtureSession = {
+  client: OfferClient;
+  key: string;
+  execution?: PartnerExecutionClient;
+};
 
 export function OfferScreen({
   readFixture,
 }: {
   readFixture: () => Promise<FixtureSession>;
 }) {
+  const [execution, setExecution] = useState<PartnerExecutionClient>();
   const [state, setState] = useState<OfferState>({ kind: "loading" });
   const [locale, setLocale] = useState<OfferLocale>("en");
   const flow = useRef<ReturnType<typeof createOfferFlow> | null>(null);
@@ -104,6 +111,7 @@ export function OfferScreen({
       try {
         const session = await readFixture();
         if (!active) return;
+        setExecution(session.execution);
         flow.current = createOfferFlow(session.client, session.key, setState);
         await flow.current.refresh();
       } catch {
@@ -281,6 +289,15 @@ export function OfferScreen({
               : refresh}
           </Text>
         </Pressable>
+      ) : null}
+      {execution && (state.kind === "accepted" || state.kind === "empty") ? (
+        <ExecutionPartnerPanel
+          client={execution}
+          locale={locale}
+          expectedBookingId={
+            state.kind === "accepted" ? state.receipt.bookingId : undefined
+          }
+        />
       ) : null}
       <Text accessibilityLanguage={locale} style={styles.subtle}>
         {testNotice[locale]}

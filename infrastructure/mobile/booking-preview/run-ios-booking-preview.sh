@@ -16,6 +16,7 @@ test ! -e apps/customer-mobile/app/native-booking-bootstrap.local.ts
 test ! -e apps/api/scripts/isolated-booking-host.mjs
 d=$(mktemp -d "$RUNNER_TEMP/ordelan-booking.XXXXXXXX")
 root=$PWD
+source "$SUPPORT_DIR/fixture-host-shutdown.sh"
 device=
 metro=
 host=
@@ -24,9 +25,14 @@ fixture_mode=--disposable-simulator-fixture
 if [[ "${ORDELAN_ENABLE_SYNTHETIC_DISPATCH:-}" = yes ]]; then
   fixture_mode=--disposable-simulator-dispatch-fixture
 fi
+if [[ "${ORDELAN_ENABLE_SYNTHETIC_EXECUTION:-}" = yes ]]; then
+  test "$fixture_mode" = --disposable-simulator-dispatch-fixture
+  test "${ORDELAN_ENABLE_PARTNER_OFFER_UI:-}" = yes
+  fixture_mode=--disposable-simulator-execution-fixture
+fi
 partner_ui=false
 if [[ "${ORDELAN_ENABLE_PARTNER_OFFER_UI:-}" = yes ]]; then
-  test "$fixture_mode" = --disposable-simulator-dispatch-fixture
+  test "$fixture_mode" != --disposable-simulator-fixture
   partner_ui=true
   source "$SUPPORT_DIR/native-partner-runner.sh"
 fi
@@ -50,7 +56,10 @@ SQL
 cleanup() {
   local status=$?
   trap - EXIT
-  if [[ -n "$host" ]]; then kill "$host" 2>/dev/null || true; wait "$host" 2>/dev/null || true; fi
+  if [[ -n "$host" ]] && ! stop_fixture_host "$host"; then
+    printf '%s\n' 'Disposable fixture host did not shut down cleanly.' >&2
+    if [[ "$status" -eq 0 ]]; then status=1; fi
+  fi
   if [[ -n "$metro" ]]; then kill "$metro" 2>/dev/null || true; wait "$metro" 2>/dev/null || true; fi
   if [[ -n "$device" ]]; then xcrun simctl shutdown "$device" 2>/dev/null || true; xcrun simctl delete "$device" || true; fi
   if [[ "$status" -ne 0 && "$fixture_db_ready" = true ]]; then
@@ -72,9 +81,9 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
-node --test "$SUPPORT_DIR/native-booking-bootstrap.test.mjs"
+node --test "$SUPPORT_DIR"/{native-booking-bootstrap,fixture-host-shutdown}.test.mjs
 if [[ "$partner_ui" = true ]]; then
-  node --test "$SUPPORT_DIR"/{founder-queue-client,founder-queue-preview,native-partner-offer}.test.mjs
+  node --test "$SUPPORT_DIR"/{founder-queue-client,founder-queue-preview,native-partner-offer,execution-session-refresh}.test.mjs
 fi
 cp apps/customer-mobile/package.json "$d/app-package.json"
 cp "$SUPPORT_DIR/isolated-booking-host.mjs" apps/api/scripts/
@@ -167,7 +176,7 @@ CREATE SCHEMA ordelan_meta AUTHORIZATION ordelan_migrator;
 REVOKE ALL ON SCHEMA ordelan, ordelan_meta FROM PUBLIC;
 GRANT USAGE ON SCHEMA ordelan TO ordelan_runtime;
 SQL
-if [[ "$fixture_mode" = --disposable-simulator-dispatch-fixture ]]; then
+if [[ "$fixture_mode" != --disposable-simulator-fixture ]]; then
   "$PG_BIN/psql" -X -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION btree_gist' >/dev/null
 fi
 export DATABASE_MIGRATION_URL="postgresql://ordelan_migrator:synthetic-migrate@127.0.0.1:$PGPORT/ordelan_local"
@@ -196,7 +205,19 @@ printf '%s\n' 'Disposable runner verified host-side loopback HTTPS.'
 provision() {
   local container
   container=$(xcrun simctl get_app_container "$device" "$bundle" data)
-  python3 "$SUPPORT_DIR/provision-ios-simulator-booking.py" "$d/simulator-session.json" "$container"
+  python3 "$SUPPORT_DIR/provision-ios-simulator-booking.py" "${1:-$d/simulator-session.json}" "$container"
+}
+refresh_execution_session() {
+  local session="$d/$1-session.json"
+  test "$fixture_mode" = --disposable-simulator-execution-fixture
+  test ! -e "$session"
+  kill -USR2 "$host"
+  for _ in $(seq 1 100); do
+    [[ ! -f "$session" ]] || break
+    kill -0 "$host"
+    sleep .1
+  done
+  test -f "$session"
 }
 phase() {
   local method=$1
@@ -247,7 +268,7 @@ phase testRelaunchRecoversThePendingRequestAndReopensSameID
 test "$(unique_booking_id)" = "$original_id"
 printf 'Installed Customer quote, committed response loss, relaunch, same-ID replay and status passed at %s\n' "$SOURCE_SHA"
 
-if [[ "$fixture_mode" = --disposable-simulator-dispatch-fixture ]]; then
+if [[ "$fixture_mode" != --disposable-simulator-fixture ]]; then
   if [[ "$partner_ui" = true ]]; then
     run_native_partner "$original_id"
   else
@@ -273,4 +294,27 @@ SQL
     NODE_EXTRA_CA_CERTS="$d/ca.pem" node "$SUPPORT_DIR/native-partner-offer.mjs" verify-queue \
       "$d/dispatch-operator-session.json" "$d/simulator-session.json" "$original_id"
   fi
+fi
+
+if [[ "$fixture_mode" = --disposable-simulator-execution-fixture ]]; then
+  refresh_execution_session partner-execution
+  run_native_partner_execution "$d/partner-execution-session.json"
+  refresh_execution_session customer-confirmation
+  provision "$d/customer-confirmation-session.json"
+  phase testRelaunchConfirmsCompletedTestVisit
+  refresh_execution_session customer-final-read
+  provision "$d/customer-final-read-session.json"
+  phase testRelaunchShowsCompletedTestVisit
+  finished_id=$("$PG_BIN/psql" -X -At -v ON_ERROR_STOP=1 <<'SQL'
+SELECT h.booking_id FROM ordelan.synthetic_execution_history h
+WHERE h.version = 7 AND h.status = 'COMPLETED'
+  AND (SELECT count(*) FROM ordelan.synthetic_execution_history) = 5
+  AND (SELECT count(*) FROM ordelan.synthetic_execution_commands) = 5
+  AND (SELECT count(*) FROM ordelan.synthetic_dispatch_reservations) = 1
+  AND (SELECT count(*) FROM ordelan.staging_requested_bookings) = 1
+  AND (SELECT array_agg(sequence::int ORDER BY sequence) FROM ordelan.outbox_events WHERE aggregate_id = h.booking_id) = ARRAY[1,2,3,4,5,6,7];
+SQL
+  )
+  test "$finished_id" = "$original_id"
+  printf 'Installed Partner execution and Customer completion/relaunch retained the original synthetic booking at %s\n' "$SOURCE_SHA"
 fi

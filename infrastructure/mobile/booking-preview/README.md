@@ -76,3 +76,30 @@ evidence; the installed Partner run above is iOS simulator evidence only.
 Linux checks that do not require Xcode:
 `node --test apps/partner-mobile/test-preview/*.test.mjs` and
 `pnpm --filter @ordelan/partner-mobile exec tsc --project tsconfig.test-preview.json`.
+
+### Opt-in synthetic execution and Customer completion
+
+With the existing dispatch and Partner UI flags, the disposable runner additionally
+accepts `ORDELAN_ENABLE_SYNTHETIC_EXECUTION=yes`. Only this mode creates the
+execution tables and registers the five explicit execution commands, scoped to
+the same original synthetic booking and assigned Partner. The signed Partner
+can mark en route, arrived, work started, and request completion; only the signed
+owning Customer can confirm completion. Each transition checks the expected
+booking version, reauthorizes the actor, persists an immutable history entry and
+outbox event, and returns the same receipt on a same-key retry. A fresh owner
+read, not a tap or mutation receipt, tells the Customer the current state.
+The fixture retains its original request receipt and reservation. It does not
+implement real visit timing rules, cancellation, extra work, payments, support
+intake, or public deployment. The UI copy is draft in all five locales.
+
+The combined simulator workflow explicitly provisions a newly signed disposable
+Partner session after verifying assignment, exercises the four Partner actions,
+then uses independently renewed Customer sessions to confirm and reopen completion.
+Each of the three handoff stages receives its own 20-minute credential for the same
+fixture actor through private, bounded runner-to-host signalling, with no network
+refresh route and no change to the booking, recovery scope or database. A failed
+run is still discard-only. Its database
+assertion requires the original booking ID, exactly five execution history entries
+and seven ordered aggregate events. The test uses no real visits, physical phone
+or provider account. Do not interpret fixture completion as real payment or field
+readiness.
