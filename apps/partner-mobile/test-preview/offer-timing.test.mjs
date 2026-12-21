@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { offerCopy } from "./offer-copy.ts";
-import { getOfferTiming } from "./offer-timing.ts";
+import {
+  formatTestVisitTime,
+  getExecutionVisitDetails,
+  getOfferTiming,
+} from "./offer-timing.ts";
 
 const offer = { expiresAt: "2026-12-19T04:30:00Z" };
 const receipt = { acceptedAt: "2026-12-18T23:45:00Z" };
@@ -33,5 +37,39 @@ test("a verified acceptance uses the receipt timestamp and a localized label", (
         timestamp: receipt.acceptedAt,
       },
     );
+  }
+});
+
+test("resumed jobs preserve the same localized service and IST visit window", () => {
+  const visit = {
+    startAt: "2030-01-02T18:20:00Z",
+    endAt: "2030-01-02T18:50:00Z",
+  };
+  for (const locale of Object.keys(offerCopy)) {
+    const tag = locale.endsWith("-Latn") ? "en-IN" : locale + "-IN";
+    const expected = new Intl.DateTimeFormat(tag, {
+      timeZone: "Asia/Kolkata",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    const details = getExecutionVisitDetails(visit, locale);
+    assert.deepEqual(details, {
+      service: offerCopy[locale][0][3],
+      visitLabel: offerCopy[locale][0][4],
+      start: expected.format(new Date(visit.startAt)) + " IST",
+      end: expected.format(new Date(visit.endAt)) + " IST",
+    });
+    assert.notEqual(details.start, details.end);
+    assert.equal(details.start, formatTestVisitTime(visit.startAt, locale));
+    assert.equal(details.end, formatTestVisitTime(visit.endAt, locale));
+    const formatted = [visit.startAt, visit.endAt].map(
+      (time) =>
+        expected
+          .formatToParts(new Date(time))
+          .find(({ type }) => type === "day").value,
+    );
+    assert.notEqual(formatted[0], formatted[1], "IST date must cross midnight");
   }
 });

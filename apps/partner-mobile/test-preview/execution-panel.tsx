@@ -8,6 +8,7 @@ import { getCatalogueTranslation } from "@ordelan/ui-mobile/catalogue-copy";
 import type { CatalogueLocale } from "@ordelan/ui-mobile/catalogue-copy";
 import type { PartnerExecutionClient } from "./offer-client";
 import { createExecutionFlow } from "./execution-flow";
+import { getExecutionVisitDetails } from "./offer-timing";
 import type { ExecutionState } from "./execution-flow";
 
 /** A fresh signed job read, not the offer receipt, controls the next action. */
@@ -39,6 +40,9 @@ export function ExecutionPartnerPanel({
       : undefined;
   const visibleJob = readyJob ?? lastVerified;
   const action = readyJob ? partnerAction(readyJob.status) : undefined;
+  const visit = visibleJob
+    ? getExecutionVisitDetails(visibleJob, locale)
+    : undefined;
   const t = getCatalogueTranslation(locale);
   return (
     <View style={styles.card}>
@@ -66,19 +70,43 @@ export function ExecutionPartnerPanel({
               {copy.lastVerifiedStatus}: {copy.states[lastVerified.status]}
             </Text>
           ) : null}
-          {!expectedBookingId ? (
-            <>
+          {!expectedBookingId && visit ? (
+            <View style={styles.visitDetails}>
+              <Text
+                accessibilityLanguage={locale}
+                style={styles.service}
+                testID="partner-test-execution-service"
+              >
+                {visit.service}
+              </Text>
+              <Text accessibilityLanguage={locale} style={styles.note}>
+                {visit.visitLabel}
+              </Text>
+              <Text
+                accessibilityLanguage={locale}
+                style={styles.detail}
+                testID="partner-test-execution-start-time"
+              >
+                {visit.start}
+              </Text>
+              <Text
+                accessibilityLanguage={locale}
+                style={styles.detail}
+                testID="partner-test-execution-end-time"
+              >
+                {visit.end}
+              </Text>
               <Text accessibilityLanguage={locale} style={styles.note}>
                 {t("bookingId")}
               </Text>
               <Text
                 selectable
-                style={styles.status}
+                style={styles.detail}
                 testID="partner-test-execution-booking-id"
               >
                 {visibleJob.bookingId}
               </Text>
-            </>
+            </View>
           ) : null}
           {action && readyJob ? (
             <Pressable
@@ -122,6 +150,14 @@ const styles = StyleSheet.create({
   heading: { color: "#163328", fontSize: 21, fontWeight: "700" },
   status: { color: "#163328", fontSize: 17, fontWeight: "600" },
   note: { color: "#495c51", fontSize: 15 },
+  visitDetails: {
+    backgroundColor: "#f0f3eb",
+    borderRadius: 12,
+    padding: 12,
+    gap: 5,
+  },
+  service: { color: "#163328", fontSize: 20, fontWeight: "700" },
+  detail: { color: "#163328", fontSize: 16, fontWeight: "600" },
   primary: {
     minHeight: 48,
     backgroundColor: "#184132",

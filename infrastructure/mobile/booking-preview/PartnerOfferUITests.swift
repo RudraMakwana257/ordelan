@@ -82,6 +82,18 @@ final class PartnerOfferUITests: XCTestCase {
         XCTAssertTrue(reference.waitForExistence(timeout: 15))
         let id = reference.label
         XCTAssertNotNil(UUID(uuidString: id))
+        let service = app.staticTexts["partner-test-execution-service"]
+        let startTime = app.staticTexts["partner-test-execution-start-time"]
+        let endTime = app.staticTexts["partner-test-execution-end-time"]
+        XCTAssertTrue(service.waitForExistence(timeout: 5))
+        XCTAssertEqual(service.label, "Cabinet hinge repair")
+        XCTAssertTrue(startTime.exists)
+        XCTAssertTrue(endTime.exists)
+        let originalStart = startTime.label
+        let originalEnd = endTime.label
+        XCTAssertTrue(originalStart.hasSuffix(" IST"))
+        XCTAssertTrue(originalEnd.hasSuffix(" IST"))
+        XCTAssertNotEqual(originalStart, originalEnd)
         let steps = [
             ("en-route", "Mark en route (test)", "Partner on the way (test)"),
             ("arrive", "Mark arrived (test)", "Partner arrived (test)"),
@@ -100,6 +112,9 @@ final class PartnerOfferUITests: XCTestCase {
             button.tap()
             XCTAssertTrue(waitForTitle(expected, on: status, timeout: 25))
             XCTAssertEqual(reference.label, id)
+            XCTAssertEqual(service.label, "Cabinet hinge repair")
+            XCTAssertEqual(startTime.label, originalStart)
+            XCTAssertEqual(endTime.label, originalEnd)
         }
         XCTAssertFalse(app.buttons["partner-test-execution-confirm-completion"].exists)
         app.terminate()
