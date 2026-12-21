@@ -74,11 +74,18 @@ export function createExecutionSessionRefresher(
     async dispose() {
       closed = true;
       await Promise.allSettled([...pending]);
-      const results = await Promise.allSettled([
-        ...written.map((path) => removeFinal(path)),
-        ...pendingTemporaryRemovals.map((path) => removeTemporary(path)),
+      const [published, temporary] = await Promise.all([
+        Promise.allSettled(written.map((path) => removeFinal(path))),
+        Promise.allSettled(
+          pendingTemporaryRemovals.map((path) => removeTemporary(path)),
+        ),
       ]);
-      const errors = results
+      // Let the host finish its other cleanup if only temporary files remain.
+      if (temporary.some((result) => result.status === "rejected"))
+        globalThis.console.warn(
+          "Could not remove a disposable execution session temporary file at shutdown.",
+        );
+      const errors = published
         .filter((result) => result.status === "rejected")
         .map((result) => result.reason);
       if (errors.length)

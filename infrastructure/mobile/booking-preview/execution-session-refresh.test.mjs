@@ -165,9 +165,10 @@ test("shutdown retries a temporary removal without delaying the next phase", asy
   }
 });
 
-test("a persistent temporary removal failure still cleans the published file", async () => {
+test("a persistent temporary removal failure lets host cleanup continue", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "ordelan-session-"));
   const failure = new Error("Synthetic persistent removal failure");
+  const warnings = t.mock.method(globalThis.console, "warn", () => {});
   const refresh = createExecutionSessionRefresher(
     root,
     async () => ({ bearer: "synthetic-partner" }),
@@ -179,10 +180,19 @@ test("a persistent temporary removal failure still cleans the published file", a
   );
   try {
     await refresh.issueNext();
-    await assert.rejects(refresh.dispose(), { errors: [failure] });
+    await refresh.dispose();
     await assert.rejects(stat(join(root, "partner-execution-session.json")), {
       code: "ENOENT",
     });
+    assert.deepEqual(
+      warnings.mock.calls.map((call) => call.arguments),
+      [
+        ["Could not remove a disposable execution session temporary file."],
+        [
+          "Could not remove a disposable execution session temporary file at shutdown.",
+        ],
+      ],
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
