@@ -63,6 +63,14 @@ export function createExecutionFlow(
         const job = await client.listJobs();
         if (expectedBookingId && job?.bookingId !== expectedBookingId)
           throw new Error("Unexpected test job");
+        if (
+          job &&
+          lastVerified?.bookingId === job.bookingId &&
+          job.version < lastVerified.version
+        ) {
+          apply({ kind: "unavailable", lastVerified });
+          return;
+        }
         apply(job ? { kind: "ready", job } : { kind: "empty" });
       } catch (error) {
         apply({
