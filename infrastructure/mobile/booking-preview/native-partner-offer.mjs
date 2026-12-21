@@ -107,12 +107,24 @@ if (phase === "verify-queue") {
       "Signed founder queue offered the same pending test booking.",
     );
     const inbox = await call(operator.partner, "/v1/partners/me/offers", 200);
-    assert.equal(inbox.offers.length, 1);
-    assert.equal(inbox.offers[0].id, created.offerId);
-    assert.equal(
-      inbox.offers[0].bookingId,
-      bookingId,
+    assert.ok(Array.isArray(inbox?.offers) && inbox.offers.length === 1);
+    const [offer] = inbox.offers;
+    assert.ok(
+      offer?.id === created.offerId,
+      "Partner inbox offer did not match",
+    );
+    assert.ok(
+      offer.bookingId === bookingId,
       "Partner inbox booking did not match the prepared request",
+    );
+    assert.ok(
+      offer.status === "OPEN" &&
+        offer.version === 1 &&
+        offer.serviceId === customer.fixture.serviceId &&
+        offer.expiresAt === request.confirmationDeadline &&
+        offer.startAt === request.startAt &&
+        offer.endAt === request.endAt,
+      "Partner inbox details did not match the prepared offer",
     );
     await provisionSession(output, {
       origin: origin.origin,
