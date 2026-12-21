@@ -386,3 +386,52 @@ test("a stalled send body times out ambiguously and can be retried with the same
   t.mock.timers.tick(12_000);
   assert.equal(calls[1].signal.aborted, false);
 });
+
+test("execution status is opt-in and confirmation retries use the same booking version and key", async () => {
+  const pending = { ...booking, version: 6, status: "AWAITING_CONFIRMATION" };
+  const completed = { ...booking, version: 7, status: "COMPLETED" };
+  const wrongStatus = { ...pending, version: 5 };
+  const requests = [];
+  const replies = [
+    wrongStatus,
+    pending,
+    new Error("lost response"),
+    { bookingId, version: 7, status: "COMPLETED" },
+    completed,
+  ];
+  const client = createStagingBookingClient({
+    origin,
+    executionEnabled: true,
+    getAccessToken: async () => token,
+    async fetchRequest(url, init) {
+      requests.push({ url, ...init });
+      const body = replies.shift();
+      if (body instanceof Error) throw body;
+      return globalThis.Response.json(body);
+    },
+  });
+  await assert.rejects(client.read(bookingId), /Invalid test booking status/);
+  assert.deepEqual(await client.read(bookingId), pending);
+  await assert.rejects(
+    client.confirmCompletion({ ...pending, status: "IN_PROGRESS" }),
+    /Invalid test completion intent/,
+  );
+  await assert.rejects(client.confirmCompletion(pending), /lost response/);
+  await client.confirmCompletion(pending);
+  assert.equal(
+    requests[2].headers["Idempotency-Key"],
+    requests[3].headers["Idempotency-Key"],
+  );
+  assert.equal(
+    requests[2].url,
+    `${origin}/v1/bookings/${bookingId}/confirm-completion`,
+  );
+  assert.deepEqual(JSON.parse(requests[2].body), { bookingVersion: 6 });
+  assert.deepEqual(await client.read(bookingId), completed);
+  const legacy = mockClient({ status: 200, body: pending });
+  assert.equal(legacy.client.confirmCompletion, undefined);
+  await assert.rejects(
+    legacy.client.read(bookingId),
+    /Invalid test booking status/,
+  );
+});

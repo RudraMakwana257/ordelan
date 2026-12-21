@@ -1,4 +1,10 @@
 // Only the disposable Partner entry imports this module.
+import {
+  executionKey,
+  executionVersions,
+  isExecutionStatus,
+  partnerAction,
+} from "@ordelan/ui-mobile/execution-preview";
 import type { operations } from "../../../packages/api-client/src/staging-booking";
 
 type ListOperation = operations["list"];
@@ -7,6 +13,13 @@ export type Offer =
   ListOperation["responses"][200]["content"]["application/json"]["offers"][number];
 export type OfferReceipt =
   AcceptOperation["responses"][200]["content"]["application/json"];
+type ListJobsOperation = operations["listExecutionJobs"];
+export type ExecutionJob =
+  ListJobsOperation["responses"][200]["content"]["application/json"]["jobs"][number];
+export interface PartnerExecutionClient {
+  listJobs(): Promise<ExecutionJob | null>;
+  advanceJob(job: ExecutionJob): Promise<void>;
+}
 type AcceptInput =
   AcceptOperation["requestBody"]["content"]["application/json"];
 
@@ -43,6 +56,7 @@ function precedes(left: string, right: string): boolean {
 }
 
 export class OfferReadDenied extends Error {}
+export class PartnerJobReadUnavailable extends Error {}
 export class OfferNoLongerOpen extends Error {}
 
 export interface OfferClient {
@@ -53,7 +67,7 @@ export interface OfferClient {
 export function createOfferClient(
   options: { origin: string; bearer: string; serviceId: string },
   fetchRequest: typeof fetch,
-): OfferClient {
+): OfferClient & PartnerExecutionClient {
   const origin = new URL(options.origin);
   if (
     origin.protocol !== "https:" ||
@@ -74,14 +88,19 @@ export function createOfferClient(
 
   async function request(
     path: string,
-    write?: { input: AcceptInput; key: string },
+    write?: { input: AcceptInput | { bookingVersion: number }; key: string },
   ): Promise<unknown> {
     const url = new URL(path, origin).href;
+    const isJobRead = !write && path === "/v1/partners/me/jobs";
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        reject(new Error("Test offer request timed out"));
+        reject(
+          isJobRead
+            ? new PartnerJobReadUnavailable("Test job read timed out")
+            : new Error("Test offer request timed out"),
+        );
         abort.abort();
       }, deadlineMs);
     });
@@ -108,11 +127,29 @@ export function createOfferClient(
         credentials: "omit",
         redirect: "error",
         signal: abort.signal,
+      }).catch((cause: unknown) => {
+        if (!isJobRead) throw cause;
+        throw new PartnerJobReadUnavailable("Test job read unavailable", {
+          cause,
+        });
       });
       if (response.redirected || (response.url && response.url !== url))
         throw new Error("Unexpected test offer endpoint");
       if (!write && (response.status === 401 || response.status === 403))
         throw new OfferReadDenied("Test offer session denied");
+      if (isJobRead) {
+        if ([500, 502, 503, 504].includes(response.status))
+          throw new PartnerJobReadUnavailable("Test job read unavailable");
+        if (response.status !== 200)
+          throw new Error("Test job outcome unavailable");
+        const text = await response.text().catch((cause: unknown) => {
+          throw new PartnerJobReadUnavailable("Test job read unavailable", {
+            cause,
+          });
+        });
+        // An invalid JSON or wire payload is not an offline snapshot.
+        return JSON.parse(text);
+      }
       const data: unknown = await response.json();
       if (response.status === 200) return data;
       if (
@@ -132,6 +169,55 @@ export function createOfferClient(
   }
 
   return {
+    async listJobs() {
+      const data = await request("/v1/partners/me/jobs");
+      if (!record(data) || !Array.isArray(data.jobs) || data.jobs.length > 1)
+        throw new Error("Invalid test job list");
+      if (data.jobs.length === 0) return null;
+      const row: unknown = data.jobs[0];
+      if (
+        !record(row) ||
+        typeof row.bookingId !== "string" ||
+        !uuid.test(row.bookingId) ||
+        !isExecutionStatus(row.status) ||
+        row.version !== executionVersions[row.status] ||
+        row.serviceId !== serviceId ||
+        !instant(row.startAt) ||
+        !instant(row.endAt) ||
+        !precedes(row.startAt, row.endAt)
+      )
+        throw new Error("Invalid test visit");
+      return {
+        bookingId: row.bookingId.toLowerCase(),
+        version: executionVersions[row.status],
+        status: row.status,
+        serviceId,
+        startAt: row.startAt,
+        endAt: row.endAt,
+      };
+    },
+    async advanceJob(job) {
+      const action = partnerAction(job.status);
+      if (
+        !action ||
+        !uuid.test(job.bookingId) ||
+        job.version !== executionVersions[job.status] ||
+        job.serviceId !== serviceId
+      )
+        throw new Error("Invalid test execution intent");
+      const data = await request(`/v1/bookings/${job.bookingId}/${action}`, {
+        key: executionKey(job.bookingId, job.version),
+        input: { bookingVersion: job.version },
+      });
+      if (
+        !record(data) ||
+        data.bookingId !== job.bookingId ||
+        !isExecutionStatus(data.status) ||
+        data.version !== job.version + 1 ||
+        data.version !== executionVersions[data.status]
+      )
+        throw new Error("Invalid test execution receipt");
+    },
     async list() {
       const data = await request("/v1/partners/me/offers");
       if (

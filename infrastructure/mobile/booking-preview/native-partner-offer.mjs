@@ -120,6 +120,7 @@ if (phase === "verify-queue") {
       serviceId: customer.fixture.serviceId,
       // The verified offer ID is stable across retries of founder preparation.
       key: created.offerId,
+      ...(customer.executionEnabled === true ? { executionEnabled: true } : {}),
     });
   } else {
     assert.equal(current.status, "ASSIGNED");

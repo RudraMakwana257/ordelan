@@ -220,7 +220,12 @@ test("a remounted catalogue reconciles a provisional language after a failed sav
     write.reject(new Error("Synthetic storage write failure"));
     await Promise.all([saving, restoring.done]);
     const readFailed = stored instanceof Error;
-    assert.deepEqual(restored, ["hi-Latn", readFailed ? null : stored]);
+    assert.deepEqual(
+      restored,
+      readFailed || stored === null
+        ? ["hi-Latn", null]
+        : ["hi-Latn", null, stored],
+    );
     assert.deepEqual(warnings, readFailed ? ["write", "read"] : ["write"]);
   }
 });
@@ -255,4 +260,67 @@ test("a restore retries a failed read superseded by another catalogue save", asy
   assert.equal(reads, 2);
   assert.deepEqual(restored, ["hi-Latn"]);
   assert.deepEqual(warnings, []);
+});
+
+test("a rejected provisional language is cleared before reconciliation settles", async () => {
+  const write = Promise.withResolvers();
+  const read = Promise.withResolvers();
+  const readStarted = Promise.withResolvers();
+  const restored = [];
+  const warnings = [];
+  const storage = {
+    getItem() {
+      readStarted.resolve();
+      return read.promise;
+    },
+    setItem: () => write.promise,
+  };
+  const warn = (operation) => warnings.push(operation);
+  const saving = createCatalogueLocalePreference(storage, warn).save("hi-Latn");
+  const restoring = createCatalogueLocalePreference(storage, warn).restore(
+    (value) => restored.push(value),
+  );
+  await Promise.resolve();
+  assert.deepEqual(restored, ["hi-Latn"]);
+
+  write.reject(new Error("Synthetic storage write failure"));
+  try {
+    await readStarted.promise;
+    assert.deepEqual(restored, ["hi-Latn", null]);
+    assert.deepEqual(warnings, ["write"]);
+  } finally {
+    read.resolve("gu");
+    await Promise.all([saving, restoring.done]);
+  }
+  assert.deepEqual(restored, ["hi-Latn", null, "gu"]);
+});
+
+test("a rejected provisional write cannot override a local selection or cancelled restore", async () => {
+  for (const cancel of [true, false]) {
+    const write = Promise.withResolvers();
+    const restored = [];
+    const warnings = [];
+    const storage = {
+      getItem: async () => assert.fail("obsolete reconciliation read"),
+      setItem: async (_key, locale) => {
+        if (locale === "hi-Latn") await write.promise;
+      },
+    };
+    const warn = (operation) => warnings.push(operation);
+    const saving = createCatalogueLocalePreference(storage, warn).save(
+      "hi-Latn",
+    );
+    const remounted = createCatalogueLocalePreference(storage, warn);
+    const restoring = remounted.restore((value) => restored.push(value));
+    await Promise.resolve();
+    assert.deepEqual(restored, ["hi-Latn"]);
+
+    let localSave;
+    if (cancel) restoring.cancel();
+    else localSave = remounted.save("gu-Latn");
+    write.reject(new Error("Synthetic storage write failure"));
+    await Promise.all([saving, restoring.done, localSave]);
+    assert.deepEqual(restored, ["hi-Latn"]);
+    assert.deepEqual(warnings, ["write"]);
+  }
 });

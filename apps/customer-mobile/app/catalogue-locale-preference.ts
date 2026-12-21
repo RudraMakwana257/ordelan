@@ -26,15 +26,22 @@ export function createCatalogueLocalePreference(
     restore(apply: (saved: string | null) => void) {
       let active = true;
       const done = Promise.resolve().then(async () => {
-        let provisional = false;
+        let provisional: "none" | "shown" | "cleared" = "none";
         try {
           while (active && !selected) {
             const latest = latestSaves.get(storage);
             // Use the live choice while native storage is still writing it.
             if (latest?.pending) {
               apply(latest.locale);
-              provisional = true;
+              provisional = "shown";
               await latest.done;
+              if (!active || selected) return;
+              // Once this write has failed, do not keep presenting its
+              // unpersisted locale while a reconciliation read is pending.
+              if (!latest.persisted) {
+                apply(null);
+                provisional = "cleared";
+              }
               if (latest.persisted && latest === latestSaves.get(storage))
                 return;
               continue;
@@ -49,13 +56,18 @@ export function createCatalogueLocalePreference(
               throw error;
             }
             if (latest !== latestSaves.get(storage)) continue;
-            if (active && !selected) apply(saved);
+            if (
+              active &&
+              !selected &&
+              (saved !== null || provisional !== "cleared")
+            )
+              apply(saved);
             return;
           }
         } catch {
           if (active && !selected) {
             warn("read");
-            if (provisional) apply(null);
+            if (provisional === "shown") apply(null);
           }
         }
       });
