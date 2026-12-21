@@ -15,7 +15,7 @@ import type { PartnerExecutionClient } from "./offer-client";
 import type { OfferClient } from "./offer-client";
 import { createOfferFlow } from "./offer-flow";
 import type { OfferState } from "./offer-flow";
-import { getOfferTiming } from "./offer-timing";
+import { formatTestVisitTime, getOfferTiming } from "./offer-timing";
 
 const languages = {
   en: "English",
@@ -77,18 +77,6 @@ const supportCopy = {
     "Biji test offer accept karta pehla fari juo.",
   ],
 } as const;
-
-function localTime(value: string, locale: OfferLocale) {
-  const tag = locale.endsWith("-Latn") ? "en-IN" : locale + "-IN";
-  const time = new Intl.DateTimeFormat(tag, {
-    timeZone: "Asia/Kolkata",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  return time.format(new Date(value)) + " IST";
-}
 
 export type FixtureSession = {
   client: OfferClient;
@@ -170,6 +158,17 @@ export function OfferScreen({
     state.kind === "unavailable";
   const working = state.kind === "loading" || state.kind === "sending";
 
+  const executionPanel =
+    execution && (state.kind === "accepted" || state.kind === "empty") ? (
+      <ExecutionPartnerPanel
+        client={execution}
+        locale={locale}
+        expectedBookingId={
+          state.kind === "accepted" ? state.receipt.bookingId : undefined
+        }
+      />
+    ) : null;
+
   return (
     <ScrollView style={styles.surface} contentContainerStyle={styles.screen}>
       <View style={styles.header}>
@@ -178,6 +177,7 @@ export function OfferScreen({
           {labels[0]}
         </Text>
       </View>
+      {state.kind === "empty" && executionPanel}
       <View>
         <Text accessibilityLanguage={locale} style={styles.label}>
           {labels[1]}
@@ -216,9 +216,9 @@ export function OfferScreen({
               {labels[4]}
             </Text>
             <Text accessibilityLanguage={locale} style={styles.detail}>
-              {localTime(details.offer.startAt, locale)}
+              {formatTestVisitTime(details.offer.startAt, locale)}
               {"\n"}
-              {localTime(details.offer.endAt, locale)}
+              {formatTestVisitTime(details.offer.endAt, locale)}
             </Text>
             <View style={styles.divider} />
             <Text
@@ -233,7 +233,7 @@ export function OfferScreen({
               style={styles.detail}
               testID="partner-test-offer-timing-value"
             >
-              {localTime(details.timing.timestamp, locale)}
+              {formatTestVisitTime(details.timing.timestamp, locale)}
             </Text>
             {state.kind === "accepted" ? (
               <>
@@ -290,15 +290,7 @@ export function OfferScreen({
           </Text>
         </Pressable>
       ) : null}
-      {execution && (state.kind === "accepted" || state.kind === "empty") ? (
-        <ExecutionPartnerPanel
-          client={execution}
-          locale={locale}
-          expectedBookingId={
-            state.kind === "accepted" ? state.receipt.bookingId : undefined
-          }
-        />
-      ) : null}
+      {state.kind === "accepted" && executionPanel}
       <Text accessibilityLanguage={locale} style={styles.subtle}>
         {testNotice[locale]}
       </Text>
