@@ -2,20 +2,51 @@
 
 This is a preparation tool for the already approved synthetic booking-to-completion flow. It is not a release, not a standalone/offline APK, and not an authorization to serve a real customer. Keep the two generated Debug builds and fixture host private. Normal Customer and Partner entry points and package IDs must not change. Never commit the generated app configuration, native directories, credentials, certificate keys, local entries, or APKs.
 
-## Prepare both roles
+## Prepare a local fixture and both roles
+
+For a non-root Linux/macOS PC with Bash, Node/pnpm, OpenSSL 3 and PostgreSQL 17 (including `btree_gist`) already available, the supervised launcher prepares a shared root/leaf before native builds and starts the existing isolated booking host afterwards. It does not install tools, touch ADB, run a device test, or operate a real service. On native Windows, stop and confirm a supported local setup first; do not assume WSL USB or loopback forwarding works.
+
+From a fresh throwaway checkout at an independently reviewed full commit SHA, with frozen dependencies installed:
+
+```sh
+bash infrastructure/mobile/phone-preview/run-phone-fixture.sh prepare REVIEWED_SHA
+```
+
+Record the printed private directory as `FIXTURE_DIR` and use its public `ca.pem` for both builds below. The root is valid for one day; the root signing key is discarded immediately after issuing the single loopback leaf. Keep the leaf key and directory private and outside the checkout. The prepare command does not start PostgreSQL, sign a session, or make a booking.
 
 Use a fresh throwaway checkout of the reviewed source revision, installed from the pinned frozen lockfile. Use the Android SDK/JDK versions required by `android-test-apk.yml`, with the user's own local signing/debug setup. Stop if the actual platform/toolchain is unsupported. Choose a supervised session window before creating a short-lived private CA, keep its private key outside the checkout, and use the same public PEM certificate for both roles and the loopback fixture host. The leaf must have IP SAN `127.0.0.1` and be valid under that root; do not import a CA into the phone-wide store or disable certificate verification.
 
-From the checkout root (replace the path with the **public** CA file):
+From the checkout root (set `FIXTURE_DIR` to the printed path):
 
 ```sh
-node infrastructure/mobile/phone-preview/prepare-android.mjs customer /private/path/ca.pem --disposable-checkout
-node infrastructure/mobile/phone-preview/prepare-android.mjs partner /private/path/ca.pem --disposable-checkout
+node infrastructure/mobile/phone-preview/prepare-android.mjs customer "$FIXTURE_DIR/ca.pem" --disposable-checkout
+node infrastructure/mobile/phone-preview/prepare-android.mjs partner "$FIXTURE_DIR/ca.pem" --disposable-checkout
 ```
 
 The script deliberately makes local changes to this checkout. If it fails, discard this throwaway checkout rather than trying to reuse partially generated files. Build only `:app:assembleDebug`, in each app's generated `android` directory, using `./gradlew` or `gradlew.bat` as appropriate. Where supported, select `-PreactNativeArchitectures=arm64-v8a,x86_64` for the first phone/emulator preparation. Inspect each final APK with SDK `apksigner`, `aapt`/`apkanalyzer`: expected `in.ordelan.local.customer.phonetest` and `in.ordelan.local.partner.phonetest`, visible distinct Test names, actual signed Debug variant, runtime Metro port resources 8081/8082, private debug network config and exact embedded CA fingerprint. Do not use the stock release packaging script. A regenerated root requires a freshly prepared pair; do not install a stale root. No session payload is embedded in the APK.
 
 The scoped PR compilation workflow builds and inspects each role on a standard runner with a disposable compile-only CA, then discards the APK. This is code/build evidence only: these independently generated roots and Debug packages are not the pair for the actual phone. No simulator or device is launched and no APK is published.
+
+## Start the local synthetic host (after both builds)
+
+Use an unused local PostgreSQL port distinct from Metro; `PG_BIN` must be the absolute local PostgreSQL 17 bin directory. In one operator terminal:
+
+```sh
+PG_BIN=/absolute/path/to/postgresql17/bin \
+  bash infrastructure/mobile/phone-preview/run-phone-fixture.sh run REVIEWED_SHA "$FIXTURE_DIR" 54682
+```
+
+This command accepts only the fresh directory from the prepare step, builds the reviewed API, initializes a fresh loopback-only cluster with random bootstrap/migrator/runtime credentials, applies the existing migrations, starts the existing signed synthetic execution fixture, and verifies a direct host-side HTTPS 404 without disabling TLS. It never accepts a preexisting database or production connection string. The separate Android builds, fixture and operator terminal must remain on the same supervised PC. The launcher prints only the local origin and private filenames; keep the terminal open. A host-side 404 is not phone acceptance. If the fixture cannot start, stop and discard its one-use directory; never rerun against the same database or hide a failed/recovery case by resetting it.
+
+The issuer creates short-lived actor sessions only after the API build, database and server startup. Use a second terminal for the USB handoff below and founder-operated dispatch. After the Customer shows the first committed test booking ID, explicitly select that ID in the signed founder queue using the existing script (replace `BOOKING_ID` with the exact visible ID):
+
+```sh
+NODE_EXTRA_CA_CERTS="$FIXTURE_DIR/ca.pem" node infrastructure/mobile/booking-preview/native-partner-offer.mjs prepare \
+  "$FIXTURE_DIR/dispatch-operator-session.json" "$FIXTURE_DIR/simulator-session.json" \
+  BOOKING_ID "$FIXTURE_DIR/partner-session.json"
+```
+
+This is a signed scripted founder queue, not the founder browser interface. Stage only `partner-session.json` into the Partner app, never the founder operator file. After Partner accepts and Customer reads assignment on the same ID, run the existing script with `verify` instead of `prepare` and omit the final output path. In the launcher terminal request the exact next phase only after the prior committed same-ID step: `partner-execution`, `customer-confirmation`, then `customer-final-read`. The launcher issues each private filename once using the same running fixture. It does not send mutations, stage input or automatically advance the phone. Enter `stop` when finished; clean shutdown discards the dedicated one-use fixture directory. On error it retains the private directory for deliberate inspection/disposal; do not reuse it.
 
 ## USB operator handoff
 
