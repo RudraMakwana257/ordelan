@@ -64,7 +64,15 @@ jobs:
           set -euo pipefail
           umask 077
           scratch=$(mktemp -d)
-          trap 'rm -rf -- "$scratch"' EXIT
+          apk="$GITHUB_WORKSPACE/apps/$ROLE-mobile/android/app/build/outputs/apk/debug/app-debug.apk"
+          cleanup() {
+            status=$?
+            trap - EXIT
+            rm -f -- "$apk" || status=1
+            rm -rf -- "$scratch" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
           # Compilation-only CA. Its private key must never leave this runner,
           # and is discarded before compilation. No actual fixture is started.
           openssl req -x509 -newkey rsa:2048 -nodes -keyout "$scratch/key.pem" \
@@ -74,7 +82,6 @@ jobs:
           node infrastructure/mobile/phone-preview/prepare-android.mjs "$ROLE" "$scratch/ca.pem" --disposable-checkout
           cd "apps/$ROLE-mobile/android"
           ./gradlew --no-daemon --console=plain :app:assembleDebug -PreactNativeArchitectures=arm64-v8a,x86_64
-          apk=app/build/outputs/apk/debug/app-debug.apk
           tools="$ANDROID_HOME/build-tools/37.0.0"
           test -s "$apk"
           "$tools/apksigner" verify "$apk"
@@ -108,4 +115,3 @@ jobs:
           grep -Fq '"127.0.0.1"' "$scratch/network"
           grep -Fq '"localhost"' "$scratch/network"
           printf 'Compiled and inspected disposable %s Debug package; no APK published, no device test.\n' "$ROLE"
-          rm -- "$apk"

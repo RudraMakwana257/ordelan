@@ -169,12 +169,18 @@ const kotlin = readFileSync(
   "utf8",
 )
   .replaceAll("__PACKAGE__", "`in`" + appId.slice(2))
-  .replaceAll("__APP_ID__", appId);
+  .replaceAll("__APP_ID__", appId)
+  .replaceAll("__ROLE__", role);
 write(join(kotlinDir, "PhoneFixturePackage.kt"), kotlin);
 edit(
   join(kotlinDir, "MainApplication.kt"),
   "// add(MyReactNativePackage())",
   "if (BuildConfig.DEBUG) add(PhoneFixturePackage())",
+);
+edit(
+  join(kotlinDir, "MainApplication.kt"),
+  "    loadReactNative(this)",
+  "    if (BuildConfig.DEBUG) configurePrivatePhoneNetwork()\n    loadReactNative(this)",
 );
 edit(
   join(androidApp, "src/main/AndroidManifest.xml"),
@@ -194,7 +200,9 @@ write(
   join(debug, "res/xml/ordelan_private_network.xml"),
   `<?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-  <base-config cleartextTrafficPermitted="false" />
+  <base-config cleartextTrafficPermitted="false">
+    <trust-anchors><certificates src="@raw/ordelan_phone_test_ca" /></trust-anchors>
+  </base-config>
   <domain-config cleartextTrafficPermitted="true">
     <domain includeSubdomains="false">localhost</domain>
     <domain includeSubdomains="false">127.0.0.1</domain>

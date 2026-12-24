@@ -11,12 +11,12 @@ const [role, serial, kind, source, ...extra] = process.argv.slice(2);
 if (
   !["customer", "partner"].includes(role) ||
   !/^[\w.:-]+$/.test(serial ?? "") ||
-  !["probe", "session"].includes(kind) ||
-  !source ||
+  !["probe", "session", "discard"].includes(kind) ||
+  (kind === "discard" ? source !== undefined : !source) ||
   extra.length
 )
   throw new Error(
-    "Usage: node stage-android-input.mjs {customer|partner} <adb-serial> {probe <HTTPS-loopback-origin>|session <private-fixture-file>}",
+    "Usage: node stage-android-input.mjs {customer|partner} <adb-serial> {probe <HTTPS-loopback-origin>|session <private-fixture-file>|discard}",
   );
 const appId = `in.ordelan.local.${role}.phonetest`;
 function parsePrivateJson(value) {
@@ -59,8 +59,8 @@ if (fixture.scope !== "synthetic-isolated-only")
   throw new Error("Unexpected fixture scope");
 let payload;
 if (kind === "probe") {
-  payload = { role, origin: origin(source) };
-} else {
+  payload = { kind, role, origin: origin(source) };
+} else if (kind === "session") {
   // Only the known signed synthetic fixture format may be staged. The API,
   // not this unverified local JWT read, establishes actual authorization.
   const file = statSync(source);
@@ -104,7 +104,9 @@ if (kind === "probe") {
   )
     throw new Error("Invalid or expired private fixture bearer");
   payload = {
+    kind,
     role,
+    origin: sessionOrigin,
     expiresAt: expiry,
     payload: {
       origin: sessionOrigin,
@@ -120,8 +122,11 @@ if (kind === "probe") {
     },
   };
 }
-const input = Buffer.from(JSON.stringify(payload), "utf8");
-if (input.length > 65536) throw new Error("Private input too large");
+const input =
+  payload === undefined
+    ? undefined
+    : Buffer.from(JSON.stringify(payload), "utf8");
+if (input && input.length > 65536) throw new Error("Private input too large");
 function adb(args, bytes) {
   const result = spawnSync("adb", ["-s", serial, ...args], {
     input: bytes,
@@ -140,12 +145,20 @@ if (adb(["get-state"]) !== "device")
 // private debug ID; the private app owns no-backup storage and consumption.
 adb(["shell", "-T", `run-as ${appId} id`]);
 adb(["shell", "-T", `am force-stop ${appId}`]);
-const base = `ordelan-${kind}`;
-const script = `umask 077; mkdir -p no_backup && cd no_backup && test ! -e ${base}.json && test ! -e ${base}.consuming || exit 1; temp=$(mktemp .ordelan-input.XXXXXX) || exit 1; trap 'rm -f "$temp"' EXIT; cat > "$temp" && ln "$temp" ${base}.json`;
-// ADB shells use a single quoted command. Escape the one fixed inner trap
-// quote pair; no user-provided content is interpolated in this command.
+// ADB shells use a single quoted command. No user-provided content is
+// interpolated in the shell script; payload bytes travel over stdin only.
 const quote = (value) => `'${value.replaceAll("'", `'"'"'`)}'`;
-adb(["shell", "-T", `run-as ${appId} sh -c ${quote(script)}`], input);
-console.log(
-  `Staged private ${role} ${kind} input; launch the designated Test app when ready.`,
-);
+if (kind === "discard") {
+  const script =
+    "if [ -d no_backup ]; then cd no_backup && rm -f -- ordelan-handoff.json ordelan-handoff.consuming .ordelan-input.*; fi";
+  adb(["shell", "-T", `run-as ${appId} sh -c ${quote(script)}`]);
+  console.log(
+    `Discarded only private ${role} pending handoff; booking recovery data untouched.`,
+  );
+} else {
+  const script = `umask 077; mkdir -p no_backup && cd no_backup && test ! -e ordelan-handoff.json && test ! -e ordelan-handoff.consuming || exit 1; temp=$(mktemp .ordelan-input.XXXXXX) || exit 1; trap 'rm -f "$temp"' EXIT; cat > "$temp" && ln "$temp" ordelan-handoff.json`;
+  adb(["shell", "-T", `run-as ${appId} sh -c ${quote(script)}`], input);
+  console.log(
+    `Staged private ${role} ${kind} input; launch the designated Test app when ready.`,
+  );
+}
