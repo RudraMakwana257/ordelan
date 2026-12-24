@@ -280,7 +280,7 @@ export function OfferScreen({
           testID={canAccept ? "partner-test-accept" : "partner-test-refresh"}
           style={styles.primary}
           onPress={() => {
-            if (canAccept) void flow.current?.submit();
+            if (canAccept) void flow.current?.submit(state);
             else void flow.current?.refresh();
           }}
         >
