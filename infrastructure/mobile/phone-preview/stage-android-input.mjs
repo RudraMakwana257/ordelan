@@ -1,0 +1,164 @@
+// Supervisory USB handoff for the two disposable Android package IDs only.
+// No bearer is placed in the command line, logs, shared storage, or the APK.
+import { spawnSync } from "node:child_process";
+import { Buffer } from "node:buffer";
+import console from "node:console";
+import process from "node:process";
+import { URL } from "node:url";
+import { readFileSync, statSync } from "node:fs";
+
+const [role, serial, kind, source, ...extra] = process.argv.slice(2);
+if (
+  !["customer", "partner"].includes(role) ||
+  !/^[\w.:-]+$/.test(serial ?? "") ||
+  !["probe", "session", "discard"].includes(kind) ||
+  (kind === "discard" ? source !== undefined : !source) ||
+  extra.length
+)
+  throw new Error(
+    "Usage: node stage-android-input.mjs {customer|partner} <adb-serial> {probe <HTTPS-loopback-origin>|session <private-fixture-file>|discard}",
+  );
+const appId = `in.ordelan.local.${role}.phonetest`;
+function parsePrivateJson(value) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new Error("Invalid private fixture JSON");
+  }
+}
+function origin(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error("Invalid private loopback origin");
+  }
+  if (
+    url.protocol !== "https:" ||
+    url.hostname !== "127.0.0.1" ||
+    !url.port ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  )
+    throw new Error("Expected explicit private HTTPS loopback origin");
+  return url.origin;
+}
+const fixture = parsePrivateJson(
+  readFileSync(
+    new URL(
+      "../../../packages/contracts/staging-booking-fixture.json",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+);
+if (fixture.scope !== "synthetic-isolated-only")
+  throw new Error("Unexpected fixture scope");
+let payload;
+if (kind === "probe") {
+  payload = { kind, role, origin: origin(source) };
+} else if (kind === "session") {
+  // Only the known signed synthetic fixture format may be staged. The API,
+  // not this unverified local JWT read, establishes actual authorization.
+  const file = statSync(source);
+  if (
+    !file.isFile() ||
+    file.size > 60000 ||
+    (process.platform !== "win32" && (file.mode & 0o077) !== 0)
+  )
+    throw new Error("Expected a small owner-private fixture file");
+  const session = parsePrivateJson(readFileSync(source, "utf8"));
+  if (
+    !session ||
+    typeof session !== "object" ||
+    typeof session.bearer !== "string" ||
+    typeof session.key !== "string" ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(session.key) ||
+    session.loseFirstResponse === true ||
+    (role === "customer"
+      ? typeof session.scope !== "string" ||
+        !session.scope.startsWith("ordelan-simulator:") ||
+        !session.fixture ||
+        session.fixture.serviceId !== fixture.serviceId ||
+        session.fixture.slotId !== fixture.slotId
+      : session.serviceId !== fixture.serviceId)
+  )
+    throw new Error("Invalid synthetic role session");
+  const sessionOrigin = origin(session.origin);
+  const pieces = session.bearer.split(".");
+  if (pieces.length !== 3) throw new Error("Invalid fixture bearer");
+  const claims = parsePrivateJson(
+    Buffer.from(pieces[1], "base64url").toString("utf8"),
+  );
+  const expiry = claims.exp * 1000;
+  if (
+    claims.iss !== "https://ordelan-simulator-fixture.invalid/auth/v1" ||
+    claims.aud !== "authenticated" ||
+    claims.aal !== "aal1" ||
+    !Number.isSafeInteger(expiry) ||
+    expiry <= Date.now() ||
+    expiry - Date.now() > 20 * 60 * 1000
+  )
+    throw new Error("Invalid or expired private fixture bearer");
+  payload = {
+    kind,
+    role,
+    origin: sessionOrigin,
+    expiresAt: expiry,
+    payload: {
+      origin: sessionOrigin,
+      bearer: session.bearer,
+      key: session.key,
+      ...(session.executionEnabled === true ? { executionEnabled: true } : {}),
+      ...(role === "customer"
+        ? {
+            scope: session.scope,
+            fixture: { serviceId: fixture.serviceId, slotId: fixture.slotId },
+          }
+        : { serviceId: fixture.serviceId }),
+    },
+  };
+}
+const input =
+  payload === undefined
+    ? undefined
+    : Buffer.from(JSON.stringify(payload), "utf8");
+if (input && input.length > 65536) throw new Error("Private input too large");
+function adb(args, bytes) {
+  const result = spawnSync("adb", ["-s", serial, ...args], {
+    input: bytes,
+    stdio: [bytes ? "pipe" : "ignore", "pipe", "pipe"],
+    timeout: 15000,
+  });
+  if (result.status !== 0)
+    throw new Error(
+      "Selected Android private handoff failed; inspect device/USB connection without exposing credentials",
+    );
+  return result.stdout.toString("utf8").trim();
+}
+if (adb(["get-state"]) !== "device")
+  throw new Error("Selected ADB device unavailable");
+// Never stop or access the stock applications. run-as must succeed for the
+// private debug ID; the private app owns no-backup storage and consumption.
+adb(["shell", "-T", `run-as ${appId} id`]);
+adb(["shell", "-T", `am force-stop ${appId}`]);
+// ADB shells use a single quoted command. No user-provided content is
+// interpolated in the shell script; payload bytes travel over stdin only.
+const quote = (value) => `'${value.replaceAll("'", `'"'"'`)}'`;
+if (kind === "discard") {
+  const script =
+    "if [ -d no_backup ]; then cd no_backup && rm -f -- ordelan-handoff.json ordelan-handoff.consuming .ordelan-input.*; fi";
+  adb(["shell", "-T", `run-as ${appId} sh -c ${quote(script)}`]);
+  console.log(
+    `Discarded only private ${role} pending handoff; booking recovery data untouched.`,
+  );
+} else {
+  const script = `umask 077; mkdir -p no_backup && cd no_backup && test ! -e ordelan-handoff.json && test ! -e ordelan-handoff.consuming || exit 1; temp=$(mktemp .ordelan-input.XXXXXX) || exit 1; trap 'rm -f "$temp"' EXIT; cat > "$temp" && ln "$temp" ordelan-handoff.json`;
+  adb(["shell", "-T", `run-as ${appId} sh -c ${quote(script)}`], input);
+  console.log(
+    `Staged private ${role} ${kind} input; launch the designated Test app when ready.`,
+  );
+}
