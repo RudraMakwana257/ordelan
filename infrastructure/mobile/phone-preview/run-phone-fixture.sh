@@ -96,7 +96,7 @@ host_script="$root/apps/api/scripts/isolated-booking-host.mjs"
 ( set -o noclobber; printf '%s\n' "$sha" >"$d/used" )
 source "$support/fixture-host-shutdown.sh"
 host=
-owned_host=false
+host_temp=
 db_start_attempted=false
 cleanup() {
   status=$?
@@ -105,13 +105,26 @@ cleanup() {
     printf '%s\n' 'Fixture host did not stop cleanly; private directory retained.' >&2
     status=1
   fi
-  if [[ "$db_start_attempted" = true ]] &&
-     "$PG_BIN/pg_ctl" -D "$d/db" status >/dev/null 2>&1 &&
-     ! "$PG_BIN/pg_ctl" -D "$d/db" -m fast -w stop >/dev/null 2>&1; then
-    printf '%s\n' 'Disposable database did not stop cleanly; private directory retained.' >&2
-    status=1
+  if [[ "$db_start_attempted" = true ]]; then
+    if "$PG_BIN/pg_ctl" -D "$d/db" status >/dev/null 2>&1; then
+      if ! "$PG_BIN/pg_ctl" -D "$d/db" -m fast -w stop >/dev/null 2>&1; then
+        printf '%s\n' 'Disposable database did not stop cleanly; private directory retained.' >&2
+        status=1
+      fi
+    else
+      # An interrupted startup can leave a server before postmaster.pid exists.
+      # Do not guess a PID or delete the directory when its status is unknown.
+      printf 'Disposable database status unknown; it may still listen on 127.0.0.1:%s. Verify the exact cluster stopped before discarding %s.\n' "$port" "$d" >&2
+      status=1
+    fi
   fi
-  if [[ "$owned_host" = true ]]; then rm -- "$host_script" || status=1; fi
+  if [[ -n "$host_temp" ]]; then
+    # Only delete a destination that is a hard link to our own temporary file.
+    if [[ "$host_script" -ef "$host_temp" ]]; then
+      rm -- "$host_script" || status=1
+    fi
+    rm -- "$host_temp" || status=1
+  fi
   # Remove the one-use material only after a clean shutdown. On any error the
   # supervisor must inspect the reported directory and discard it, never reuse.
   if [[ "$status" = 0 ]]; then
@@ -163,8 +176,12 @@ export DATABASE_URL="postgresql://ordelan_runtime:$runtime_pw@127.0.0.1:$port/or
 node packages/database/src/migrate.mjs
 unset PGPASSWORD probe_pw migrate_pw runtime_pw
 # Keep the existing reviewed fixture implementation and scoped roles unchanged.
-( set -o noclobber; cat "$support/isolated-booking-host.mjs" >"$host_script" )
-owned_host=true
+# Copy into an owned private sibling first. Publish by an exclusive hard link
+# only after the complete copy succeeds. Cleanup can identify ownership even
+# if interrupted immediately after publication, and never deletes another file.
+host_temp=$(mktemp "$root/apps/api/scripts/.phone-fixture-host.XXXXXXXX")
+cat "$support/isolated-booking-host.mjs" >"$host_temp"
+node --input-type=module -e 'import {linkSync} from "node:fs"; import process from "node:process"; linkSync(process.argv[1], process.argv[2]);' "$host_temp" "$host_script"
 node "$host_script" --disposable-simulator-execution-fixture "$d" >"$d/host.log" 2>&1 &
 host=$!
 wait_for_file() {
