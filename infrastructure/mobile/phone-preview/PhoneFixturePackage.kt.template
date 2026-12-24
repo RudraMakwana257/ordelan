@@ -1,0 +1,67 @@
+package __PACKAGE__
+
+import com.facebook.react.ReactPackage
+import com.facebook.react.bridge.NativeModule
+import com.facebook.react.bridge.Promise
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReactContextBaseJavaModule
+import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.uimanager.ViewManager
+import java.io.ByteArrayOutputStream
+import java.io.File
+
+// Registered only in a generated, disposable phone-test application.
+class PhoneFixturePackage : ReactPackage {
+  override fun createNativeModules(context: ReactApplicationContext): List<NativeModule> =
+    listOf(PhoneFixtureModule(context))
+
+  override fun createViewManagers(context: ReactApplicationContext): List<ViewManager<in Nothing, in Nothing>> =
+    emptyList()
+}
+
+class PhoneFixtureModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
+  override fun getName() = "OrdelanPrivatePhoneFixture"
+
+  @ReactMethod
+  @Synchronized
+  fun take(kind: String, promise: Promise) {
+    if (!BuildConfig.DEBUG || context.packageName != "__APP_ID__" || kind !in listOf("probe", "session")) {
+      promise.reject("PHONE_FIXTURE_UNAVAILABLE", "Private phone input unavailable")
+      return
+    }
+    try {
+      val source = File(context.noBackupFilesDir, "ordelan-$kind.json")
+      val claimed = File(context.noBackupFilesDir, "ordelan-$kind.consuming")
+      // A process interrupted while consuming input must never replay it.
+      if (claimed.exists()) {
+        check(claimed.delete())
+        error("Interrupted private input")
+      }
+      if (!source.exists()) {
+        promise.resolve(null)
+        return
+      }
+      check(source.isFile && source.canonicalFile == File(context.noBackupFilesDir.canonicalFile, source.name))
+      check(source.renameTo(claimed))
+      val bytes = try {
+        claimed.inputStream().use { input ->
+          val output = ByteArrayOutputStream()
+          val chunk = ByteArray(4096)
+          while (true) {
+            val count = input.read(chunk)
+            if (count < 0) break
+            check(output.size() + count <= 65536)
+            output.write(chunk, 0, count)
+          }
+          output.toByteArray()
+        }
+      } finally {
+        check(claimed.delete())
+      }
+      // Only publish after deleting the claimed file. Never log its content.
+      promise.resolve(bytes.toString(Charsets.UTF_8))
+    } catch (_: Exception) {
+      promise.reject("PHONE_FIXTURE_UNAVAILABLE", "Private phone input unavailable")
+    }
+  }
+}

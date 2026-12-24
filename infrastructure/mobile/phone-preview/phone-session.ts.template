@@ -1,0 +1,90 @@
+import { NativeModules } from "react-native";
+
+type Role = "customer" | "partner";
+type InputKind = "probe" | "session";
+type PrivateInput = { take(kind: InputKind): Promise<string | null> };
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function loopbackOrigin(value: unknown): string {
+  if (typeof value !== "string") throw new Error("Invalid phone origin");
+  const url = new URL(value);
+  if (
+    url.protocol !== "https:" ||
+    url.hostname !== "127.0.0.1" ||
+    !url.port ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  )
+    throw new Error("Invalid phone origin");
+  return url.origin;
+}
+
+async function verifyTransport(origin: string) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      (async () => {
+        const response = await fetch(`${origin}/`, {
+          method: "GET",
+          credentials: "omit",
+          redirect: "error",
+          signal: controller.signal,
+        });
+        if (
+          response.status !== 404 ||
+          response.redirected ||
+          (response.url && response.url !== `${origin}/`)
+        )
+          throw new Error("Private loopback unavailable");
+      })(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error("Private loopback unavailable"));
+        }, 8000);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+// The generated native module consumes a private, bounded file before returning
+// it. A credential-free TLS check is required before touching the session file.
+export async function readPhoneSession(role: Role): Promise<string | null> {
+  if (!__DEV__) throw new Error("Private phone input unavailable");
+  const input = NativeModules.OrdelanPrivatePhoneFixture as PrivateInput | undefined;
+  if (!input) throw new Error("Private phone input unavailable");
+  const rawProbe = await input.take("probe");
+  if (!rawProbe) return null;
+  const probe: unknown = JSON.parse(rawProbe);
+  if (!record(probe) || probe.role !== role)
+    throw new Error("Invalid phone probe");
+  const origin = loopbackOrigin(probe.origin);
+  await verifyTransport(origin);
+  // Diagnostic marker contains no origin, bearer, booking or personal data.
+  console.info(`Ordelan private ${role}: HTTPS preflight 404`);
+  const rawSession = await input.take("session");
+  if (!rawSession) return null;
+  const session: unknown = JSON.parse(rawSession);
+  if (
+    !record(session) ||
+    session.role !== role ||
+    !record(session.payload) ||
+    loopbackOrigin(session.payload.origin) !== origin ||
+    typeof session.expiresAt !== "number" ||
+    !Number.isSafeInteger(session.expiresAt) ||
+    Date.now() >= session.expiresAt ||
+    session.payload.loseFirstResponse === true
+  )
+    throw new Error("Invalid private phone session");
+  // The signed bearer and all authorization are still verified by the fixture.
+  return JSON.stringify(session.payload);
+}
