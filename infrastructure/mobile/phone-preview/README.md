@@ -6,6 +6,8 @@ This is a preparation tool for the already approved synthetic booking-to-complet
 
 For a non-root Linux/macOS PC with Bash, Node/pnpm, OpenSSL 3 and PostgreSQL 17 (including `btree_gist`) already available, the supervised launcher prepares a shared root/leaf before native builds and starts the existing isolated booking host afterwards. It does not install tools, touch ADB, run a device test, or operate a real service. On native Windows, stop and confirm a supported local setup first; do not assume WSL USB or loopback forwarding works.
 
+The launcher checks `openssl version` before preparing or starting the fixture. If your OpenSSL 3 executable is outside `PATH` or another implementation comes first, set `ORDELAN_FIXTURE_OPENSSL` to the absolute path of your existing OpenSSL 3 executable. Set it in each operator shell used for `prepare` or `run`.
+
 From the root of a fresh throwaway checkout at an independently reviewed full commit SHA, with frozen dependencies installed, replace the example value with that exact SHA:
 
 ```sh
