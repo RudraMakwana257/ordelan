@@ -85,7 +85,7 @@ export function CataloguePreview({
   useEffect(() => {
     const restore = localePreference.restore((saved) => {
       const match = languages.find(({ id }) => id === saved);
-      if (match) setLocale(match.id);
+      setLocale(match?.id ?? "en");
     });
     return restore.cancel;
   }, [localePreference]);
