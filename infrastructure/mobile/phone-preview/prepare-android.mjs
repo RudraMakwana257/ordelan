@@ -69,13 +69,14 @@ if (
   throw new Error("Expected one public PEM certificate");
 const ca = new X509Certificate(pem);
 const now = Date.now();
+const validFrom = Date.parse(ca.validFrom);
+const validTo = Date.parse(ca.validTo);
 if (
   !ca.ca ||
   !ca.checkIssued(ca) ||
   !ca.verify(ca.publicKey) ||
-  Date.parse(ca.validFrom) > now ||
-  Date.parse(ca.validTo) <= now ||
-  Date.parse(ca.validTo) - now > 26 * 60 * 60 * 1000
+  !(validFrom <= now && now < validTo) ||
+  validTo - validFrom > 26 * 60 * 60 * 1000
 )
   throw new Error("Expected an active short-lived self-signed private test CA");
 
