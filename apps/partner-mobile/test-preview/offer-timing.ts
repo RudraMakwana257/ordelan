@@ -28,6 +28,7 @@ export function formatTestVisitTime(value: string, locale: OfferLocale) {
   return (
     new Intl.DateTimeFormat(tag, {
       timeZone: "Asia/Kolkata",
+      year: "numeric",
       month: "short",
       day: "numeric",
       hour: "numeric",
