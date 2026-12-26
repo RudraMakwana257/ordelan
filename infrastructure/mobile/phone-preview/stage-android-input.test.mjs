@@ -82,22 +82,37 @@ test(
     assertRejected(stage(source));
 
     const growAfterStat = join(directory, "grow-after-stat.mjs");
+    const bytesReadLog = join(directory, "bytes-read.log");
     writeFileSync(
       growAfterStat,
       `import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
+import process from "node:process";
 const originalFstat = fs.fstatSync;
+const originalRead = fs.readSync;
+let sessionFd;
+let bytesRead = 0;
 fs.fstatSync = (fd) => {
   const metadata = originalFstat(fd);
-  fs.appendFileSync(${JSON.stringify(source)}, " ");
+  sessionFd = fd;
+  fs.appendFileSync(${JSON.stringify(source)}, " ".repeat(4096));
   return metadata;
 };
+fs.readSync = (fd, ...args) => {
+  const count = originalRead(fd, ...args);
+  if (fd === sessionFd) bytesRead += count;
+  return count;
+};
+process.on("exit", () => {
+  fs.writeFileSync(${JSON.stringify(bytesReadLog)}, String(bytesRead));
+});
 syncBuiltinESMExports();
 `,
     );
     writeFileSync(source, session.padEnd(60000, " "));
     assertRejected(stage(source, ["--import", growAfterStat]));
-    assert.equal(statSync(source).size, 60001);
+    assert.equal(statSync(source).size, 64096);
+    assert.equal(readFileSync(bytesReadLog, "utf8"), "60001");
 
     writeFileSync(source, session);
     chmodSync(source, 0o640);
