@@ -4,7 +4,9 @@ final class BookingPreviewUITests: XCTestCase {
     private let app = XCUIApplication()
     private let receipt = "Test request received"
     private let notConfirmed = "Your visit is not confirmed."
-    private let uuid = "[A-Fa-f0-9]{8}(-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}"
+    private var bookingReference: XCUIElement {
+        app.staticTexts["isolated-booking-id"]
+    }
 
     override func setUp() {
         continueAfterFailure = false
@@ -13,6 +15,13 @@ final class BookingPreviewUITests: XCTestCase {
 
     private func bookingAction(_ action: String) -> XCUIElement {
         app.buttons.matching(identifier: "isolated-booking-action-\(action)").firstMatch
+    }
+
+    private func displayedBookingID() -> String {
+        XCTAssertTrue(bookingReference.exists, "The booking card must display its ID")
+        let id = bookingReference.label
+        XCTAssertNotNil(UUID(uuidString: id), "The booking card must display a booking UUID")
+        return id
     }
 
     private func tapVisible(_ target: XCUIElement, named label: String, file: StaticString = #filePath, line: UInt = #line) {
@@ -90,9 +99,11 @@ final class BookingPreviewUITests: XCTestCase {
         XCTAssertTrue(reviewReady, "Quote review missing; transport=\(safeState), quoteUnavailable=\(quoteUnavailable), render=\(safeRenderState)")
         XCTAssertTrue(app.staticTexts["Visit time"].exists)
         XCTAssertTrue(app.staticTexts["₹600.00"].exists, "Show the synthetic server price to exact paise")
+        XCTAssertFalse(bookingReference.exists)
         tapVisible(bookingAction("send"), named: "Send test request")
         XCTAssertTrue(bookingAction("retry-send").waitForExistence(timeout: 15))
         XCTAssertFalse(app.staticTexts[receipt].exists)
+        XCTAssertFalse(bookingReference.exists)
         app.terminate()
     }
 
@@ -131,16 +142,14 @@ final class BookingPreviewUITests: XCTestCase {
             XCTFail("Receipt missing after retry; replay=\(allowedReplay.contains(replayState) ? replayState : "unexpected"), transport=\(safeState), retry=\(retryVisible), rejected=\(rejected), render=\(safeRender)")
         }
         XCTAssertTrue(app.staticTexts[notConfirmed].exists)
-        let id = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", uuid)).firstMatch
-        XCTAssertTrue(id.exists)
-        let initialBookingID = id.label
+        let initialBookingID = displayedBookingID()
         let freshRead = app.staticTexts.matching(identifier: "isolated-booking-read-completed").firstMatch
         XCTAssertFalse(freshRead.exists)
         tapVisible(bookingAction("reopen"), named: "Check request status")
         let unavailable = app.staticTexts["We couldn’t check the request. Try again."]
         XCTAssertTrue(unavailable.waitForExistence(timeout: 15), "The dropped status response must remain retryable")
         XCTAssertTrue(app.staticTexts["Last known test request details"].exists)
-        XCTAssertTrue(app.staticTexts[initialBookingID].exists, "The known booking ID must stay visible")
+        XCTAssertEqual(displayedBookingID(), initialBookingID, "The known booking ID must stay visible")
         XCTAssertFalse(app.staticTexts["Test visit confirmed"].exists)
         XCTAssertFalse(app.staticTexts["isolated-booking-execution-step"].exists)
         XCTAssertFalse(bookingAction("load-quote").exists)
@@ -148,7 +157,8 @@ final class BookingPreviewUITests: XCTestCase {
         tapVisible(bookingAction("reopen"), named: "Check request status")
         XCTAssertTrue(freshRead.waitForExistence(timeout: 15), "No successful status read after the tap")
         XCTAssertEqual(freshRead.label, "Read complete: " + initialBookingID)
-        XCTAssertTrue(app.staticTexts[initialBookingID].waitForExistence(timeout: 15))
+        XCTAssertTrue(bookingReference.waitForExistence(timeout: 15))
+        XCTAssertEqual(displayedBookingID(), initialBookingID)
         XCTAssertTrue(app.staticTexts[receipt].exists)
         XCTAssertTrue(app.staticTexts[notConfirmed].exists)
     }
@@ -182,9 +192,7 @@ final class BookingPreviewUITests: XCTestCase {
         }
         XCTAssertTrue(app.staticTexts["Confirmed for this test only. No real visit is scheduled."].exists)
         XCTAssertTrue(freshRead.exists)
-        let id = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", uuid)).firstMatch
-        XCTAssertTrue(id.exists)
-        XCTAssertEqual(freshRead.label, "Read complete: " + id.label)
+        XCTAssertEqual(freshRead.label, "Read complete: " + displayedBookingID())
         XCTAssertFalse(app.staticTexts[notConfirmed].exists)
     }
 
@@ -198,13 +206,11 @@ final class BookingPreviewUITests: XCTestCase {
         XCTAssertTrue(step.waitForExistence(timeout: 5))
         XCTAssertEqual(step.label, "Step 5 of 6")
         XCTAssertFalse(app.staticTexts["Test visit completed"].exists)
-        let reference = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", uuid)).firstMatch
-        XCTAssertTrue(reference.exists)
-        let id = reference.label
+        let id = displayedBookingID()
         tapVisible(bookingAction("confirm-completion"), named: "Confirm test completion")
         XCTAssertTrue(app.staticTexts["Test visit completed"].waitForExistence(timeout: 25))
         XCTAssertEqual(step.label, "Step 6 of 6")
-        XCTAssertEqual(reference.label, id)
+        XCTAssertEqual(displayedBookingID(), id)
         XCTAssertFalse(bookingAction("confirm-completion").exists)
         app.terminate()
     }
@@ -218,9 +224,7 @@ final class BookingPreviewUITests: XCTestCase {
         let step = app.staticTexts["isolated-booking-execution-step"]
         XCTAssertTrue(step.waitForExistence(timeout: 5))
         XCTAssertEqual(step.label, "Step 6 of 6")
-        let reference = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", uuid)).firstMatch
-        XCTAssertTrue(reference.exists)
-        XCTAssertEqual(app.staticTexts["isolated-booking-read-completed"].label, "Read complete: " + reference.label)
+        XCTAssertEqual(app.staticTexts["isolated-booking-read-completed"].label, "Read complete: " + displayedBookingID())
         XCTAssertFalse(bookingAction("confirm-completion").exists)
     }
 
