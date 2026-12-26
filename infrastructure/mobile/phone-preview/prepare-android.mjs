@@ -1,0 +1,233 @@
+// Prepares a disposable checkout, never the normal release application.
+import { spawnSync } from "node:child_process";
+import console from "node:console";
+import process from "node:process";
+import { X509Certificate } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
+import { fileURLToPath, URL } from "node:url";
+
+const here = fileURLToPath(new URL(".", import.meta.url));
+const root = resolve(here, "../../..");
+const roles = {
+  customer: {
+    id: "in.ordelan.local.customer",
+    label: "Ordelan Customer Test",
+    port: 8081,
+  },
+  partner: {
+    id: "in.ordelan.local.partner",
+    label: "Ordelan Partner Test",
+    port: 8082,
+  },
+};
+const [role, caPath, confirmation, ...extra] = process.argv.slice(2);
+if (
+  !Object.hasOwn(roles, role ?? "") ||
+  !caPath ||
+  confirmation !== "--disposable-checkout" ||
+  extra.length
+) {
+  throw new Error(
+    "Usage: node prepare-android.mjs {customer|partner} <public-CA.pem> --disposable-checkout",
+  );
+}
+const { id, label, port } = roles[role];
+const appId = `${id}.phonetest`;
+const app = join(root, "apps", `${role}-mobile`);
+const configPath = join(app, "app.json");
+const packagePath = join(app, "package.json");
+const appConfig = JSON.parse(readFileSync(configPath, "utf8"));
+const manifest = JSON.parse(readFileSync(packagePath, "utf8"));
+const android = join(app, "android");
+const entryDir = join(app, role === "customer" ? "app" : "test-preview");
+const entry = join(entryDir, "phone-fixture.local.tsx");
+const session = join(entryDir, "phone-session.local.ts");
+if (
+  appConfig.expo.android.package !== id ||
+  manifest.main !== "app/index.tsx" ||
+  [
+    android,
+    entry,
+    session,
+    join(entryDir, "native-booking-bootstrap.local.ts"),
+  ].some(existsSync)
+)
+  throw new Error(
+    "Use a fresh disposable checkout with the original application configuration",
+  );
+
+// Only accept one short-lived self-signed public CA certificate, not a key or
+// a trust bundle. The operator retains its private key outside the checkout.
+const pem = readFileSync(resolve(caPath), "utf8").trim();
+if (
+  !/^-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----$/.test(
+    pem,
+  )
+)
+  throw new Error("Expected one public PEM certificate");
+const ca = new X509Certificate(pem);
+const now = Date.now();
+if (
+  !ca.ca ||
+  !ca.checkIssued(ca) ||
+  !ca.verify(ca.publicKey) ||
+  Date.parse(ca.validFrom) > now ||
+  Date.parse(ca.validTo) <= now ||
+  Date.parse(ca.validTo) - now > 26 * 60 * 60 * 1000
+)
+  throw new Error("Expected an active short-lived self-signed private test CA");
+
+function replaceOnce(source, from, to) {
+  const first = source.indexOf(from);
+  if (first < 0 || source.indexOf(from, first + from.length) >= 0)
+    throw new Error(
+      "Unexpected source template; review the current revision before preparing phone builds",
+    );
+  return source.slice(0, first) + to + source.slice(first + from.length);
+}
+function write(path, content) {
+  writeFileSync(path, content, { encoding: "utf8", flag: "wx" });
+}
+function edit(path, from, to) {
+  writeFileSync(path, replaceOnce(readFileSync(path, "utf8"), from, to));
+}
+function json(path, value) {
+  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+const support = join(here, "../booking-preview");
+let source;
+if (role === "customer") {
+  source = readFileSync(join(support, "native-booking-entry.tsx"), "utf8");
+  source = replaceOnce(
+    source,
+    'const sessionKey = "ordelan:ci:one-time-booking-session";',
+    'import { readPhoneSession } from "./phone-session.local";',
+  );
+  source = replaceOnce(
+    source,
+    "read: () => AsyncStorage.getItem(sessionKey),\n      consume: () => AsyncStorage.removeItem(sessionKey),",
+    'read: () => readPhoneSession("customer"),\n      consume: async () => {}, // Native handoff already consumed the private input.',
+  );
+  // The physical synthetic fixture must never open a real emergency dialer.
+  edit(
+    join(entryDir, "catalogue-preview.tsx"),
+    "<SafetyHelp storage={AsyncStorage} />",
+    "<SafetyHelp storage={AsyncStorage} guidanceOnly />",
+  );
+  write(
+    join(entryDir, "native-booking-bootstrap.local.ts"),
+    readFileSync(join(support, "native-booking-bootstrap.ts"), "utf8"),
+  );
+} else {
+  source = readFileSync(join(entryDir, "entry.tsx"), "utf8");
+  source = replaceOnce(
+    source,
+    'import AsyncStorage from "@react-native-async-storage/async-storage";',
+    'import { readPhoneSession } from "./phone-session.local";',
+  );
+  source = replaceOnce(
+    source,
+    'const sessionKey = "ordelan:ci:one-time-partner-offer-session";\nconst readSession = createOneTimeSessionReader(\n  () => AsyncStorage.getItem(sessionKey),\n  () => AsyncStorage.removeItem(sessionKey),\n);',
+    'const readSession = createOneTimeSessionReader(\n  () => readPhoneSession("partner"),\n  async () => {}, // Native handoff already consumed the private input.\n);',
+  );
+}
+write(entry, source);
+write(session, readFileSync(join(here, "phone-session.ts.template"), "utf8"));
+appConfig.expo.name = label;
+appConfig.expo.android.package = appId;
+appConfig.expo.platforms = ["android"];
+manifest.main = `${role === "customer" ? "app" : "test-preview"}/phone-fixture.local.tsx`;
+json(configPath, appConfig);
+json(packagePath, manifest);
+
+const require = createRequire(packagePath);
+const result = spawnSync(
+  process.execPath,
+  [
+    require.resolve("expo/bin/cli"),
+    "prebuild",
+    "--platform",
+    "android",
+    "--no-install",
+  ],
+  {
+    cwd: app,
+    stdio: "inherit",
+    env: { ...process.env, EXPO_NO_TELEMETRY: "1", EXPO_OFFLINE: "1" },
+  },
+);
+if (result.status !== 0)
+  throw new Error("Expo Android generation failed; discard this checkout");
+
+const androidApp = join(android, "app");
+const kotlinDir = join(androidApp, "src/main/java", ...appId.split("."));
+const kotlin = readFileSync(
+  join(here, "PhoneFixturePackage.kt.template"),
+  "utf8",
+)
+  .replaceAll("__PACKAGE__", "`in`" + appId.slice(2))
+  .replaceAll("__APP_ID__", appId)
+  .replaceAll("__ROLE__", role);
+write(join(kotlinDir, "PhoneFixturePackage.kt"), kotlin);
+edit(
+  join(kotlinDir, "MainApplication.kt"),
+  "// add(MyReactNativePackage())",
+  "if (BuildConfig.DEBUG) add(PhoneFixturePackage())",
+);
+edit(
+  join(kotlinDir, "MainApplication.kt"),
+  "    loadReactNative(this)",
+  "    if (BuildConfig.DEBUG) configurePrivatePhoneNetwork()\n    loadReactNative(this)",
+);
+edit(
+  join(androidApp, "src/main/AndroidManifest.xml"),
+  'android:allowBackup="true"',
+  'android:allowBackup="false" android:fullBackupContent="false"',
+);
+const debug = join(androidApp, "src/debug");
+edit(
+  join(debug, "AndroidManifest.xml"),
+  'android:usesCleartextTraffic="true"',
+  'android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/ordelan_private_network"',
+);
+mkdirSync(join(debug, "res/raw"), { recursive: true });
+mkdirSync(join(debug, "res/xml"), { recursive: true });
+write(join(debug, "res/raw/ordelan_phone_test_ca.pem"), `${pem}\n`);
+write(
+  join(debug, "res/xml/ordelan_private_network.xml"),
+  `<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+  <base-config cleartextTrafficPermitted="false">
+    <trust-anchors><certificates src="@raw/ordelan_phone_test_ca" /></trust-anchors>
+  </base-config>
+  <domain-config cleartextTrafficPermitted="true">
+    <domain includeSubdomains="false">localhost</domain>
+    <domain includeSubdomains="false">127.0.0.1</domain>
+    <trust-anchors><certificates src="@raw/ordelan_phone_test_ca" /></trust-anchors>
+  </domain-config>
+</network-security-config>
+`,
+);
+edit(
+  join(android, "gradle.properties"),
+  "EX_DEV_CLIENT_NETWORK_INSPECTOR=true",
+  "EX_DEV_CLIENT_NETWORK_INSPECTOR=false",
+);
+const gradleProperties = join(android, "gradle.properties");
+if (
+  readFileSync(gradleProperties, "utf8").includes("reactNativeDevServerPort=")
+)
+  throw new Error("Unexpected Metro port override");
+writeFileSync(
+  gradleProperties,
+  `${readFileSync(gradleProperties, "utf8")}\nreactNativeDevServerPort=${port}\n`,
+);
+console.log(
+  `Prepared ${appId} for Metro port ${port}; CA SHA-256 ${ca.fingerprint256}.`,
+);
+console.log(
+  "Build only :app:assembleDebug and inspect the signed APK identity, debug-only trust and native port. No APK or device verification was performed by this script.",
+);

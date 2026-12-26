@@ -1,0 +1,119 @@
+name: Private Android phone package compilation
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/private-android-phone-package.yml"
+      - "infrastructure/mobile/phone-preview/**"
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - role: customer
+            port: 8081
+            label: Ordelan Customer Test
+          - role: partner
+            port: 8082
+            label: Ordelan Partner Test
+    env:
+      CI: "true"
+      EXPO_NO_TELEMETRY: "1"
+      EXPO_OFFLINE: "1"
+      ROLE: ${{ matrix.role }}
+      EXPECTED_PORT: ${{ matrix.port }}
+      EXPECTED_LABEL: ${{ matrix.label }}
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          standalone: true
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+      - name: Test private handoff input without a device
+        run: node --test infrastructure/mobile/phone-preview/stage-android-input.test.mjs
+      - run: pnpm install --frozen-lockfile
+      - name: Prepare Android compilation toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$ANDROID_HOME/licenses/android-sdk-license"
+          test -x "$JAVA_HOME_21_X64/bin/javac"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -path '*/bin/sdkmanager' -type f -print | sort -V | tail -n 1)
+          fi
+          test -x "$sdkmanager"
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" --install 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006' </dev/null
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      - name: Compile disposable Debug package, inspect, and discard
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch=$(mktemp -d)
+          apk="$GITHUB_WORKSPACE/apps/$ROLE-mobile/android/app/build/outputs/apk/debug/app-debug.apk"
+          cleanup() {
+            status=$?
+            trap - EXIT
+            rm -f -- "$apk" || status=1
+            rm -rf -- "$scratch" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          # Compilation-only CA. Its private key must never leave this runner,
+          # and is discarded before compilation. No actual fixture is started.
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$scratch/key.pem" \
+            -out "$scratch/ca.pem" -days 1 -subj '/CN=Ordelan compile only' \
+            -addext 'basicConstraints=critical,CA:TRUE' >/dev/null 2>&1
+          rm -- "$scratch/key.pem"
+          node infrastructure/mobile/phone-preview/prepare-android.mjs "$ROLE" "$scratch/ca.pem" --disposable-checkout
+          cd "apps/$ROLE-mobile/android"
+          ./gradlew --no-daemon --console=plain :app:assembleDebug -PreactNativeArchitectures=arm64-v8a,x86_64
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          test -s "$apk"
+          "$tools/apksigner" verify "$apk"
+          "$tools/aapt" dump badging "$apk" > "$scratch/badging"
+          grep -Fq "package: name='in.ordelan.local.$ROLE.phonetest' " "$scratch/badging"
+          grep -Fq "application-label:'$EXPECTED_LABEL'" "$scratch/badging"
+          grep -Eq '^application-debuggable[[:space:]]*$' "$scratch/badging"
+          "$tools/aapt" dump --values resources "$apk" > "$scratch/resources"
+          python3 - "$scratch/resources" "$EXPECTED_PORT" <<'PY'
+          import re
+          import sys
+          lines = open(sys.argv[1], encoding="utf8").read().splitlines()
+          target = int(sys.argv[2])
+          for i, line in enumerate(lines):
+              if "integer/react_native_dev_server_port" not in line:
+                  continue
+              region = "\n".join(lines[i:i+5])
+              values = re.findall(r"\bd=(0x[0-9a-fA-F]+)\b", region)
+              print("Native Metro port resource:", region)
+              if any(int(value, 16) == target for value in values):
+                  break
+          else:
+              raise SystemExit("Native Metro port did not match the selected role")
+          PY
+          unzip -p "$apk" res/raw/ordelan_phone_test_ca.pem > "$scratch/apk-ca.pem"
+          test "$(openssl x509 -in "$scratch/ca.pem" -noout -fingerprint -sha256)" = "$(openssl x509 -in "$scratch/apk-ca.pem" -noout -fingerprint -sha256)"
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$scratch/manifest"
+          grep -Fq 'android:networkSecurityConfig' "$scratch/manifest"
+          grep -Eq 'android:allowBackup.*0x0[[:space:]]*$' "$scratch/manifest"
+          "$tools/aapt" dump xmltree "$apk" res/xml/ordelan_private_network.xml > "$scratch/network"
+          grep -Fq '"127.0.0.1"' "$scratch/network"
+          grep -Fq '"localhost"' "$scratch/network"
+          printf 'Compiled and inspected disposable %s Debug package; no APK published, no device test.\n' "$ROLE"

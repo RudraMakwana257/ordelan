@@ -1,0 +1,52 @@
+import { NativeModules } from "react-native";
+
+type Role = "customer" | "partner";
+type PrivateInput = { take(): Promise<string | null> };
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function loopbackOrigin(value: unknown): string {
+  if (typeof value !== "string") throw new Error("Invalid phone origin");
+  const url = new URL(value);
+  if (
+    url.protocol !== "https:" ||
+    url.hostname !== "127.0.0.1" ||
+    !url.port ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  )
+    throw new Error("Invalid phone origin");
+  return url.origin;
+}
+
+// Native code claims and deletes the only handoff, validates its role and
+// performs a non-redirecting, credential-free TLS check before exposing any
+// session to JS. A probe-only handoff returns null, even if an old session
+// existed before the operator explicitly discarded it.
+export async function readPhoneSession(role: Role): Promise<string | null> {
+  if (!__DEV__) throw new Error("Private phone input unavailable");
+  const input = NativeModules.OrdelanPrivatePhoneFixture as PrivateInput | undefined;
+  if (!input) throw new Error("Private phone input unavailable");
+  const raw = await input.take();
+  if (raw === null) return null;
+  const session: unknown = JSON.parse(raw);
+  if (
+    !record(session) ||
+    session.kind !== "session" ||
+    session.role !== role ||
+    !record(session.payload) ||
+    loopbackOrigin(session.payload.origin) !== loopbackOrigin(session.origin) ||
+    typeof session.expiresAt !== "number" ||
+    !Number.isSafeInteger(session.expiresAt) ||
+    Date.now() >= session.expiresAt ||
+    session.payload.loseFirstResponse === true
+  )
+    throw new Error("Invalid private phone session");
+  // The signed bearer and all authorization are still verified by the fixture.
+  return JSON.stringify(session.payload);
+}
