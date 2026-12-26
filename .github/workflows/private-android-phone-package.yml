@@ -45,6 +45,8 @@ jobs:
           node-version-file: .node-version
       - name: Test private handoff input without a device
         run: node --test infrastructure/mobile/phone-preview/stage-android-input.test.mjs
+      - name: Test private fixture preparation without a device
+        run: bash infrastructure/mobile/phone-preview/run-phone-fixture.test.sh
       - run: pnpm install --frozen-lockfile
       - name: Prepare Android compilation toolchain
         shell: bash
