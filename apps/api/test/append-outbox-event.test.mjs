@@ -122,6 +122,50 @@ test("outbox rejects data that would not be stored as a JSON object", async (t) 
   assert.deepEqual(JSON.parse(query.mock.calls[0].arguments[1][3]).data, {});
 });
 
+test("outbox rejects changed routing metadata after serialization", async (t) => {
+  const query = t.mock.fn(async () => {});
+  for (const changes of [
+    { type: "fixture.unrelated" },
+    { version: 2 },
+    { type: undefined },
+    { version: "1" },
+  ]) {
+    await assert.rejects(
+      appendOutboxEvent(
+        { query },
+        {
+          ...fixture,
+          payload: {
+            ...fixture.payload,
+            toJSON: () => ({ ...fixture.payload, ...changes }),
+          },
+        },
+      ),
+      {
+        name: "TypeError",
+        message: "Outbox payload type and version must survive serialization",
+      },
+    );
+  }
+  assert.equal(query.mock.callCount(), 0);
+
+  await appendOutboxEvent(
+    { query },
+    {
+      ...fixture,
+      payload: {
+        ...fixture.payload,
+        toJSON: () => ({ ...fixture.payload, data: { optional: null } }),
+      },
+    },
+  );
+  const payload = query.mock.calls[0].arguments[1][3];
+  assert.deepEqual(JSON.parse(payload), {
+    ...fixture.payload,
+    data: { optional: null },
+  });
+});
+
 test("outbox accepts the positive bigint bounds without rounding", async (t) => {
   const query = t.mock.fn(async () => {});
   for (const sequence of [1n, 9_223_372_036_854_775_807n]) {
