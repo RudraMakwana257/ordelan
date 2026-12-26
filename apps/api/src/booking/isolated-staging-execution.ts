@@ -63,8 +63,9 @@ export class IsolatedStagingExecution extends StagingExecutionPort {
   }
 
   async readCustomer(customerId: string, bookingId: string) {
-    if (customerId !== this.scope.customerId)
-      throw new ExecutionFailure("NOT_FOUND");
+    // The booking read already authorized the owner. Other customers have no
+    // execution overlay in this fixture and must not query its job store.
+    if (customerId !== this.scope.customerId) return null;
     return this.store.read(bookingId, this.scope);
   }
 
