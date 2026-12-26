@@ -52,6 +52,11 @@ jobs:
       - run: pnpm test
       - name: Check the Gate A prototype copy
         run: node --test docs/design/gate-a-copy.test.mjs
+      - name: Exercise founder offer preview recovery
+        run: >-
+          node --test
+          infrastructure/mobile/booking-preview/founder-queue-client.test.mjs
+          infrastructure/mobile/booking-preview/founder-queue-preview.test.mjs
       - run: pnpm build
       - name: Exercise worker process health
         run: pnpm --filter @ordelan/worker exec node --test test/health.test.mjs
