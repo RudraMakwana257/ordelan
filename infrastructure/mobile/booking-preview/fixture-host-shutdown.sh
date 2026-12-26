@@ -10,6 +10,10 @@ stop_fixture_host() {
   local pid=$1 grace_polls=${2:-100} kill_polls=${3:-20} attempt
   if fixture_host_active "$pid"; then
     kill -TERM "$pid" 2>/dev/null || true
+    # A stopped host can only handle the pending TERM after it resumes.
+    if fixture_host_active "$pid"; then
+      kill -CONT "$pid" 2>/dev/null || true
+    fi
   fi
   for ((attempt=0; attempt<grace_polls; attempt++)); do
     if ! fixture_host_active "$pid"; then

@@ -12,9 +12,10 @@ const helper = fileURLToPath(
   new URL("./fixture-host-shutdown.sh", import.meta.url),
 );
 
-for (const [name, signalHandler, expected] of [
+for (const [name, signalHandler, expected, stopFirst = false] of [
   ["graceful", "() => process.exit(0)", "0"],
   ["stalled", "() => {}", "1"],
+  ["stopped", "() => process.exit(0)", "0", true],
 ]) {
   test(`disposable host shutdown returns ${name} outcome and continues cleanup`, async () => {
     const root = await mkdtemp(join(tmpdir(), "ordelan-shutdown-"));
@@ -36,6 +37,14 @@ for (const [name, signalHandler, expected] of [
              sleep 0.1
            done
            test -f "$3/ready"
+           if [[ "$4" == true ]]; then
+             kill -STOP "$pid"
+             for ((i=0; i<50; i++)); do
+               [[ "$(ps -o stat= -p "$pid")" != T* ]] || break
+               sleep 0.1
+             done
+             [[ "$(ps -o stat= -p "$pid")" == T* ]]
+           fi
            status=0
            stop_fixture_host "$pid" 5 20 || status=$?
            if fixture_host_active "$pid"; then
@@ -48,6 +57,7 @@ for (const [name, signalHandler, expected] of [
           helper,
           program,
           root,
+          String(stopFirst),
         ],
         { timeout: 10000 },
       );
