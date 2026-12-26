@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { SafetyHelp } from "@ordelan/ui-mobile";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { getCatalogueTranslation } from "@ordelan/ui-mobile/catalogue-copy";
+import {
+  getCatalogueTranslation,
+  languages,
+} from "@ordelan/ui-mobile/catalogue-copy";
 import {
   ActivityIndicator,
   Pressable,
@@ -17,15 +20,15 @@ import type { PartnerExecutionClient } from "./offer-client";
 import type { OfferClient } from "./offer-client";
 import { createOfferFlow } from "./offer-flow";
 import type { OfferState } from "./offer-flow";
+import { createOfferLocalePreference } from "./offer-locale-preference";
 import { formatTestVisitTime, getOfferTiming } from "./offer-timing";
 
-const languages = {
-  en: "English",
-  hi: "हिन्दी",
-  gu: "ગુજરાતી",
-  "hi-Latn": "Hinglish",
-  "gu-Latn": "Gujlish",
-} as const;
+const localePreference = createOfferLocalePreference(
+  AsyncStorage,
+  (operation) => {
+    console.warn(`Could not ${operation} the test offer language preference.`);
+  },
+);
 
 const supportCopy = {
   en: [
@@ -95,6 +98,7 @@ export function OfferScreen({
   const [state, setState] = useState<OfferState>({ kind: "loading" });
   const [locale, setLocale] = useState<OfferLocale>("en");
   const flow = useRef<ReturnType<typeof createOfferFlow> | null>(null);
+  useEffect(() => localePreference.restore(setLocale).cancel, []);
   useEffect(() => {
     let active = true;
     async function initialize() {
@@ -298,27 +302,24 @@ export function OfferScreen({
         {testNotice[locale]}
       </Text>
       <View style={styles.languages}>
-        {Object.entries(languages).map(([id, name]) => {
-          if (!isOfferLocale(id)) return null;
-          return (
-            <Pressable
-              key={id}
-              style={styles.language}
-              accessibilityRole="button"
-              accessibilityState={{ selected: locale === id }}
-              accessibilityLanguage={id}
-              onPress={() => setLocale(id)}
-            >
-              <Text style={styles.detail}>{name}</Text>
-            </Pressable>
-          );
-        })}
+        {languages.map(({ id, label }) => (
+          <Pressable
+            key={id}
+            style={styles.language}
+            accessibilityRole="button"
+            accessibilityState={{ selected: locale === id }}
+            accessibilityLanguage={id}
+            onPress={() => {
+              setLocale(id);
+              void localePreference.save(id);
+            }}
+          >
+            <Text style={styles.detail}>{label}</Text>
+          </Pressable>
+        ))}
       </View>
     </ScrollView>
   );
-}
-function isOfferLocale(value: string): value is OfferLocale {
-  return Object.prototype.hasOwnProperty.call(languages, value);
 }
 const testNotice = {
   en: "Test only. No real visit, payment, or customer address. Closing this preview does not recover a previous acceptance.",
