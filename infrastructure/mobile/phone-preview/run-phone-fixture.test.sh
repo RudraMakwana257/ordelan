@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Exercise prepare in a throwaway checkout without PostgreSQL or a phone.
+set -euo pipefail
+umask 077
+here=$(cd "$(dirname "$0")" && pwd -P)
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+launcher=infrastructure/mobile/phone-preview/run-phone-fixture.sh
+checkout="$scratch/checkout"
+mkdir -p "$checkout/$(dirname "$launcher")" "$scratch/fixtures" \
+  "$scratch/path" "$scratch/selected tool"
+cp "$here/run-phone-fixture.sh" "$checkout/$launcher"
+cd "$checkout"
+git init -q
+git add -- "$launcher"
+git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false \
+  commit -qm 'Synthetic fixture launcher test'
+sha=$(git rev-parse HEAD)
+
+export TMPDIR="$scratch/fixtures"
+export ORDELAN_TEST_REAL_OPENSSL ORDELAN_TEST_OPENSSL_CALLS="$scratch/openssl-calls"
+ORDELAN_TEST_REAL_OPENSSL=$(command -v openssl)
+cat > "$scratch/path/openssl" <<'SH'
+#!/bin/sh
+printf '%s\n' 'LibreSSL synthetic stub'
+SH
+cat > "$scratch/selected tool/openssl" <<'SH'
+#!/bin/sh
+printf '%s\n' "$1" >> "$ORDELAN_TEST_OPENSSL_CALLS"
+exec "$ORDELAN_TEST_REAL_OPENSSL" "$@"
+SH
+chmod 700 "$scratch/path/openssl" "$scratch/selected tool/openssl"
+
+if PATH="$scratch/path:$PATH" ORDELAN_FIXTURE_OPENSSL= \
+  bash "$launcher" prepare "$sha" > "$scratch/rejected" 2>&1; then
+  printf '%s\n' 'Unsupported OpenSSL unexpectedly passed.' >&2
+  exit 1
+fi
+grep -qF 'OpenSSL 3 is required' "$scratch/rejected"
+test -z "$(ls -A "$TMPDIR")"
+
+PATH="$scratch/path:$PATH" ORDELAN_FIXTURE_OPENSSL="$scratch/selected tool/openssl" \
+  bash "$launcher" prepare "$sha" > "$scratch/accepted"
+test "$(cat "$ORDELAN_TEST_OPENSSL_CALLS")" = $'version\nreq\nreq\nx509'
+fixture=$(sed -n 's/^Private fixture directory: //p' "$scratch/accepted")
+test -d "$fixture"
+test "$(cat "$fixture/source-sha")" = "$sha"
+test ! -e "$fixture/ca.key"
+"$ORDELAN_TEST_REAL_OPENSSL" verify -no-CApath -no-CAstore -CAfile "$fixture/ca.pem" \
+  -verify_ip 127.0.0.1 -purpose sslserver "$fixture/cert.pem"
+if "$ORDELAN_TEST_REAL_OPENSSL" verify -no-CApath -no-CAstore -CAfile "$fixture/ca.pem" \
+  -verify_ip 127.0.0.2 -purpose sslserver "$fixture/cert.pem" >/dev/null 2>&1; then
+  printf '%s\n' 'The fixture certificate unexpectedly verified for the wrong IP.' >&2
+  exit 1
+fi
+printf '%s\n' 'Private phone fixture preparation verified without a device.'
