@@ -150,7 +150,11 @@ export function StagingBookingPanel({
     ? formatStagingPrice(formatLocale, visit.pricePaise)
     : null;
 
-  const detail = (label: string, value: string, selectable = false) => (
+  const detail = (
+    label: string,
+    value: string,
+    options: { selectable?: boolean; testID?: string } = {},
+  ) => (
     <View style={styles.detail}>
       <Text style={styles.detailLabel} accessibilityLanguage={locale}>
         {label}
@@ -158,7 +162,8 @@ export function StagingBookingPanel({
       <Text
         style={styles.detailValue}
         accessibilityLanguage={locale}
-        selectable={selectable}
+        selectable={options.selectable ?? false}
+        testID={options.testID}
       >
         {value}
       </Text>
@@ -241,7 +246,11 @@ export function StagingBookingPanel({
                 )}
             </>
           )}
-          {bookingId && detail(t("bookingId"), bookingId, true)}
+          {bookingId &&
+            detail(t("bookingId"), bookingId, {
+              selectable: true,
+              testID: "isolated-booking-id",
+            })}
           {lastVerified &&
             lastVerified.status !== "REQUESTED" &&
             detail(
