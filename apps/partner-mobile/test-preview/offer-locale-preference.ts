@@ -13,6 +13,7 @@ export function createOfferLocalePreference(
   warn: (operation: "read" | "write") => void,
 ) {
   let selected: OfferLocale | undefined;
+  let latestSelection = 0;
   let pendingWrite = Promise.resolve();
 
   return {
@@ -41,7 +42,9 @@ export function createOfferLocalePreference(
     save(locale: OfferLocale) {
       // A tap takes precedence over a late read, even across preview mounts.
       selected = locale;
+      const selection = ++latestSelection;
       pendingWrite = pendingWrite.then(async () => {
+        if (selection !== latestSelection) return;
         try {
           await storage.setItem(preferenceKey, locale);
         } catch {
