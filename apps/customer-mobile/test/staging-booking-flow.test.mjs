@@ -27,15 +27,18 @@ function review(loadedQuote = quote) {
 }
 
 test("a request cannot be shown as submitted from a tap or timeout", () => {
-  const sending = reduceBookingFlow(review(), {
+  const displayed = review();
+  const sending = reduceBookingFlow(displayed, {
     type: "send",
     key: "one-request",
+    displayed,
   });
   assert.equal(sending.phase, "sending");
   assert.equal(
     reduceBookingFlow(sending, {
       type: "send",
       key: "different-key",
+      displayed,
     }),
     sending,
   );
@@ -45,7 +48,10 @@ test("a request cannot be shown as submitted from a tap or timeout", () => {
   });
   assert.equal(uncertain.phase, "send-uncertain");
   assert.equal(reduceBookingFlow(uncertain, { type: "reset" }), uncertain);
-  const retry = reduceBookingFlow(uncertain, { type: "retry-send" });
+  const retry = reduceBookingFlow(uncertain, {
+    type: "retry-send",
+    displayed: uncertain,
+  });
   assert.deepEqual(retry.attempt, {
     quote: { id: quote.id, version: quote.version },
     key: "one-request",
@@ -71,17 +77,22 @@ test("a request cannot be shown as submitted from a tap or timeout", () => {
 test("only a current server stale-quote rejection opens a fresh quote", () => {
   // The preview clock can be ahead. A quoted deadline alone must not
   // prevent submission to the server that owns the expiry decision.
-  const sending = reduceBookingFlow(
-    review({ ...quote, expiresAt: "2000-01-01T00:00:00.000Z" }),
-    { type: "send", key: "original" },
-  );
+  const displayed = review({ ...quote, expiresAt: "2000-01-01T00:00:00.000Z" });
+  const sending = reduceBookingFlow(displayed, {
+    type: "send",
+    key: "original",
+    displayed,
+  });
   assert.equal(sending.phase, "sending");
   const uncertain = reduceBookingFlow(sending, {
     type: "send-uncertain",
     operation: sending.operation,
   });
   assert.equal(reduceBookingFlow(uncertain, { type: "load-quote" }), uncertain);
-  const retry = reduceBookingFlow(uncertain, { type: "retry-send" });
+  const retry = reduceBookingFlow(uncertain, {
+    type: "retry-send",
+    displayed: uncertain,
+  });
   assert.deepEqual(retry.attempt, sending.attempt);
   assert.equal(
     reduceBookingFlow(retry, {
@@ -99,7 +110,10 @@ test("only a current server stale-quote rejection opens a fresh quote", () => {
     reduceBookingFlow(stale, { type: "load-quote" }).phase,
     "loading-quote",
   );
-  assert.equal(reduceBookingFlow(stale, { type: "retry-send" }), stale);
+  assert.equal(
+    reduceBookingFlow(stale, { type: "retry-send", displayed: stale }),
+    stale,
+  );
 });
 
 test("an incomplete stale conflict keeps the same key until verified rejection", async () => {
@@ -299,9 +313,11 @@ test("a temporary status failure keeps the verified request until a fresh respon
 });
 
 test("send receipts and status responses cannot complete each other's operation", () => {
-  const sending = reduceBookingFlow(review(), {
+  const displayed = review();
+  const sending = reduceBookingFlow(displayed, {
     type: "send",
     key: "one-request",
+    displayed,
   });
   const reopening = reduceBookingFlow(initialBookingFlow, {
     type: "reopen",
@@ -341,9 +357,11 @@ test("a superseded quote does not overwrite the current view", () => {
 
 test("confirmation needs a matching fresh status read, never an assigned receipt", () => {
   const assigned = { ...booking, status: "ASSIGNED" };
-  const sending = reduceBookingFlow(review(), {
+  const displayed = review();
+  const sending = reduceBookingFlow(displayed, {
     type: "send",
     key: "one-request",
+    displayed,
   });
   assert.equal(
     reduceBookingFlow(sending, {
@@ -483,4 +501,46 @@ test("every verified execution snapshot survives a temporary read failure but no
       undefined,
     );
   }
+});
+
+test("delayed Send and Retry taps cannot use a replacement quote or attempt", () => {
+  const oldReview = review();
+  const newReview = review({ ...quote, id: "replacement-quote" });
+  // A restored flow can reuse the operation number after resetting.
+  assert.equal(oldReview.operation, newReview.operation);
+  assert.equal(
+    reduceBookingFlow(newReview, {
+      type: "send",
+      key: "delayed-send",
+      displayed: oldReview,
+    }),
+    newReview,
+  );
+  const newSend = reduceBookingFlow(newReview, {
+    type: "send",
+    key: "replacement-key",
+    displayed: newReview,
+  });
+  assert.equal(newSend.attempt.quote.id, "replacement-quote");
+  const olderAttempt = reduceBookingFlow(initialBookingFlow, {
+    type: "restore-attempt",
+    attempt: { key: "original-key", quote },
+  });
+  const currentAttempt = reduceBookingFlow(initialBookingFlow, {
+    type: "restore-attempt",
+    attempt: newSend.attempt,
+  });
+  assert.equal(
+    reduceBookingFlow(currentAttempt, {
+      type: "retry-send",
+      displayed: olderAttempt,
+    }),
+    currentAttempt,
+  );
+  const retry = reduceBookingFlow(currentAttempt, {
+    type: "retry-send",
+    displayed: currentAttempt,
+  });
+  assert.equal(retry.phase, "sending");
+  assert.deepEqual(retry.attempt, newSend.attempt);
 });
