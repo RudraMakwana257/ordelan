@@ -57,10 +57,10 @@ test("save failures don't disrupt selection or overwrite the latest warning", as
   };
 
   const oldWrite = controller.select(storage, "hi");
-  const newWrite = controller.select(storage, "gu");
-  assert.deepEqual(selected, ["hi", "gu"]);
   await Promise.resolve();
   assert.deepEqual(calls, ["hi"]);
+  const newWrite = controller.select(storage, "gu");
+  assert.deepEqual(selected, ["hi", "gu"]);
 
   first.reject(new Error("test failure"));
   await oldWrite;
@@ -72,6 +72,42 @@ test("save failures don't disrupt selection or overwrite the latest warning", as
   await controller.select(storage, "gu");
   assert.deepEqual(calls, ["hi", "gu", "gu"]);
   assert.deepEqual(unavailable, [false, false, true, false]);
+});
+
+test("only the latest queued choice is written after an active save", async () => {
+  const { controller, selected, unavailable } = harness();
+  const activeWrite = Promise.withResolvers();
+  const calls = [];
+  let saved = null;
+  const storage = {
+    async setItem(_key, value) {
+      calls.push(value);
+      if (calls.length === 1) await activeWrite.promise;
+      saved = value;
+    },
+    async getItem() {
+      return saved;
+    },
+  };
+
+  const first = controller.select(storage, "hi");
+  await Promise.resolve();
+  assert.deepEqual(calls, ["hi"]);
+
+  const second = controller.select(storage, "gu");
+  const third = controller.select(storage, "hi-Latn");
+  const latest = controller.select(storage, "gu-Latn");
+  assert.deepEqual(selected, ["hi", "gu", "hi-Latn", "gu-Latn"]);
+  assert.deepEqual(calls, ["hi"]);
+
+  activeWrite.resolve();
+  await Promise.all([first, second, third, latest]);
+  assert.deepEqual(calls, ["hi", "gu-Latn"]);
+  assert.deepEqual(unavailable, [false, false, false, false]);
+
+  const restarted = harness();
+  await restarted.controller.restore(storage).done;
+  assert.deepEqual(restarted.restored, ["gu-Latn"]);
 });
 
 test("a fresh controller can restore the saved locale or tolerate unavailable storage", async () => {
