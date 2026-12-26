@@ -19,7 +19,12 @@ sha=$(git rev-parse HEAD)
 
 export TMPDIR="$scratch/fixtures"
 export ORDELAN_TEST_REAL_OPENSSL ORDELAN_TEST_OPENSSL_CALLS="$scratch/openssl-calls"
-ORDELAN_TEST_REAL_OPENSSL=$(command -v openssl)
+if ! ORDELAN_TEST_REAL_OPENSSL=$(command -v "${ORDELAN_FIXTURE_OPENSSL:-openssl}") ||
+   ! openssl_version=$("$ORDELAN_TEST_REAL_OPENSSL" version 2>/dev/null) ||
+   [[ "$openssl_version" != 'OpenSSL 3.'* ]]; then
+  printf '%s\n' 'OpenSSL 3 is required for this test. Set ORDELAN_FIXTURE_OPENSSL to its executable.' >&2
+  exit 1
+fi
 cat > "$scratch/path/openssl" <<'SH'
 #!/bin/sh
 printf '%s\n' 'LibreSSL synthetic stub'
