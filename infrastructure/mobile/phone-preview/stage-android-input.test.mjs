@@ -20,7 +20,7 @@ const script = fileURLToPath(
 );
 
 test(
-  "Android staging only forwards a regular owner-private session within the byte limit",
+  "Android staging validates the private session before invoking ADB",
   { skip: process.platform === "win32" },
   (t) => {
     const directory = mkdtempSync(join(tmpdir(), "ordelan-android-handoff-"));
@@ -33,20 +33,22 @@ test(
       { mode: 0o700 },
     );
     const source = join(directory, "session.json");
-    const claims = Buffer.from(
-      JSON.stringify({
-        iss: "https://ordelan-simulator-fixture.invalid/auth/v1",
-        aud: "authenticated",
-        aal: "aal1",
-        exp: Math.floor(Date.now() / 1000) + 300,
-      }),
-    ).toString("base64url");
-    const session = JSON.stringify({
-      origin: "https://127.0.0.1:18443",
-      bearer: `synthetic.${claims}.placeholder`,
-      key: "synthetic-test-key",
-      serviceId: "10000000-0000-4000-8000-000000000001",
-    });
+    const claims = {
+      iss: "https://ordelan-simulator-fixture.invalid/auth/v1",
+      aud: "authenticated",
+      aal: "aal1",
+      exp: Math.floor(Date.now() / 1000) + 300,
+    };
+    function sessionWithClaims(input) {
+      const encoded = Buffer.from(JSON.stringify(input)).toString("base64url");
+      return JSON.stringify({
+        origin: "https://127.0.0.1:18443",
+        bearer: `synthetic.${encoded}.placeholder`,
+        key: "synthetic-test-key",
+        serviceId: "10000000-0000-4000-8000-000000000001",
+      });
+    }
+    const session = sessionWithClaims(claims);
     function stage(path, nodeArgs = []) {
       writeFileSync(calls, "");
       return spawnSync(
@@ -63,12 +65,12 @@ test(
         },
       );
     }
-    function assertRejected(result) {
+    function assertRejected(
+      result,
+      message = /Expected a small owner-private fixture file/,
+    ) {
       assert.equal(result.status, 1, result.error?.message ?? result.stderr);
-      assert.match(
-        result.stderr,
-        /Expected a small owner-private fixture file/,
-      );
+      assert.match(result.stderr, message);
       assert.equal(readFileSync(calls, "utf8"), "");
     }
 
@@ -77,6 +79,19 @@ test(
     assert.equal(accepted.status, 0, accepted.stderr);
     assert.match(accepted.stdout, /Staged private partner session input/);
     assert.equal(readFileSync(calls, "utf8"), "called\n".repeat(4));
+
+    for (const invalid of [
+      { ...claims, exp: String(claims.exp) },
+      null,
+      { ...claims, exp: claims.exp - 600 },
+      { ...claims, exp: claims.exp + 1200 },
+    ]) {
+      writeFileSync(source, sessionWithClaims(invalid));
+      assertRejected(
+        stage(source),
+        /Invalid or expired private fixture bearer/,
+      );
+    }
 
     writeFileSync(source, session.padEnd(60001, " "));
     assertRejected(stage(source));
