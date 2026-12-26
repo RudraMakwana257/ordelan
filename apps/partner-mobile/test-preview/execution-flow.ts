@@ -19,8 +19,8 @@ export function createExecutionFlow(
   let active = true;
   let busy = false;
   let current: ExecutionState = { kind: "loading" };
-  // Keep the version boundary even when an invalid read clears the display.
-  let latestVerified: Pick<ExecutionJob, "bookingId" | "version"> | undefined;
+  // Retain the verified version boundary even when a read clears the display.
+  let versionFloor: Pick<ExecutionJob, "bookingId" | "version"> | undefined;
 
   function apply(next: ExecutionState) {
     if (active) {
@@ -58,6 +58,12 @@ export function createExecutionFlow(
           // No automatic replay. An ambiguous write may have committed.
           try {
             await client.advanceJob(gesture.job);
+            // A resolved command has a validated next-version receipt. Keep
+            // showing only read data, but do not offer the superseded action.
+            versionFloor = {
+              bookingId: gesture.job.bookingId,
+              version: gesture.job.version + 1,
+            };
           } catch {
             /* Reconcile by signed read below. */
           }
@@ -67,14 +73,14 @@ export function createExecutionFlow(
           throw new Error("Unexpected test job");
         if (
           job &&
-          latestVerified?.bookingId === job.bookingId &&
-          job.version < latestVerified.version
+          versionFloor?.bookingId === job.bookingId &&
+          job.version < versionFloor.version
         ) {
           apply({ kind: "unavailable", ...snapshot });
           return;
         }
         if (job)
-          latestVerified = { bookingId: job.bookingId, version: job.version };
+          versionFloor = { bookingId: job.bookingId, version: job.version };
         apply(job ? { kind: "ready", job } : { kind: "empty" });
       } catch (error) {
         apply({
