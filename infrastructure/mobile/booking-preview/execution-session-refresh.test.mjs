@@ -132,3 +132,68 @@ test("a visible credential acknowledges the phase even if its temporary cleanup 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("shutdown retries a temporary removal without delaying the next phase", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ordelan-session-"));
+  let failedPath;
+  let attempts = 0;
+  const refresh = createExecutionSessionRefresher(
+    root,
+    async (role) => ({ role, bearer: `synthetic-${role}` }),
+    {
+      async removeTemporary(path) {
+        if (++attempts === 1) {
+          failedPath = path;
+          throw new Error("Synthetic temporary removal failure");
+        }
+        await unlink(path);
+      },
+    },
+  );
+  try {
+    await refresh.issueNext();
+    await refresh.issueNext();
+    assert.equal(
+      JSON.parse(await readFile(failedPath, "utf8")).bearer,
+      "synthetic-partner",
+    );
+    await refresh.dispose();
+    assert.equal(attempts, 3);
+    assert.deepEqual(await readdir(root), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a persistent temporary removal failure lets host cleanup continue", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "ordelan-session-"));
+  const failure = new Error("Synthetic persistent removal failure");
+  const warnings = t.mock.method(globalThis.console, "warn", () => {});
+  const refresh = createExecutionSessionRefresher(
+    root,
+    async () => ({ bearer: "synthetic-partner" }),
+    {
+      async removeTemporary() {
+        throw failure;
+      },
+    },
+  );
+  try {
+    await refresh.issueNext();
+    await refresh.dispose();
+    await assert.rejects(stat(join(root, "partner-execution-session.json")), {
+      code: "ENOENT",
+    });
+    assert.deepEqual(
+      warnings.mock.calls.map((call) => call.arguments),
+      [
+        ["Could not remove a disposable execution session temporary file."],
+        [
+          "Could not remove a disposable execution session temporary file at shutdown.",
+        ],
+      ],
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -20,6 +20,7 @@ export function createExecutionSessionRefresher(
   let closed = false;
   const written = [];
   const pending = new Set();
+  const pendingTemporaryRemovals = [];
   return {
     issueNext() {
       if (closed || issuing || next === phases.length)
@@ -53,6 +54,7 @@ export function createExecutionSessionRefresher(
             try {
               await removeTemporary(temporary);
             } catch {
+              pendingTemporaryRemovals.push(temporary);
               globalThis.console.warn(
                 "Could not remove a disposable execution session temporary file.",
               );
@@ -72,7 +74,22 @@ export function createExecutionSessionRefresher(
     async dispose() {
       closed = true;
       await Promise.allSettled([...pending]);
-      await Promise.all(written.map((path) => removeFinal(path)));
+      const [published, temporary] = await Promise.all([
+        Promise.allSettled(written.map((path) => removeFinal(path))),
+        Promise.allSettled(
+          pendingTemporaryRemovals.map((path) => removeTemporary(path)),
+        ),
+      ]);
+      // Let the host finish its other cleanup if only temporary files remain.
+      if (temporary.some((result) => result.status === "rejected"))
+        globalThis.console.warn(
+          "Could not remove a disposable execution session temporary file at shutdown.",
+        );
+      const errors = published
+        .filter((result) => result.status === "rejected")
+        .map((result) => result.reason);
+      if (errors.length)
+        throw new AggregateError(errors, "Could not remove execution fixtures");
     },
   };
 }
