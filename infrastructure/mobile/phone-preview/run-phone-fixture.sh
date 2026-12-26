@@ -19,6 +19,11 @@ git diff --quiet "$sha" -- infrastructure packages apps/api ||
   fail 'Fixture source or API/database files differ from the reviewed revision.'
 [[ -z "$(git ls-files --others --exclude-standard -- infrastructure packages apps/api)" ]] ||
   fail 'Unexpected untracked fixture or API/database files.'
+fixture_openssl=${ORDELAN_FIXTURE_OPENSSL:-openssl}
+if ! fixture_openssl_version=$("$fixture_openssl" version 2>/dev/null) ||
+   [[ "$fixture_openssl_version" != 'OpenSSL 3.'* ]]; then
+  fail 'OpenSSL 3 is required. Set ORDELAN_FIXTURE_OPENSSL to your existing OpenSSL 3 executable.'
+fi
 if [[ "$mode" = prepare ]]; then
   [[ "$#" = 2 ]] || fail 'Expected prepare REVIEWED_SHA only.'
   parent=$(cd "${TMPDIR:-/tmp}" && pwd -P)
@@ -30,16 +35,16 @@ if [[ "$mode" = prepare ]]; then
   trap 'exit 143' TERM
   # The public root is shared by the two builds and this one local fixture.
   # The root signing key is destroyed as soon as the sole leaf is issued.
-  openssl req -new -x509 -newkey rsa:2048 -nodes -days 1 \
+  "$fixture_openssl" req -new -x509 -newkey rsa:2048 -nodes -days 1 \
     -subj '/CN=Ordelan private phone root' \
     -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
     -addext 'keyUsage=critical,keyCertSign,cRLSign' \
     -keyout "$d/ca.key" -out "$d/ca.pem" >/dev/null 2>&1
-  openssl req -new -newkey rsa:2048 -nodes -subj '/CN=127.0.0.1' \
+  "$fixture_openssl" req -new -newkey rsa:2048 -nodes -subj '/CN=127.0.0.1' \
     -keyout "$d/key.pem" -out "$d/leaf.csr" >/dev/null 2>&1
   printf '%s\n' 'basicConstraints=critical,CA:FALSE' \
     'extendedKeyUsage=serverAuth' 'subjectAltName=IP:127.0.0.1' >"$d/leaf.ext"
-  openssl x509 -req -in "$d/leaf.csr" -CA "$d/ca.pem" -CAkey "$d/ca.key" \
+  "$fixture_openssl" x509 -req -in "$d/leaf.csr" -CA "$d/ca.pem" -CAkey "$d/ca.key" \
     -CAcreateserial -days 1 -sha256 -extfile "$d/leaf.ext" -out "$d/cert.pem" >/dev/null 2>&1
   rm -- "$d/ca.key" "$d/ca.srl" "$d/leaf.csr" "$d/leaf.ext"
   printf '%s\n' "$sha" >"$d/source-sha"
@@ -82,8 +87,8 @@ if (!isAbsolute(input) || input !== d || !dir.isDirectory() ||
 process.stdout.write(d);
 JS
 )
-openssl verify -no-CApath -no-CAstore -CAfile "$d/ca.pem" -verify_ip 127.0.0.1 -purpose sslserver "$d/cert.pem" >/dev/null
-[[ "$(openssl x509 -in "$d/cert.pem" -pubkey -noout)" = "$(openssl pkey -in "$d/key.pem" -pubout)" ]] ||
+"$fixture_openssl" verify -no-CApath -no-CAstore -CAfile "$d/ca.pem" -verify_ip 127.0.0.1 -purpose sslserver "$d/cert.pem" >/dev/null
+[[ "$("$fixture_openssl" x509 -in "$d/cert.pem" -pubkey -noout)" = "$("$fixture_openssl" pkey -in "$d/key.pem" -pubout)" ]] ||
   fail 'Fixture leaf and private key do not match.'
 # Build before starting the 20-minute actor session. Never overwrite another host script.
 host_script="$root/apps/api/scripts/isolated-booking-host.mjs"
@@ -144,7 +149,7 @@ done < <(compgen -e)
 export PGHOST=127.0.0.1 PGPORT="$port" PGDATABASE=ordelan_local PGUSER=ordelan_bootstrap
 export PGCONNECT_TIMEOUT=3 PGSSLMODE=disable
 export PGPASSWORD
-PGPASSWORD=$(openssl rand -hex 32)
+PGPASSWORD=$("$fixture_openssl" rand -hex 32)
 printf '%s\n' "$PGPASSWORD" >"$d/pgpw"
 "$PG_BIN/initdb" -A scram-sha-256 -U "$PGUSER" --pwfile="$d/pgpw" -D "$d/db" --no-locale --encoding=UTF8 >/dev/null
 rm -- "$d/pgpw"
@@ -154,9 +159,9 @@ db_start_attempted=true
 [[ "$("$PG_BIN/psql" -X -qAt -d postgres -v ON_ERROR_STOP=1 -c 'SHOW data_directory')" = "$d/db" ]] ||
   fail 'Database identity does not match the disposable cluster.'
 "$PG_BIN/psql" -X -q -v ON_ERROR_STOP=1 -d postgres -c 'CREATE DATABASE ordelan_local'
-probe_pw=$(openssl rand -hex 32)
-migrate_pw=$(openssl rand -hex 32)
-runtime_pw=$(openssl rand -hex 32)
+probe_pw=$("$fixture_openssl" rand -hex 32)
+migrate_pw=$("$fixture_openssl" rand -hex 32)
+runtime_pw=$("$fixture_openssl" rand -hex 32)
 # All substituted values are newly generated lowercase hex (not shell arguments).
 "$PG_BIN/psql" -X -q -v ON_ERROR_STOP=1 >"$d/database-setup.log" 2>&1 <<SQL
 CREATE ROLE ordelan_probe LOGIN PASSWORD '$probe_pw';
