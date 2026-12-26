@@ -62,6 +62,11 @@ export type BookingEvent<
   | { readonly type: "retry-send" }
   | { readonly type: "reopen"; readonly bookingId: string }
   | {
+      readonly type: "confirm-completion";
+      readonly operation: number;
+      readonly bookingId: string;
+    }
+  | {
       readonly type: "send-receipt" | "status-read";
       readonly operation: number;
       readonly booking: Booking;
@@ -82,7 +87,7 @@ export function reduceBookingFlow<
   state: BookingFlow<Quote, Booking>,
   event: BookingEvent<Quote, Booking>,
 ): BookingFlow<Quote, Booking> {
-  // Ignore responses from an older lookup or a superseded attempt.
+  // Ignore responses and completion gestures from superseded operations.
   if ("operation" in event && event.operation !== state.operation) return state;
   const next = state.operation + 1;
   switch (event.type) {
@@ -128,7 +133,14 @@ export function reduceBookingFlow<
       return state.phase === "sending"
         ? { phase: event.type, operation: state.operation }
         : state;
-    case "reopen": {
+    case "reopen":
+    case "confirm-completion": {
+      if (
+        event.type === "confirm-completion" &&
+        (state.phase !== "confirmed" ||
+          state.booking.status !== "AWAITING_CONFIRMATION")
+      )
+        return state;
       const bookingId = event.bookingId.toLowerCase();
       const eligible =
         state.phase === "idle" ||
