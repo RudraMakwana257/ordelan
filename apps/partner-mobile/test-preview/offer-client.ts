@@ -111,7 +111,7 @@ export function createOfferClient(
     }
 
     async function exchange(): Promise<unknown> {
-      const response = await fetchRequest(url, {
+      const init: RequestInit = {
         method: write ? "POST" : "GET",
         headers: {
           Accept: "application/json",
@@ -127,12 +127,16 @@ export function createOfferClient(
         credentials: "omit",
         redirect: "error",
         signal: abort.signal,
-      }).catch((cause: unknown) => {
+      };
+      let response: Response;
+      try {
+        response = await fetchRequest(url, init);
+      } catch (cause) {
         if (!isJobRead) throw cause;
         throw new PartnerJobReadUnavailable("Test job read unavailable", {
           cause,
         });
-      });
+      }
       if (response.redirected || (response.url && response.url !== url))
         throw new Error("Unexpected test offer endpoint");
       if (!write && (response.status === 401 || response.status === 403))
@@ -142,11 +146,14 @@ export function createOfferClient(
           throw new PartnerJobReadUnavailable("Test job read unavailable");
         if (response.status !== 200)
           throw new Error("Test job outcome unavailable");
-        const text = await response.text().catch((cause: unknown) => {
+        let text: string;
+        try {
+          text = await response.text();
+        } catch (cause) {
           throw new PartnerJobReadUnavailable("Test job read unavailable", {
             cause,
           });
-        });
+        }
         // An invalid JSON or wire payload is not an offline snapshot.
         return JSON.parse(text);
       }
