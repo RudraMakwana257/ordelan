@@ -77,6 +77,13 @@ test(
     assert.match(html, /Booking is not available on this website\./);
     assert.doesNotMatch(html, /<(?:form|input|textarea|select)\b/i);
     assertFragmentLinks(html);
+    const firstLink = /<a(?=\s)[^>]*>[^<]*<\/a>/i.exec(html)?.[0];
+    assert.match(firstLink ?? "", /href="#main-content"/);
+    assert.match(firstLink ?? "", />Skip to main content<\/a>/);
+    assert.match(
+      html,
+      /<main\b(?=[^>]*\bid="main-content")(?=[^>]*\btabindex="-1")[^>]*>/i,
+    );
 
     const crawlers = await globalThis.fetch(`${base}/robots.txt`, {
       signal: t.signal,
