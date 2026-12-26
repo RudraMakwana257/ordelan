@@ -49,6 +49,38 @@ test("execution work only starts after PostgreSQL confirms BEGIN", async () => {
   assert.deepEqual(releases, [false]);
 });
 
+test("execution returns work only after PostgreSQL confirms COMMIT", async () => {
+  const { store, commands, releases } = executionConnection({
+    [begin]: "BEGIN",
+    COMMIT: "COMMIT",
+  });
+  const receipt = { bookingId: "synthetic-booking" };
+  const result = await store.transaction(async () => {
+    assert.deepEqual(commands, ["identity", begin]);
+    return receipt;
+  });
+  assert.equal(result, receipt);
+  assert.deepEqual(commands, ["identity", begin, "COMMIT"]);
+  assert.deepEqual(releases, [false]);
+});
+
+test("execution rejects a receipt after an unconfirmed COMMIT", async () => {
+  const { store, commands, releases } = executionConnection({
+    [begin]: "BEGIN",
+    COMMIT: "ROLLBACK",
+    ROLLBACK: "ROLLBACK",
+  });
+  await assert.rejects(
+    store.transaction(async () => {
+      assert.deepEqual(commands, ["identity", begin]);
+      return { bookingId: "synthetic-booking" };
+    }),
+    { code: "SERVICE_UNAVAILABLE" },
+  );
+  assert.deepEqual(commands, ["identity", begin, "COMMIT", "ROLLBACK"]);
+  assert.deepEqual(releases, [false]);
+});
+
 for (const [name, reply, discard] of [
   ["confirmed rollback", "ROLLBACK", false],
   ["unconfirmed rollback", "SELECT", true],
