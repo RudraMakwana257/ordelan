@@ -33,8 +33,20 @@ test("native preparation rejects a mismatched inbox and recovers the same sessio
 
   const bookingPath = `/v1/bookings/${bookingId}`;
   const deadline = "2030-01-01T03:30:00.000Z";
+  const startAt = "2030-01-01T04:30:00.000Z";
+  const endAt = "2030-01-01T05:00:00.000Z";
+  const openOffer = {
+    id: offerId,
+    bookingId,
+    serviceId,
+    version: 1,
+    status: "OPEN",
+    expiresAt: deadline,
+    startAt,
+    endAt,
+  };
   const offerKeys = [];
-  let inboxBookingId = "50000000-0000-4000-8000-000000000001";
+  let inboxOffer = openOffer;
   let queueReads = 0;
   const json = (body, status = 200) =>
     globalThis.Response.json(body, { status });
@@ -52,8 +64,8 @@ test("native preparation rejects a mismatched inbox and recovers the same sessio
               bookingId,
               bookingVersion: 1,
               confirmationDeadline: deadline,
-              startAt: "2030-01-01T04:30:00.000Z",
-              endAt: "2030-01-01T05:00:00.000Z",
+              startAt,
+              endAt,
             },
           ],
         });
@@ -77,7 +89,7 @@ test("native preparation rejects a mismatched inbox and recovers the same sessio
         );
       case "/v1/partners/me/offers":
         assert.equal(init.headers.Authorization, "Bearer " + operator.partner);
-        return json({ offers: [{ id: offerId, bookingId: inboxBookingId }] });
+        return json({ offers: [inboxOffer] });
       default:
         assert.fail("Unexpected native fixture request");
     }
@@ -94,17 +106,40 @@ test("native preparation rejects a mismatched inbox and recovers the same sessio
     bookingId,
     output,
   ];
-  const prepare = (attempt) =>
-    import(`./native-partner-offer.mjs?attempt=${attempt}`);
+  let attempt = 0;
+  const prepare = () =>
+    import(`./native-partner-offer.mjs?attempt=${++attempt}`);
 
-  await assert.rejects(prepare(1), /Partner inbox booking did not match/);
+  inboxOffer = {
+    ...openOffer,
+    bookingId: "50000000-0000-4000-8000-000000000001",
+  };
+  await assert.rejects(prepare(), /Partner inbox booking did not match/);
   await assert.rejects(stat(output), { code: "ENOENT" });
 
-  inboxBookingId = bookingId;
-  await prepare(2);
+  const mismatches = {
+    serviceId: "60000000-0000-4000-8000-000000000001",
+    version: 2,
+    status: "ACCEPTED",
+    expiresAt: "2030-01-01T03:31:00.000Z",
+    startAt: "2030-01-01T04:31:00.000Z",
+    endAt: "2030-01-01T05:01:00.000Z",
+  };
+  for (const [field, value] of Object.entries(mismatches)) {
+    inboxOffer = { ...openOffer, [field]: value };
+    await assert.rejects(
+      prepare(),
+      /Partner inbox details did not match/,
+      field,
+    );
+    await assert.rejects(stat(output), { code: "ENOENT" });
+  }
+
+  inboxOffer = openOffer;
+  await prepare();
   const first = await readFile(output, "utf8");
   assert.equal((await stat(output)).mode & 0o777, 0o600);
-  await prepare(3);
+  await prepare();
   assert.equal(await readFile(output, "utf8"), first);
   assert.equal(JSON.parse(first).key, offerId);
   assert.equal(
@@ -112,12 +147,17 @@ test("native preparation rejects a mismatched inbox and recovers the same sessio
     1,
     "Partner handoff does not depend on a second queue read",
   );
-  assert.deepEqual(offerKeys, Array(3).fill(`founder-queue-${bookingId}-1`));
+  assert.deepEqual(
+    offerKeys,
+    Array(3 + Object.keys(mismatches).length).fill(
+      `founder-queue-${bookingId}-1`,
+    ),
+  );
 
   const otherSession = JSON.stringify({ ...JSON.parse(first), key: serviceId });
   await writeFile(output, otherSession);
   await assert.rejects(
-    prepare(4),
+    prepare(),
     /Existing Partner session belongs to another offer/,
   );
   assert.equal(await readFile(output, "utf8"), otherSession);
