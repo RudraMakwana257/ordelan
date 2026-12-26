@@ -164,6 +164,37 @@ test("an authorized capacity decision can stop retrying, unlike an ambiguous fai
   }
 });
 
+for (const field of ["requestId", "message"]) {
+  test(`a whitespace-only rejection ${field} leaves the request retryable`, async () => {
+    const { client, calls } = mockClient(
+      {
+        status: 409,
+        body: {
+          error: {
+            code: "ADMISSION_FULL",
+            message: "Admission unavailable",
+            requestId: "synthetic-request",
+            [field]: " \t\n",
+          },
+        },
+      },
+      { status: 201, body: booking },
+    );
+    const input = { quoteId, quoteVersion: 1 };
+    await assert.rejects(client.send(input, "original-key"), (error) => {
+      return !(error instanceof StagingBookingRejected);
+    });
+    assert.deepEqual(await client.send(input, "original-key"), booking);
+    assert.deepEqual(
+      calls.map((call) => [call.headers["Idempotency-Key"], call.body]),
+      [
+        ["original-key", JSON.stringify(input)],
+        ["original-key", JSON.stringify(input)],
+      ],
+    );
+  });
+}
+
 test("only an interrupted or temporarily unavailable status read allows showing a stale request", async () => {
   const { client } = mockClient(
     new Error("Network disconnected"),
