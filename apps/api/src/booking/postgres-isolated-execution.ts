@@ -162,14 +162,16 @@ export class PostgresIsolatedExecution implements ExecutionStore {
     const db = await this.connect();
     let discard = false;
     try {
-      await db.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+      const begin = await db.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+      if (begin.command !== "BEGIN") missing();
       const result = await work(new PostgresExecutionTransaction(db));
       const commit = await db.query("COMMIT");
       if (commit.command !== "COMMIT") missing();
       return result;
     } catch (error) {
       try {
-        await db.query("ROLLBACK");
+        const rollback = await db.query("ROLLBACK");
+        discard = rollback.command !== "ROLLBACK";
       } catch {
         discard = true;
       }

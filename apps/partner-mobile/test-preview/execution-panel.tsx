@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
   executionCopy,
+  executionStage,
   partnerAction,
 } from "@ordelan/ui-mobile/execution-preview";
 import { getCatalogueTranslation } from "@ordelan/ui-mobile/catalogue-copy";
@@ -40,6 +41,8 @@ export function ExecutionPartnerPanel({
       : undefined;
   const visibleJob = readyJob ?? lastVerified;
   const action = readyJob ? partnerAction(readyJob.status) : undefined;
+  // A stale visit is read-only context, not a newly verified progress step.
+  const stage = readyJob ? executionStage(readyJob.status, locale) : undefined;
   const visit = visibleJob
     ? getExecutionVisitDetails(visibleJob, locale)
     : undefined;
@@ -63,6 +66,33 @@ export function ExecutionPartnerPanel({
           ? copy.states[state.job.status]
           : copy[state.kind]}
       </Text>
+      {stage ? (
+        <View style={styles.progress}>
+          <Text
+            accessibilityLanguage={locale}
+            testID="partner-test-execution-step"
+            style={styles.progressStep}
+          >
+            {stage.label}
+          </Text>
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={styles.progressTrack}
+          >
+            {Array.from({ length: stage.total }, (_, index) => (
+              <View
+                key={index}
+                style={[
+                  styles.progressSegment,
+                  index + 1 <= stage.step && styles.progressReached,
+                  index + 1 === stage.step && styles.progressCurrent,
+                ]}
+              />
+            ))}
+          </View>
+        </View>
+      ) : null}
       {visibleJob ? (
         <>
           {lastVerified ? (
@@ -149,6 +179,22 @@ const styles = StyleSheet.create({
   },
   heading: { color: "#163328", fontSize: 21, fontWeight: "700" },
   status: { color: "#163328", fontSize: 17, fontWeight: "600" },
+  progress: {
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: "#f0f3eb",
+    gap: 9,
+  },
+  progressStep: { color: "#46594c", fontSize: 15, fontWeight: "600" },
+  progressTrack: { flexDirection: "row", gap: 5 },
+  progressSegment: {
+    flex: 1,
+    minHeight: 7,
+    backgroundColor: "#cdd8cc",
+    borderRadius: 4,
+  },
+  progressReached: { backgroundColor: "#73977c" },
+  progressCurrent: { backgroundColor: "#184132" },
   note: { color: "#495c51", fontSize: 15 },
   visitDetails: {
     backgroundColor: "#f0f3eb",
