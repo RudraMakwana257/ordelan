@@ -13,8 +13,18 @@ export function observeFixtureTransport(server) {
   let reset = 0;
   let timeout = 0;
   let other = 0;
+  let tlsWithHttp = 0;
+  let requests = 0;
+  const awaitingHttp = new WeakSet();
   server.on("connection", () => tcp++);
-  server.on("secureConnection", () => tls++);
+  server.on("secureConnection", (socket) => {
+    tls++;
+    awaitingHttp.add(socket);
+  });
+  server.on("request", ({ socket }) => {
+    requests++;
+    if (awaitingHttp.delete(socket)) tlsWithHttp++;
+  });
   server.on("tlsClientError", (error) => {
     const code = error?.code;
     if (certificateAlerts.has(code)) certificate++;
@@ -25,5 +35,6 @@ export function observeFixtureTransport(server) {
   });
   return () =>
     `fixture-transport: tcp=${tcp} tls=${tls} certificate-alert=${certificate} other-tls-error=${reset + timeout + other}\n` +
-    `fixture-tls-other: reset=${reset} timeout=${timeout} unclassified=${other}`;
+    `fixture-tls-other: reset=${reset} timeout=${timeout} unclassified=${other}\n` +
+    `fixture-http-transport: tls-with-http=${tlsWithHttp} requests=${requests}`;
 }
