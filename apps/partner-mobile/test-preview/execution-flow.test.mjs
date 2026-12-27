@@ -132,3 +132,61 @@ test("wrong booking and empty fresh reads clear or reject a prior snapshot", asy
   await flow.refresh();
   assert.deepEqual(states.at(-1), { kind: "unavailable" });
 });
+
+test("an older read keeps the newer visit read-only until a current read arrives", async () => {
+  const states = [];
+  const writes = [];
+  const responses = [onWay, assigned, assigned, { ...onWay }, arrived];
+  const flow = createExecutionFlow(
+    {
+      async listJobs() {
+        return responses.shift();
+      },
+      async advanceJob(job) {
+        writes.push(job);
+      },
+    },
+    assigned.bookingId,
+    (state) => states.push(state),
+  );
+  const latest = () => states.at(-1);
+  await flow.refresh();
+  await flow.refresh();
+  assert.deepEqual(latest(), { kind: "unavailable", lastVerified: onWay });
+  await flow.refresh({ job: assigned, action: "en-route" });
+  assert.deepEqual(writes, []);
+  await flow.refresh();
+  assert.deepEqual(latest(), { kind: "unavailable", lastVerified: onWay });
+  await flow.refresh();
+  assert.deepEqual(latest(), { kind: "ready", job: onWay });
+  await flow.refresh({ job: latest().job, action: "arrive" });
+  assert.deepEqual(writes, [onWay]);
+  assert.deepEqual(latest(), { kind: "ready", job: arrived });
+});
+
+test("clearing a displayed visit does not make an older version actionable", async () => {
+  const responses = [onWay, new Error("invalid read"), assigned, arrived];
+  let state;
+  const flow = createExecutionFlow(
+    {
+      async listJobs() {
+        const next = responses.shift();
+        if (next instanceof Error) throw next;
+        return next;
+      },
+      async advanceJob() {
+        assert.fail("A refresh must not send a write");
+      },
+    },
+    assigned.bookingId,
+    (next) => (state = next),
+  );
+  await flow.refresh();
+  assert.deepEqual(state, { kind: "ready", job: onWay });
+  await flow.refresh();
+  assert.deepEqual(state, { kind: "unavailable" });
+  await flow.refresh();
+  assert.deepEqual(state, { kind: "unavailable" });
+  await flow.refresh();
+  assert.deepEqual(state, { kind: "ready", job: arrived });
+});

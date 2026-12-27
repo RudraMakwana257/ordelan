@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { SafetyHelp } from "@ordelan/ui-mobile";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getCatalogueTranslation } from "@ordelan/ui-mobile/catalogue-copy";
 import {
   ActivityIndicator,
@@ -177,6 +179,7 @@ export function OfferScreen({
           {labels[0]}
         </Text>
       </View>
+      <SafetyHelp storage={AsyncStorage} guidanceOnly />
       {state.kind === "empty" && executionPanel}
       <View>
         <Text accessibilityLanguage={locale} style={styles.label}>
@@ -277,7 +280,7 @@ export function OfferScreen({
           testID={canAccept ? "partner-test-accept" : "partner-test-refresh"}
           style={styles.primary}
           onPress={() => {
-            if (canAccept) void flow.current?.submit();
+            if (canAccept) void flow.current?.submit(state);
             else void flow.current?.refresh();
           }}
         >

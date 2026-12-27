@@ -202,13 +202,19 @@ export function IsolatedBookingPreview({
       if (!selectedId) return;
       if (
         action === "confirm-completion" &&
-        (previous.phase !== "confirmed" ||
-          previous.booking.status !== "AWAITING_CONFIRMATION" ||
-          !connection.client.confirmCompletion)
+        (flow.phase !== "confirmed" || !connection.client.confirmCompletion)
       )
         return;
       const bookingId = selectedId.toLowerCase();
-      const pending = transition({ type: "reopen", bookingId });
+      const pending = transition(
+        action === "confirm-completion" && flow.phase === "confirmed"
+          ? {
+              type: "confirm-completion",
+              bookingId: flow.booking.id,
+              operation: flow.operation,
+            }
+          : { type: "reopen", bookingId },
+      );
       if (pending === previous || pending.phase !== "reopening") return;
       try {
         if (action === "confirm-completion" && previous.phase === "confirmed") {
