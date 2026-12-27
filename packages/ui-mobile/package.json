@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     ".": "./src/safety-help.tsx",
-    "./catalogue-copy": "./src/catalogue-copy.ts"
+    "./catalogue-copy": "./src/catalogue-copy.ts",
+    "./execution-preview": "./src/execution-preview.ts"
   },
   "scripts": {
     "lint": "eslint .",

@@ -32,5 +32,5 @@ await writeContract(
 await writeContract(
   "openapi.staging-booking.json",
   await createStagingOpenApiDocument(),
-  "/v1/admin/bookings/pending,/v1/admin/bookings/{bookingId}/offers,/v1/bookings,/v1/bookings/{id},/v1/offers/{offerId}/accept,/v1/partners/me/offers,/v1/quotes",
+  "/v1/admin/bookings/pending,/v1/admin/bookings/{bookingId}/offers,/v1/bookings,/v1/bookings/{bookingId}/arrive,/v1/bookings/{bookingId}/confirm-completion,/v1/bookings/{bookingId}/en-route,/v1/bookings/{bookingId}/start,/v1/bookings/{bookingId}/submit-completion,/v1/bookings/{id},/v1/offers/{offerId}/accept,/v1/partners/me/jobs,/v1/partners/me/offers,/v1/quotes",
 );
