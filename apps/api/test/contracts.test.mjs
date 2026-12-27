@@ -61,6 +61,17 @@ test("generated health contract matches the live API routes and success payloads
         "/v1/admin/bookings/11111111-1111-1111-1111-111111111111/offers",
       ],
       ["GET", "/v1/partners/me/offers"],
+      ["GET", "/v1/partners/me/jobs"],
+      ...[
+        "en-route",
+        "arrive",
+        "start",
+        "submit-completion",
+        "confirm-completion",
+      ].map((action) => [
+        "POST",
+        `/v1/bookings/11111111-1111-1111-1111-111111111111/${action}`,
+      ]),
       ["POST", "/v1/offers/11111111-1111-1111-1111-111111111111/accept"],
     ]) {
       const unregistered = await adapter.getInstance().inject({ method, url });
