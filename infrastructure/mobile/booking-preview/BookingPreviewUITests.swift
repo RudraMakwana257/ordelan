@@ -142,6 +142,7 @@ final class BookingPreviewUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Last known test request details"].exists)
         XCTAssertTrue(app.staticTexts[initialBookingID].exists, "The known booking ID must stay visible")
         XCTAssertFalse(app.staticTexts["Test visit confirmed"].exists)
+        XCTAssertFalse(app.staticTexts["isolated-booking-execution-step"].exists)
         XCTAssertFalse(bookingAction("load-quote").exists)
         XCTAssertFalse(freshRead.exists)
         tapVisible(bookingAction("reopen"), named: "Check request status")
@@ -185,6 +186,42 @@ final class BookingPreviewUITests: XCTestCase {
         XCTAssertTrue(id.exists)
         XCTAssertEqual(freshRead.label, "Read complete: " + id.label)
         XCTAssertFalse(app.staticTexts[notConfirmed].exists)
+    }
+
+    func testRelaunchConfirmsCompletedTestVisit() {
+        let next = app.buttons.matching(identifier: "catalogue-resume-request").firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 45))
+        openDetail(from: next, named: "Resume test request")
+        tapVisible(bookingAction("reopen"), named: "Check request status")
+        XCTAssertTrue(app.staticTexts["Waiting for customer confirmation (test)"].waitForExistence(timeout: 20))
+        let step = app.staticTexts["isolated-booking-execution-step"]
+        XCTAssertTrue(step.waitForExistence(timeout: 5))
+        XCTAssertEqual(step.label, "Step 5 of 6")
+        XCTAssertFalse(app.staticTexts["Test visit completed"].exists)
+        let reference = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", uuid)).firstMatch
+        XCTAssertTrue(reference.exists)
+        let id = reference.label
+        tapVisible(bookingAction("confirm-completion"), named: "Confirm test completion")
+        XCTAssertTrue(app.staticTexts["Test visit completed"].waitForExistence(timeout: 25))
+        XCTAssertEqual(step.label, "Step 6 of 6")
+        XCTAssertEqual(reference.label, id)
+        XCTAssertFalse(bookingAction("confirm-completion").exists)
+        app.terminate()
+    }
+
+    func testRelaunchShowsCompletedTestVisit() {
+        let next = app.buttons.matching(identifier: "catalogue-resume-request").firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 45))
+        openDetail(from: next, named: "Resume test request")
+        tapVisible(bookingAction("reopen"), named: "Check request status")
+        XCTAssertTrue(app.staticTexts["Test visit completed"].waitForExistence(timeout: 20))
+        let step = app.staticTexts["isolated-booking-execution-step"]
+        XCTAssertTrue(step.waitForExistence(timeout: 5))
+        XCTAssertEqual(step.label, "Step 6 of 6")
+        let reference = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", uuid)).firstMatch
+        XCTAssertTrue(reference.exists)
+        XCTAssertEqual(app.staticTexts["isolated-booking-read-completed"].label, "Read complete: " + reference.label)
+        XCTAssertFalse(bookingAction("confirm-completion").exists)
     }
 
 }

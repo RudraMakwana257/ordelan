@@ -72,5 +72,76 @@ final class PartnerOfferUITests: XCTestCase {
                       "A relaunched Partner app must not reopen the consumed test session")
         XCTAssertFalse(button.exists)
         XCTAssertFalse(bookingReference.exists)
+        XCTAssertTrue(app.buttons["safety-help-trigger"].exists,
+                      "Bundled guidance must not require a signed test session")
     }
+    func testAdvancesAssignedTestVisit() {
+        let app = XCUIApplication()
+        app.launch()
+        let status = app.staticTexts["partner-test-execution-status"]
+        XCTAssertTrue(waitForTitle("Test visit confirmed", on: status, timeout: 45))
+        let safety = app.buttons["safety-help-trigger"]
+        XCTAssertTrue(safety.waitForExistence(timeout: 5))
+        XCTAssertTrue(safety.isHittable)
+        safety.tap()
+        XCTAssertTrue(app.staticTexts["safety-help-panel-heading"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Guidance language"].exists)
+        XCTAssertFalse(app.buttons["safety-help-dialer"].exists,
+                       "The disposable preview must not offer a real dialer action")
+        let back = app.buttons["safety-help-back"]
+        for _ in 0..<4 {
+            if back.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(back.isHittable)
+        back.tap()
+        for _ in 0..<4 {
+            if safety.isHittable { break }
+            app.swipeDown()
+        }
+        XCTAssertTrue(safety.isHittable)
+        XCTAssertTrue(waitForTitle("Test visit confirmed", on: status, timeout: 10),
+                      "Closing safety guidance must not change a test job")
+        let reference = app.staticTexts["partner-test-execution-booking-id"]
+        XCTAssertTrue(reference.waitForExistence(timeout: 15))
+        let id = reference.label
+        XCTAssertNotNil(UUID(uuidString: id))
+        let service = app.staticTexts["partner-test-execution-service"]
+        let startTime = app.staticTexts["partner-test-execution-start-time"]
+        let endTime = app.staticTexts["partner-test-execution-end-time"]
+        XCTAssertTrue(service.waitForExistence(timeout: 5))
+        XCTAssertEqual(service.label, "Cabinet hinge repair")
+        XCTAssertTrue(startTime.exists)
+        XCTAssertTrue(endTime.exists)
+        let originalStart = startTime.label
+        let originalEnd = endTime.label
+        XCTAssertTrue(originalStart.hasSuffix(" IST"))
+        XCTAssertTrue(originalEnd.hasSuffix(" IST"))
+        XCTAssertNotEqual(originalStart, originalEnd)
+        let steps = [
+            ("en-route", "Mark en route (test)", "Partner on the way (test)"),
+            ("arrive", "Mark arrived (test)", "Partner arrived (test)"),
+            ("start", "Start test work", "Work in progress (test)"),
+            ("submit-completion", "Request test completion", "Waiting for customer confirmation (test)")
+        ]
+        for (action, label, expected) in steps {
+            let button = app.buttons["partner-test-execution-\(action)"]
+            XCTAssertTrue(button.waitForExistence(timeout: 15))
+            for _ in 0..<4 {
+                if button.isHittable { break }
+                app.swipeUp()
+            }
+            XCTAssertTrue(button.isHittable)
+            XCTAssertEqual(button.label, label)
+            button.tap()
+            XCTAssertTrue(waitForTitle(expected, on: status, timeout: 25))
+            XCTAssertEqual(reference.label, id)
+            XCTAssertEqual(service.label, "Cabinet hinge repair")
+            XCTAssertEqual(startTime.label, originalStart)
+            XCTAssertEqual(endTime.label, originalEnd)
+        }
+        XCTAssertFalse(app.buttons["partner-test-execution-confirm-completion"].exists)
+        app.terminate()
+    }
+
 }

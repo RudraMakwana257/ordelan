@@ -45,6 +45,8 @@ import {
 import { FounderQueuePort } from "./isolated-founder-queue.js";
 import { StagingFounderQueueController } from "./staging-founder-queue.controller.js";
 import { StagingDispatchController } from "./staging-dispatch.controller.js";
+import { StagingExecutionController } from "./staging-execution.controller.js";
+import { StagingExecutionPort } from "./staging-execution.port.js";
 import { StagingDispatchPort } from "./staging-dispatch.port.js";
 
 function stagingCustomer() {
@@ -186,9 +188,12 @@ export class StagingBookingModule {
     booking: StagingBookingPort,
     dispatch?: StagingDispatchPort,
     founderQueue?: FounderQueuePort,
+    execution?: StagingExecutionPort,
   ): DynamicModule {
     if (founderQueue && !dispatch)
       throw new Error("Founder queue requires isolated dispatch");
+    if (execution && !dispatch)
+      throw new Error("Execution requires isolated dispatch");
     return {
       module: StagingBookingModule,
       imports: [AuthModule.register(auth)],
@@ -196,6 +201,7 @@ export class StagingBookingModule {
         StagingBookingController,
         ...(dispatch ? [StagingDispatchController] : []),
         ...(founderQueue ? [StagingFounderQueueController] : []),
+        ...(execution ? [StagingExecutionController] : []),
       ],
       providers: [
         { provide: StagingBookingPort, useValue: booking },
@@ -204,6 +210,9 @@ export class StagingBookingModule {
           : []),
         ...(founderQueue
           ? [{ provide: FounderQueuePort, useValue: founderQueue }]
+          : []),
+        ...(execution
+          ? [{ provide: StagingExecutionPort, useValue: execution }]
           : []),
         { provide: APP_FILTER, useClass: StagingRequestFilter },
       ],
