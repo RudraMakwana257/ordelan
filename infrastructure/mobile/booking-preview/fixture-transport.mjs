@@ -1,4 +1,8 @@
 // Disposable fixture diagnostics use fixed counters, never exception text.
+import console from "node:console";
+import { appendFileSync } from "node:fs";
+import process from "node:process";
+
 const certificateAlerts = new Set([
   "ERR_SSL_SSLV3_ALERT_BAD_CERTIFICATE",
   "ERR_SSL_SSLV3_ALERT_CERTIFICATE_UNKNOWN",
@@ -6,7 +10,10 @@ const certificateAlerts = new Set([
   "ERR_SSL_SSLV3_ALERT_CERTIFICATE_EXPIRED",
 ]);
 
-export function observeFixtureTransport(server) {
+export function observeFixtureTransport(
+  server,
+  summaryPath = process.env.GITHUB_STEP_SUMMARY,
+) {
   let tcp = 0;
   let tls = 0;
   let certificate = 0;
@@ -33,8 +40,24 @@ export function observeFixtureTransport(server) {
       timeout++;
     else other++;
   });
-  return () =>
-    `fixture-transport: tcp=${tcp} tls=${tls} certificate-alert=${certificate} other-tls-error=${reset + timeout + other}\n` +
-    `fixture-tls-other: reset=${reset} timeout=${timeout} unclassified=${other}\n` +
-    `fixture-http-transport: tls-with-http=${tlsWithHttp} requests=${requests}`;
+  return () => {
+    const summary =
+      `fixture-transport: tcp=${tcp} tls=${tls} certificate-alert=${certificate} other-tls-error=${reset + timeout + other}\n` +
+      `fixture-tls-other: reset=${reset} timeout=${timeout} unclassified=${other}\n` +
+      `fixture-http-transport: tls-with-http=${tlsWithHttp} requests=${requests}`;
+    // The simulator runner forwards only its original allowlisted log lines.
+    if (summaryPath) {
+      try {
+        appendFileSync(
+          summaryPath,
+          `\n### Fixture transport\n\n\`\`\`text\n${summary}\n\`\`\`\n`,
+        );
+      } catch {
+        console.warn(
+          "Could not write the disposable fixture transport summary.",
+        );
+      }
+    }
+    return summary;
+  };
 }
