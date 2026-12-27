@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { URL } from "node:url";
 import { assignKnownSyntheticBooking } from "./assign-known-synthetic-booking.mjs";
 
 const bookingId = "10000000-0000-4000-8000-000000000001";
@@ -13,14 +14,33 @@ const fixture = {
   partner: "test.partner.session",
   partnerId,
 };
-const openOffer = { id: offerId, bookingId, status: "OPEN", version: 1 };
+const expiresAt = "2030-01-02T04:00:00.000Z";
+const openOffer = {
+  id: offerId,
+  bookingId,
+  status: "OPEN",
+  version: 1,
+  expiresAt,
+};
+const acceptance = {
+  id: offerId,
+  bookingId,
+  status: "ACCEPTED",
+  version: 2,
+  acceptedAt: "2030-01-02T03:59:59.999Z",
+};
 
-function responseSequence(created, listed, after = { offers: [] }) {
+function responseSequence(
+  created,
+  listed,
+  after = { offers: [] },
+  accepted = acceptance,
+) {
   const calls = [];
   const responses = [
     [201, created],
     [200, { offers: [listed] }],
-    [200, { ...openOffer, status: "ACCEPTED", version: 2 }],
+    [200, accepted],
     [200, after],
   ];
   return {
@@ -80,6 +100,7 @@ for (const [field, value] of [
   ["bookingId", otherBookingId],
   ["status", "ACCEPTED"],
   ["version", 2],
+  ["expiresAt", "2030-01-02T04:00:01.000Z"],
 ]) {
   test(`does not accept when the listed offer has a different ${field}`, async () => {
     const api = responseSequence(
@@ -93,6 +114,37 @@ for (const [field, value] of [
     assert.deepEqual(
       api.calls.map(([method]) => method),
       ["POST", "GET"],
+    );
+  });
+}
+
+test("does not read the Partner inbox when the created deadline is invalid", async () => {
+  const api = responseSequence(
+    { ...openOffer, partnerId, expiresAt: "2030-02-30T04:00:00.000Z" },
+    openOffer,
+  );
+  await assert.rejects(
+    assignKnownSyntheticBooking(fixture, bookingId, api.request),
+    /Created offer did not match/,
+  );
+  assert.equal(api.calls.length, 1);
+});
+
+for (const acceptedAt of [undefined, expiresAt, "2030-01-02T04:00:00.001Z"]) {
+  test(`rejects a receipt with acceptance timestamp ${acceptedAt}`, async () => {
+    const api = responseSequence(
+      { ...openOffer, partnerId },
+      openOffer,
+      { offers: [] },
+      { ...acceptance, acceptedAt },
+    );
+    await assert.rejects(
+      assignKnownSyntheticBooking(fixture, bookingId, api.request),
+      /Acceptance receipt did not match/,
+    );
+    assert.deepEqual(
+      api.calls.map(([method]) => method),
+      ["POST", "GET", "POST"],
     );
   });
 }
