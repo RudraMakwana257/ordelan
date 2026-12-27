@@ -75,13 +75,14 @@ cleanup() {
     "$root/apps/customer-mobile/app/native-booking-bootstrap.local.ts" "$root/apps/api/scripts/isolated-booking-host.mjs"
   if [[ -f "$d/host.log" ]]; then
     grep -E '^fixture-transport: tcp=[0-9]+ tls=[0-9]+ certificate-alert=[0-9]+ other-tls-error=[0-9]+$' "$d/host.log" || true
+    grep -E '^fixture-tls-other: reset=[0-9]+ timeout=[0-9]+ unclassified=[0-9]+$' "$d/host.log" || true
     grep -E '^fixture-http: (quote|request|read) [0-9]{3}$' "$d/host.log" || true
   fi
   rm -rf "$d" "$root/apps/customer-mobile/ios" || true
   exit "$status"
 }
 trap cleanup EXIT
-node --test "$SUPPORT_DIR"/{native-booking-bootstrap,fixture-host-shutdown}.test.mjs
+node --test "$SUPPORT_DIR"/{native-booking-bootstrap,fixture-host-shutdown,fixture-transport}.test.mjs
 if [[ "$partner_ui" = true ]]; then
   node --test "$SUPPORT_DIR"/{founder-queue-client,founder-queue-preview,native-partner-offer,execution-session-refresh}.test.mjs
 fi
