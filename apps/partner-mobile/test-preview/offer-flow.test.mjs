@@ -51,8 +51,8 @@ test("only explicit same-key retry resolves a lost response and an incomplete co
   const flow = createOfferFlow(api, key, (state) => states.push(state));
   await flow.refresh();
   assert.equal(states.at(-1).kind, "open");
-  const sending = flow.submit();
-  await flow.submit(); // Synchronous lock prevents a double submit.
+  const sending = flow.submit(states.at(-1));
+  await flow.submit(states.at(-1)); // Synchronous lock prevents a double submit.
   assert.equal(acceptCalls, 1);
   resume(new Error("Lost response"));
   await sending;
@@ -63,7 +63,7 @@ test("only explicit same-key retry resolves a lost response and an incomplete co
     2,
     "An empty/list refresh cannot replace ambiguity",
   );
-  await flow.submit();
+  await flow.submit(states.at(-1));
   assert.equal(states.at(-1).kind, "uncertain");
   await flow.refresh();
   assert.equal(
@@ -71,7 +71,7 @@ test("only explicit same-key retry resolves a lost response and an incomplete co
     3,
     "An incomplete conflict cannot reopen the inbox",
   );
-  await flow.submit();
+  await flow.submit(states.at(-1));
   assert.deepEqual(states.at(-1), { kind: "accepted", offer, receipt });
   assert.equal(history.length, 4);
   const [firstWrite, ...retries] = history.slice(1);
@@ -94,7 +94,7 @@ test("only explicit same-key retry resolves a lost response and an incomplete co
     firstWrite.init.headers.Authorization,
     "Bearer " + options.bearer,
   );
-  await flow.submit();
+  await flow.submit(states.at(-1));
   assert.equal(acceptCalls, 3);
 });
 
@@ -120,11 +120,14 @@ test("empty, denied, invalid and unavailable inboxes never accept", async () => 
         return response;
       }),
       key,
-      (state) => states.push(state.kind),
+      (state) => states.push(state),
     );
     await flow.refresh();
-    await flow.submit();
-    assert.deepEqual(states, ["loading", expected]);
+    await flow.submit(states.at(-1));
+    assert.deepEqual(
+      states.map((state) => state.kind),
+      ["loading", expected],
+    );
     assert.equal(calls, 1);
   }
 });
@@ -146,18 +149,14 @@ test("a mismatched receipt stays uncertain; a definitive offer conflict is not a
   ];
   const states = [];
   const api = createOfferClient(options, async () => responses.shift());
-  const flow = createOfferFlow(api, key, (state) => states.push(state.kind));
+  const flow = createOfferFlow(api, key, (state) => states.push(state));
   await flow.refresh();
-  await flow.submit();
-  await flow.submit();
-  assert.deepEqual(states, [
-    "loading",
-    "open",
-    "sending",
-    "uncertain",
-    "sending",
-    "closed",
-  ]);
+  await flow.submit(states.at(-1));
+  await flow.submit(states.at(-1));
+  assert.deepEqual(
+    states.map((state) => state.kind),
+    ["loading", "open", "sending", "uncertain", "sending", "closed"],
+  );
 });
 
 test("stock entry cannot reach the preview and the preview rejects external origins", async () => {
@@ -271,10 +270,10 @@ test("an invalid acceptance time stays uncertain; a valid leap-day retry can con
   const states = [];
   const flow = createOfferFlow(client, key, (state) => states.push(state));
   await flow.refresh();
-  await flow.submit();
+  await flow.submit(states.at(-1));
   assert.equal(states.at(-1).kind, "uncertain");
   assert.equal(writes, 1);
-  await flow.submit();
+  await flow.submit(states.at(-1));
   assert.deepEqual(states.at(-1), {
     kind: "accepted",
     offer: leapOffer,
@@ -302,10 +301,10 @@ test("only a receipt strictly before the offer cutoff can confirm", async () => 
   const flow = createOfferFlow(client, key, (state) => states.push(state));
   await flow.refresh();
   for (const label of ["at cutoff", "after cutoff"]) {
-    await flow.submit();
+    await flow.submit(states.at(-1));
     assert.equal(states.at(-1).kind, "uncertain", label);
   }
-  await flow.submit();
+  await flow.submit(states.at(-1));
   assert.deepEqual(states.at(-1), {
     kind: "accepted",
     offer: expiring,
@@ -357,4 +356,124 @@ test("a failed fixture removal never exposes a session", async () => {
   const first = read();
   await assert.rejects(first, /fixture removal failed/);
   assert.equal(read(), first);
+});
+
+test("execution commands use the freshly read version, reject status mismatches and retain the retry key", async () => {
+  const job = {
+    bookingId: offer.bookingId,
+    version: 2,
+    status: "ASSIGNED",
+    serviceId: offer.serviceId,
+    startAt: offer.startAt,
+    endAt: offer.endAt,
+  };
+  const requests = [];
+  const responses = [
+    { jobs: [{ ...job, version: 3 }] },
+    { jobs: [job] },
+    new Error("lost response"),
+    { bookingId: job.bookingId, version: 3, status: "EN_ROUTE" },
+    { jobs: [{ ...job, version: 3, status: "EN_ROUTE" }] },
+  ];
+  const client = createOfferClient(options, async (url, init) => {
+    requests.push({ url, ...init });
+    const body = responses.shift();
+    if (body instanceof Error) throw body;
+    return globalThis.Response.json(body);
+  });
+  await assert.rejects(client.listJobs(), /Invalid test visit/);
+  assert.deepEqual(await client.listJobs(), job);
+  await assert.rejects(
+    client.advanceJob({ ...job, version: 6, status: "AWAITING_CONFIRMATION" }),
+    /Invalid test execution intent/,
+  );
+  await assert.rejects(client.advanceJob(job), /lost response/);
+  await client.advanceJob(job);
+  assert.equal(
+    requests[2].headers["Idempotency-Key"],
+    requests[3].headers["Idempotency-Key"],
+  );
+  assert.equal(
+    requests[2].url,
+    `${options.origin}/v1/bookings/${job.bookingId}/en-route`,
+  );
+  assert.deepEqual(JSON.parse(requests[2].body), { bookingVersion: 2 });
+  assert.equal((await client.listJobs()).status, "EN_ROUTE");
+});
+
+for (const field of ["requestId", "message"]) {
+  test(`a whitespace-only offer conflict ${field} cannot retire the acceptance intent`, async () => {
+    const history = [];
+    const states = [];
+    let accepts = 0;
+    const api = createOfferClient(options, async (url, init) => {
+      history.push({ url, init });
+      if (init.method === "GET")
+        return globalThis.Response.json({ offers: [offer] });
+      if (++accepts === 1)
+        return globalThis.Response.json(
+          {
+            error: {
+              code: "OFFER_CONFLICT",
+              requestId: "synthetic-request",
+              message: "The offer is no longer open",
+              [field]: " \t\n",
+            },
+          },
+          { status: 409 },
+        );
+      return globalThis.Response.json(receipt);
+    });
+    const flow = createOfferFlow(api, key, (state) => states.push(state));
+    await flow.refresh();
+    await flow.submit(states.at(-1));
+    assert.deepEqual(states.at(-1), { kind: "uncertain", offer });
+    await flow.refresh();
+    assert.equal(history.length, 2, "Ambiguity cannot reopen the inbox");
+    await flow.submit(states.at(-1));
+    assert.deepEqual(states.at(-1), { kind: "accepted", offer, receipt });
+    assert.equal(history.length, 3);
+    const [first, retry] = history.slice(1);
+    assert.equal(retry.url, first.url);
+    assert.equal(retry.init.body, first.init.body);
+    assert.equal(
+      retry.init.headers["Idempotency-Key"],
+      first.init.headers["Idempotency-Key"],
+    );
+  });
+}
+
+test("a delayed Accept tap cannot send after an inbox refresh or replace an explicit retry", async () => {
+  const states = [];
+  const writes = [];
+  const api = createOfferClient(options, async (url, init) => {
+    if (init.method === "GET")
+      return globalThis.Response.json({ offers: [offer] });
+    writes.push({ url, body: init.body, key: init.headers["Idempotency-Key"] });
+    if (writes.length === 1) throw new Error("Lost response");
+    return globalThis.Response.json(receipt);
+  });
+  const flow = createOfferFlow(api, key, (state) => states.push(state));
+  const displayed = () => states.at(-1);
+
+  await flow.refresh();
+  const firstDisplay = displayed();
+  await flow.refresh();
+  const latestDisplay = displayed();
+  assert.deepEqual(latestDisplay, firstDisplay);
+  assert.notEqual(latestDisplay, firstDisplay);
+
+  await flow.submit(firstDisplay);
+  assert.equal(writes.length, 0, "A tap from the earlier inbox cannot accept");
+  await flow.submit(latestDisplay);
+  assert.equal(writes.length, 1);
+  assert.equal(displayed().kind, "uncertain");
+
+  const retryDisplay = displayed();
+  await flow.submit(latestDisplay);
+  assert.equal(writes.length, 1, "An old Accept tap cannot authorize Retry");
+  await flow.submit(retryDisplay);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[1], writes[0], "Retry preserves the exact intent");
+  assert.equal(displayed().kind, "accepted");
 });

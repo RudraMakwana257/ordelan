@@ -1,5 +1,10 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { getCatalogueTranslation } from "@ordelan/ui-mobile/catalogue-copy";
+import {
+  executionCopy,
+  executionStage,
+} from "@ordelan/ui-mobile/execution-preview";
+import type { ExecutionStatus } from "@ordelan/ui-mobile/execution-preview";
 import type { CatalogueLocale } from "@ordelan/ui-mobile/catalogue-copy";
 import { formatStagingPrice } from "./staging-booking-price";
 import type { BookingFlow } from "./staging-booking-flow";
@@ -19,10 +24,15 @@ type Quote = VisitView & {
   readonly expiresAt: string;
 };
 type Booking = VisitView & {
-  readonly status: "REQUESTED" | "ASSIGNED";
+  readonly status: "REQUESTED" | ExecutionStatus;
   readonly confirmationDeadline: string;
 };
-type PanelAction = "load-quote" | "send" | "retry-send" | "reopen";
+type PanelAction =
+  | "load-quote"
+  | "send"
+  | "retry-send"
+  | "reopen"
+  | "confirm-completion";
 
 const presentationLocale: Record<CatalogueLocale, string> = {
   en: "en-IN",
@@ -37,26 +47,33 @@ export function StagingBookingPanel({
   flow,
   onAction,
   hasReceipt,
+  executionEnabled = false,
 }: {
   locale: CatalogueLocale;
   hasReceipt: boolean;
+  executionEnabled?: boolean;
   flow: BookingFlow<Quote, Booking>;
   onAction: (type: PanelAction) => void;
 }) {
   const t = getCatalogueTranslation(locale);
+  const execution = executionCopy[locale];
   const formatLocale = presentationLocale[locale];
-  const lastRequested =
+  const lastVerified =
     flow.phase === "reopening" || flow.phase === "read-unavailable"
-      ? flow.lastRequested
+      ? flow.lastVerified
       : undefined;
   const pendingRequest =
-    flow.phase === "requested" ? flow.booking : lastRequested;
+    flow.phase === "requested"
+      ? flow.booking
+      : lastVerified?.status === "REQUESTED"
+        ? lastVerified
+        : undefined;
   const visit =
     flow.phase === "review"
       ? flow.quote
       : flow.phase === "confirmed"
         ? flow.booking
-        : pendingRequest;
+        : (pendingRequest ?? lastVerified);
   const bookingId =
     "booking" in flow
       ? flow.booking.id
@@ -73,10 +90,23 @@ export function StagingBookingPanel({
       : flow.phase === "requested"
         ? t("requested")
         : flow.phase === "confirmed"
-          ? t("testVisitConfirmed")
-          : lastRequested
+          ? executionEnabled &&
+            flow.booking.status !== "REQUESTED" &&
+            flow.booking.status !== "ASSIGNED"
+            ? execution.states[flow.booking.status]
+            : t("testVisitConfirmed")
+          : lastVerified
             ? t("lastKnownRequest")
             : t("bookingHeading");
+
+  // Only a current authoritative execution read has a current stage. A
+  // pending request or stale snapshot must not look like a fresh progress bar.
+  const stage =
+    executionEnabled &&
+    flow.phase === "confirmed" &&
+    flow.booking.status !== "REQUESTED"
+      ? executionStage(flow.booking.status, locale)
+      : undefined;
 
   const notice = {
     idle: t("testOnly"),
@@ -90,12 +120,22 @@ export function StagingBookingPanel({
     reopening: t("reopeningRequest"),
     "read-unavailable": t("readUnavailable"),
     requested: t("notConfirmed"),
-    confirmed: t("testConfirmationOnly"),
+    confirmed:
+      executionEnabled &&
+      flow.phase === "confirmed" &&
+      flow.booking.status !== "ASSIGNED"
+        ? execution.testOnly
+        : t("testConfirmationOnly"),
   }[flow.phase];
 
-  const action: [PanelAction, string] | undefined =
-    waiting || flow.phase === "confirmed"
-      ? undefined
+  const action: [PanelAction, string] | undefined = waiting
+    ? undefined
+    : flow.phase === "confirmed"
+      ? executionEnabled
+        ? flow.booking.status === "AWAITING_CONFIRMATION"
+          ? ["confirm-completion", execution.confirm]
+          : ["reopen", execution.refresh]
+        : undefined
       : flow.phase === "review"
         ? ["send", t("sendRequest")]
         : flow.phase === "send-uncertain"
@@ -146,6 +186,38 @@ export function StagingBookingPanel({
       >
         {notice}
       </Text>
+      {stage ? (
+        <View style={styles.progress}>
+          <View style={styles.progressHeading}>
+            <Text style={styles.progressTitle} accessibilityLanguage={locale}>
+              {execution.title}
+            </Text>
+            <Text
+              accessibilityLanguage={locale}
+              testID="isolated-booking-execution-step"
+              style={styles.progressStep}
+            >
+              {stage.label}
+            </Text>
+          </View>
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={styles.progressTrack}
+          >
+            {Array.from({ length: stage.total }, (_, index) => (
+              <View
+                key={index}
+                style={[
+                  styles.progressSegment,
+                  index + 1 <= stage.step && styles.progressReached,
+                  index + 1 === stage.step && styles.progressCurrent,
+                ]}
+              />
+            ))}
+          </View>
+        </View>
+      ) : null}
       {((visit && price !== null) || bookingId) && (
         <View style={styles.details}>
           {visit && price !== null && (
@@ -170,6 +242,12 @@ export function StagingBookingPanel({
             </>
           )}
           {bookingId && detail(t("bookingId"), bookingId, true)}
+          {lastVerified &&
+            lastVerified.status !== "REQUESTED" &&
+            detail(
+              execution.lastVerifiedStatus,
+              execution.states[lastVerified.status],
+            )}
           {pendingRequest &&
             detail(
               t("confirmBy"),
@@ -216,6 +294,30 @@ const styles = StyleSheet.create({
     lineHeight: 23,
   },
   confirmedNotice: { color: "#173b2a", backgroundColor: "#e2eee4" },
+  progress: {
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: "#f0f3eb",
+    gap: 9,
+  },
+  progressHeading: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    alignItems: "baseline",
+    gap: 6,
+  },
+  progressTitle: { color: "#163328", fontSize: 15, fontWeight: "600" },
+  progressStep: { color: "#46594c", fontSize: 15, fontWeight: "600" },
+  progressTrack: { flexDirection: "row", gap: 5 },
+  progressSegment: {
+    flex: 1,
+    minHeight: 7,
+    backgroundColor: "#cdd8cc",
+    borderRadius: 4,
+  },
+  progressReached: { backgroundColor: "#73977c" },
+  progressCurrent: { backgroundColor: "#184132" },
   details: { gap: 2, paddingBottom: 3 },
   timeNote: { color: "#46594c", fontSize: 14, lineHeight: 20 },
   detail: {
