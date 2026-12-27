@@ -9,6 +9,7 @@ const receipt = {
 
 function fakeClient({
   inserted = 1,
+  insertCommand = "INSERT",
   begin = "BEGIN",
   beginError,
   commit = "COMMIT",
@@ -25,7 +26,7 @@ function fakeClient({
       if (command === "INSERT") {
         assert.match(statement, /INSERT INTO ordelan\.consumed_events/);
         assert.deepEqual(values, [receipt.consumer, receipt.eventId]);
-        return { command, rowCount: inserted };
+        return { command: insertCommand, rowCount: inserted };
       }
       if (command === "ROLLBACK" && rollbackError) throw rollbackError;
       return {
@@ -115,3 +116,21 @@ test("preserves both failures when the effect and rollback fail", async () => {
   );
   assert.deepEqual(commands, ["BEGIN", "INSERT", "ROLLBACK"]);
 });
+
+for (const inserted of [0, 1]) {
+  test(`an unexpected insert command tag with rowCount ${inserted} rolls back`, async () => {
+    const { client, commands } = fakeClient({
+      inserted,
+      insertCommand: "UPDATE",
+    });
+    let applications = 0;
+    await assert.rejects(
+      consumeOutboxEvent(client, receipt, async () => {
+        applications++;
+      }),
+      /Unexpected outbox receipt insert result/,
+    );
+    assert.equal(applications, 0);
+    assert.deepEqual(commands, ["BEGIN", "INSERT", "ROLLBACK"]);
+  });
+}
