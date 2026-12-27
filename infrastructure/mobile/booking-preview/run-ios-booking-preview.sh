@@ -21,6 +21,7 @@ device=
 metro=
 host=
 fixture_db_ready=false
+fixture_db_start_attempted=false
 fixture_mode=--disposable-simulator-fixture
 if [[ "${ORDELAN_ENABLE_SYNTHETIC_DISPATCH:-}" = yes ]]; then
   fixture_mode=--disposable-simulator-dispatch-fixture
@@ -55,6 +56,7 @@ SQL
 }
 cleanup() {
   local status=$?
+  local preserve_fixture=false
   trap - EXIT
   if [[ -n "$host" ]] && ! stop_fixture_host "$host"; then
     printf '%s\n' 'Disposable fixture host did not shut down cleanly.' >&2
@@ -65,7 +67,12 @@ cleanup() {
   if [[ "$status" -ne 0 && "$fixture_db_ready" = true ]]; then
     report_failed_fixture_counts || true
   fi
-  "$PG_BIN/pg_ctl" -D "$d/db" -m fast -w stop >/dev/null 2>&1 || true
+  if [[ "$fixture_db_start_attempted" = true ]] &&
+    ! "$PG_BIN/pg_ctl" -D "$d/db" -m fast -w stop >/dev/null 2>&1; then
+    printf '%s\n' 'Disposable fixture database did not shut down cleanly; private fixture retained.' >&2
+    preserve_fixture=true
+    if [[ "$status" -eq 0 ]]; then status=1; fi
+  fi
   cp "$d/app-package.json" "$root/apps/customer-mobile/package.json" 2>/dev/null || true
   if [[ "$partner_ui" = true && -f "$d/partner-package.json" ]]; then
     cp "$d/partner-package.json" "$root/apps/partner-mobile/package.json" 2>/dev/null || true
@@ -78,7 +85,8 @@ cleanup() {
     grep -E '^fixture-tls-other: reset=[0-9]+ timeout=[0-9]+ unclassified=[0-9]+$' "$d/host.log" || true
     grep -E '^fixture-http: (quote|request|read) [0-9]{3}$' "$d/host.log" || true
   fi
-  rm -rf "$d" "$root/apps/customer-mobile/ios" || true
+  if [[ "$preserve_fixture" = false ]]; then rm -rf "$d" || true; fi
+  rm -rf "$root/apps/customer-mobile/ios" || true
   exit "$status"
 }
 trap cleanup EXIT
@@ -163,6 +171,7 @@ export PGHOST=127.0.0.1 PGPORT=54682 PGDATABASE=ordelan_local PGUSER=ordelan_boo
 export PGPASSWORD=synthetic-local-bootstrap
 printf '%s\n' "$PGPASSWORD" > "$d/pgpw"
 "$PG_BIN/initdb" -A scram-sha-256 -U "$PGUSER" --pwfile="$d/pgpw" -D "$d/db" --no-locale --encoding=UTF8 >/dev/null
+fixture_db_start_attempted=true
 "$PG_BIN/pg_ctl" -D "$d/db" -l "$d/postgres.log" -o "-h 127.0.0.1 -p $PGPORT -c unix_socket_directories=" -w start >/dev/null
 "$PG_BIN/psql" -X -v ON_ERROR_STOP=1 -d postgres -c 'CREATE DATABASE ordelan_local' >/dev/null
 "$PG_BIN/psql" -X -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
