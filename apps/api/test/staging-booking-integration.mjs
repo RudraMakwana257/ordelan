@@ -244,6 +244,35 @@ export async function assertStagingBooking(t, setup, runtimeUrl) {
       };
     },
   });
+  for (const [command, rowCount] of [
+    ["INSERT", null],
+    ["INSERT", 2],
+    ["UPDATE", 0],
+    ["UPDATE", 1],
+  ]) {
+    const afterClaim = [];
+    let claimed = false;
+    const malformedClaimPool = poolWithQuery(async (db, sql, values) => {
+      if (sql.startsWith("INSERT INTO ordelan.staging_booking_request_keys")) {
+        const result = await db.query(sql, values);
+        assert.equal(result.rowCount, 1);
+        claimed = true;
+        return { ...result, command, rowCount };
+      }
+      if (claimed) afterClaim.push(sql);
+      return db.query(sql, values);
+    });
+    await assert.rejects(
+      new PostgresStagingBooking(malformedClaimPool).request(
+        users[0].userId,
+        "same",
+        claim,
+      ),
+      { code: "SERVICE_UNAVAILABLE" },
+    );
+    assert.equal(claimed, true);
+    assert.deepEqual(afterClaim, ["ROLLBACK"]);
+  }
   let unlinkedBookingId;
   const missingLinkPool = poolWithQuery(async (db, sql, values) => {
     if (sql.startsWith("UPDATE ordelan.staging_booking_request_keys")) {
