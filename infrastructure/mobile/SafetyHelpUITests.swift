@@ -156,8 +156,9 @@ final class SafetyHelpUITests: XCTestCase {
            let previous, heading.exists, heading.label == previous,
            isWithinViewport(choice, in: app), choice.isHittable,
            choice.identifier == identifier, choice.label == label {
-            XCTContext.runActivity(named: "Retry the unchanged \(id) language selection") { _ in
-                center.tap()
+            XCTContext.runActivity(named: "Retry the unchanged \(id) language selection at its native hit point") { _ in
+                // A second tap at the same frame center can miss the same radio.
+                choice.tap()
             }
         }
     }
