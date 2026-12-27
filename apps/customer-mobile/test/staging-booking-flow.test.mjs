@@ -202,6 +202,49 @@ test("reopen accepts only the result matching the requested booking ID", () => {
   );
 });
 
+test("confirmation requires a fresh gesture after the same booking is reread", () => {
+  const read = reduceBookingFlow(initialBookingFlow, {
+    type: "reopen",
+    bookingId: booking.id,
+  });
+  const awaiting = { ...booking, status: "AWAITING_CONFIRMATION" };
+  const first = reduceBookingFlow(read, {
+    type: "status-read",
+    operation: read.operation,
+    booking: awaiting,
+  });
+  const gesture = {
+    type: "confirm-completion",
+    operation: first.operation,
+    bookingId: awaiting.id,
+  };
+  const checking = reduceBookingFlow(first, gesture);
+  assert.equal(checking.phase, "reopening");
+  assert.equal(reduceBookingFlow(checking, gesture), checking);
+
+  const reread = reduceBookingFlow(checking, {
+    type: "status-read",
+    operation: checking.operation,
+    booking: { ...awaiting },
+  });
+  assert.equal(reread.phase, "confirmed");
+  assert.equal(reduceBookingFlow(reread, gesture), reread);
+  const freshGesture = { ...gesture, operation: reread.operation };
+  assert.equal(
+    reduceBookingFlow(reread, {
+      ...freshGesture,
+      bookingId: "another-booking",
+    }),
+    reread,
+  );
+  assert.equal(reduceBookingFlow(reread, freshGesture).phase, "reopening");
+  const completed = {
+    ...reread,
+    booking: { ...awaiting, status: "COMPLETED" },
+  };
+  assert.equal(reduceBookingFlow(completed, freshGesture), completed);
+});
+
 test("a temporary status failure keeps the verified request until a fresh response or reset", () => {
   const loaded = reduceBookingFlow(initialBookingFlow, {
     type: "reopen",
