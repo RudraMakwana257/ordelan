@@ -79,8 +79,10 @@ final class SafetyHelpUITests: XCTestCase {
         // remains reachable with an allowed title (locale restore may finish).
         if !heading.exists, isWithinViewport(trigger, in: app), trigger.isHittable,
            titles.contains(trigger.label) {
-            XCTContext.runActivity(named: "Retry the unchanged Safety Help trigger") { _ in
-                center.tap()
+            XCTContext.runActivity(named: "Retry the unchanged Safety Help trigger at its native hit point") { _ in
+                // Repeating the frame center can miss the same reachable button
+                // after relaunch. Let XCTest choose the button's hit point.
+                trigger.tap()
             }
         }
         guard !waitForOneOfLabels(titles, on: heading, timeout: 10) else { return }
