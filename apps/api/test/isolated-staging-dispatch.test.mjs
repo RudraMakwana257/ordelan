@@ -258,3 +258,94 @@ test("dispatch discards a pooled connection unless PostgreSQL confirms ROLLBACK"
   );
   assert.deepEqual(releases, [true]);
 });
+
+test("dispatch requires a confirmed insert before claiming or replaying a command", async (t) => {
+  for (const action of ["claimOffer", "claimAccept"]) {
+    for (const [command, rowCount] of [
+      ["INSERT", 1],
+      ["INSERT", 0],
+      ["INSERT", null],
+      ["INSERT", 2],
+      ["UPDATE", 0],
+      ["UPDATE", 1],
+    ]) {
+      await t.test(`${action} with ${command} ${rowCount}`, async () => {
+        const queries = [];
+        const db = {
+          async query(sql) {
+            if (sql.startsWith("SELECT current_database()"))
+              return { rows: [{ ok: true }] };
+            if (
+              sql.startsWith("INSERT INTO ordelan.synthetic_dispatch_commands")
+            ) {
+              queries.push("claim");
+              return { command, rowCount };
+            }
+            if (sql.startsWith("SELECT request_hash")) {
+              queries.push("receipt key");
+              return {
+                rows: [{ request_hash: "synthetic-hash", offer_id: offer.id }],
+              };
+            }
+            if (sql.startsWith("SELECT id, booking_id, partner_id")) {
+              queries.push("offer receipt");
+              return {
+                rows: [
+                  {
+                    id: offer.id,
+                    booking_id: offer.bookingId,
+                    partner_id: offer.partnerId,
+                    expires_at: offer.expiresAt,
+                  },
+                ],
+              };
+            }
+            if (sql.startsWith("SELECT offer_id, booking_id, accepted_at")) {
+              queries.push("acceptance receipt");
+              return {
+                rows: [
+                  {
+                    offer_id: offer.id,
+                    booking_id: offer.bookingId,
+                    accepted_at: initial,
+                  },
+                ],
+              };
+            }
+            queries.push(sql);
+            return { command: sql.split(" ")[0] };
+          },
+          release() {},
+        };
+        const store = new PostgresIsolatedDispatch(
+          { connect: async () => db },
+          "customer",
+        );
+        const result = store.transaction((tx) =>
+          tx[action]({
+            actorId: "partner",
+            key: "synthetic-key",
+            hash: "synthetic-hash",
+          }),
+        );
+        const started = ["BEGIN ISOLATION LEVEL READ COMMITTED", "claim"];
+        if (command === "INSERT" && rowCount === 1) {
+          assert.equal(await result, null);
+          assert.deepEqual(queries, [...started, "COMMIT"]);
+        } else if (command === "INSERT" && rowCount === 0) {
+          const isOffer = action === "claimOffer";
+          assert.deepEqual(await result, isOffer ? created : accepted);
+          assert.deepEqual(queries, [
+            ...started,
+            "receipt key",
+            isOffer ? "offer receipt" : "acceptance receipt",
+            "COMMIT",
+          ]);
+        } else {
+          await assert.rejects(result, { code: "SERVICE_UNAVAILABLE" });
+          assert.deepEqual(queries, [...started, "ROLLBACK"]);
+        }
+      });
+    }
+  }
+});
