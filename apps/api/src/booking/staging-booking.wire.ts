@@ -1,7 +1,11 @@
 import type { ApiResponseSchemaHost } from "@nestjs/swagger";
 
 type SchemaObject = ApiResponseSchemaHost["schema"];
-import { BookingFailure, bookingErrors } from "./staging-booking.port.js";
+import {
+  BookingFailure,
+  bookingErrors,
+  executionStatuses,
+} from "./staging-booking.port.js";
 
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const parserErrorMessages = {
@@ -128,7 +132,7 @@ export function parseBooking(body: unknown, rawKey: unknown) {
 // Keep the historical POST receipt's REQUESTED schema separate.
 export const currentBookingResponse = object({
   ...visit,
-  status: { type: "string", enum: ["REQUESTED", "ASSIGNED"] },
+  status: { type: "string", enum: ["REQUESTED", ...executionStatuses] },
   confirmationDeadline: utc,
 });
 export const createOfferRequest = object({
@@ -193,6 +197,39 @@ export function parseAcceptOffer(
   return {
     offerId: parseId(offerId),
     offerVersion: parseDispatchVersion(fields.offerVersion),
+    key: parseDispatchKey(rawKey),
+  };
+}
+
+// Separate operation receipts and Partner read projection for the opt-in fixture.
+export const executionRequest = object({ bookingVersion: version });
+const executionReceipt = {
+  bookingId: uuid,
+  version,
+  status: { type: "string", enum: [...executionStatuses] },
+};
+export const executionResponse = object(executionReceipt);
+export const partnerJobsResponse = object({
+  jobs: {
+    type: "array",
+    maxItems: 1,
+    items: object({
+      ...executionReceipt,
+      serviceId: uuid,
+      startAt: utc,
+      endAt: utc,
+    }),
+  },
+});
+export function parseExecutionCommand(
+  bookingId: unknown,
+  body: unknown,
+  rawKey: unknown,
+) {
+  const fields = record(body, executionRequest);
+  return {
+    bookingId: parseId(bookingId),
+    bookingVersion: parseDispatchVersion(fields.bookingVersion),
     key: parseDispatchKey(rawKey),
   };
 }

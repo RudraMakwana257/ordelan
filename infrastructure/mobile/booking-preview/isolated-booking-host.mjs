@@ -16,7 +16,12 @@ import { StagingBookingModule } from "../dist/booking/staging-booking.module.js"
 import { IsolatedBookingDispatchRead } from "../dist/booking/isolated-booking-dispatch-read.js";
 import { PostgresIsolatedFounderQueue } from "../dist/booking/isolated-founder-queue.js";
 import { IsolatedStagingDispatch } from "../dist/booking/isolated-staging-dispatch.js";
+import { PostgresIsolatedExecution } from "../dist/booking/postgres-isolated-execution.js";
+import { IsolatedStagingExecution } from "../dist/booking/isolated-staging-execution.js";
+import { IsolatedBookingExecutionRead } from "../dist/booking/isolated-booking-execution-read.js";
 import { PostgresIsolatedDispatch } from "../dist/booking/postgres-isolated-dispatch.js";
+import { createExecutionSessionRefresher } from "../../../infrastructure/mobile/booking-preview/execution-session-refresh.mjs";
+import { observeFixtureTransport } from "../../../infrastructure/mobile/booking-preview/fixture-transport.mjs";
 
 function localDatabase(value, role) {
   if (typeof value !== "string")
@@ -36,7 +41,13 @@ function localDatabase(value, role) {
   return url;
 }
 
-async function seed(connectionString, fixture, actorIds, dispatchSql) {
+async function seed(
+  connectionString,
+  fixture,
+  actorIds,
+  dispatchSql,
+  executionSql,
+) {
   const setup = new Client({
     connectionString,
     connectionTimeoutMillis: 2000,
@@ -61,6 +72,7 @@ async function seed(connectionString, fixture, actorIds, dispatchSql) {
     if (dispatchSql !== null) {
       await setup.query("SET LOCAL ordelan.synthetic_dispatch_fixture = 'on'");
       await setup.query(dispatchSql);
+      if (executionSql !== null) await setup.query(executionSql);
     }
     const guard = randomUUID();
     await setup.query(
@@ -105,7 +117,9 @@ async function seed(connectionString, fixture, actorIds, dispatchSql) {
 
 async function main() {
   const [marker, directory] = process.argv.slice(2);
-  const withDispatch = marker === "--disposable-simulator-dispatch-fixture";
+  const withExecution = marker === "--disposable-simulator-execution-fixture";
+  const withDispatch =
+    withExecution || marker === "--disposable-simulator-dispatch-fixture";
   if (
     (!withDispatch && marker !== "--disposable-simulator-fixture") ||
     !directory ||
@@ -125,26 +139,37 @@ async function main() {
     throw new Error("Fixture database ports differ");
   const readyFile = join(root, "simulator-session.json");
   const dispatchFile = join(root, "dispatch-operator-session.json");
-  const [key, cert, fixtureText, dispatchSql] = await Promise.all([
-    readFile(join(root, "key.pem")),
-    readFile(join(root, "cert.pem")),
-    readFile(
-      new URL(
-        "../../../packages/contracts/staging-booking-fixture.json",
-        import.meta.url,
+  const [key, cert, fixtureText, dispatchSql, executionSql] = await Promise.all(
+    [
+      readFile(join(root, "key.pem")),
+      readFile(join(root, "cert.pem")),
+      readFile(
+        new URL(
+          "../../../packages/contracts/staging-booking-fixture.json",
+          import.meta.url,
+        ),
+        "utf8",
       ),
-      "utf8",
-    ),
-    withDispatch
-      ? readFile(
-          new URL(
-            "../../../infrastructure/mobile/booking-preview/isolated-dispatch-schema.sql",
-            import.meta.url,
-          ),
-          "utf8",
-        )
-      : null,
-  ]);
+      withDispatch
+        ? readFile(
+            new URL(
+              "../../../infrastructure/mobile/booking-preview/isolated-dispatch-schema.sql",
+              import.meta.url,
+            ),
+            "utf8",
+          )
+        : null,
+      withExecution
+        ? readFile(
+            new URL(
+              "../../../infrastructure/mobile/booking-preview/isolated-execution-schema.sql",
+              import.meta.url,
+            ),
+            "utf8",
+          )
+        : null,
+    ],
+  );
   const fixture = JSON.parse(fixtureText);
   const roles = withDispatch ? ["customer", "admin", "partner"] : ["customer"];
   const actors = roles.map((role) => ({
@@ -159,6 +184,7 @@ async function main() {
     fixture,
     actors.map((actor) => actor.userId),
     dispatchSql,
+    executionSql,
   );
   const keys = await generateKeyPair("ES256");
   const jwk = {
@@ -168,23 +194,22 @@ async function main() {
   };
   const issuerBase = "https://ordelan-simulator-fixture.invalid";
   const issuer = issuerBase + "/auth/v1";
-  const tokens = await Promise.all(
-    actors.map(({ subject, sessionId, role }) =>
-      new SignJWT({
-        iss: issuer,
-        aud: "authenticated",
-        sub: subject,
-        session_id: sessionId,
-        aal: role === "admin" ? "aal2" : "aal1",
-        role: "authenticated",
-        is_anonymous: false,
-      })
-        .setIssuedAt()
-        .setExpirationTime("20m")
-        .setProtectedHeader({ alg: "ES256", kid: jwk.kid })
-        .sign(keys.privateKey),
-    ),
-  );
+  function signActor({ subject, sessionId, role }) {
+    return new SignJWT({
+      iss: issuer,
+      aud: "authenticated",
+      sub: subject,
+      session_id: sessionId,
+      aal: role === "admin" ? "aal2" : "aal1",
+      role: "authenticated",
+      is_anonymous: false,
+    })
+      .setIssuedAt()
+      .setExpirationTime("20m")
+      .setProtectedHeader({ alg: "ES256", kid: jwk.kid })
+      .sign(keys.privateKey);
+  }
+  const tokens = await Promise.all(actors.map(signActor));
   const pool = new Pool({
     connectionString: runtimeUrl.href,
     connectionTimeoutMillis: 2000,
@@ -208,6 +233,13 @@ async function main() {
           slotId: fixture.slotId,
         })
       : undefined;
+  const execution = withExecution
+    ? new IsolatedStagingExecution(new PostgresIsolatedExecution(pool), {
+        customerId: userId,
+        partnerId: actors[2].userId,
+        slotId: fixture.slotId,
+      })
+    : undefined;
   class SimulatorBookingFixture {}
   Module({
     imports: [
@@ -228,9 +260,11 @@ async function main() {
             },
           },
         },
-        store
-          ? new IsolatedBookingDispatchRead(booking, store, fixture.slotId)
-          : booking,
+        execution
+          ? new IsolatedBookingExecutionRead(booking, execution)
+          : store
+            ? new IsolatedBookingDispatchRead(booking, store, fixture.slotId)
+            : booking,
         dispatch,
         withDispatch
           ? new PostgresIsolatedFounderQueue(pool, {
@@ -239,16 +273,16 @@ async function main() {
               slotId: fixture.slotId,
             })
           : undefined,
+        execution,
       ),
     ],
   })(SimulatorBookingFixture);
   let app;
   let wroteSession = false;
   let wroteDispatchSession = false;
-  let tcpConnections = 0;
-  let tlsConnections = 0;
-  let certificateAlerts = 0;
-  let otherTlsErrors = 0;
+  let executionSessions;
+  let refreshExecutionSession;
+  let transportSummary;
   try {
     app = await NestFactory.create(
       SimulatorBookingFixture,
@@ -273,23 +307,7 @@ async function main() {
                 : null;
         if (route) console.log(`fixture-http: ${route} ${reply.statusCode}`);
       });
-    // Keep only counters from the disposable loopback transport. Never log
-    // exception messages, request headers, credentials, or client addresses.
-    const server = app.getHttpServer();
-    server.on("connection", () => tcpConnections++);
-    server.on("secureConnection", () => tlsConnections++);
-    server.on("tlsClientError", (error) => {
-      if (
-        [
-          "ERR_SSL_SSLV3_ALERT_BAD_CERTIFICATE",
-          "ERR_SSL_SSLV3_ALERT_CERTIFICATE_UNKNOWN",
-          "ERR_SSL_TLSV1_ALERT_UNKNOWN_CA",
-          "ERR_SSL_SSLV3_ALERT_CERTIFICATE_EXPIRED",
-        ].includes(error.code)
-      )
-        certificateAlerts++;
-      else otherTlsErrors++;
-    });
+    transportSummary = observeFixtureTransport(app.getHttpServer());
     await app.listen(0, "127.0.0.1");
     const address = app.getHttpServer().address();
     if (address?.address !== "127.0.0.1" || !address.port)
@@ -312,18 +330,52 @@ async function main() {
       );
       wroteDispatchSession = true;
     }
+    const customerSession = {
+      origin,
+      bearer: tokens[0],
+      scope: `ordelan-simulator:${userId}`,
+      key: randomUUID(),
+      ...(withExecution ? { executionEnabled: true } : {}),
+      fixture: { serviceId: fixture.serviceId, slotId: fixture.slotId },
+    };
+    if (withExecution) {
+      // The runner requests fresh short-lived credentials from this already
+      // running fixture via a bounded, private process signal. Preserve the same
+      // actor, database, recovery scope and booking, never open an auth endpoint.
+      const executionPartnerKey = randomUUID();
+      executionSessions = createExecutionSessionRefresher(
+        root,
+        async (role) => {
+          const bearer = await signActor(
+            role === "partner" ? actors[2] : actors[0],
+          );
+          return role === "partner"
+            ? {
+                origin,
+                bearer,
+                serviceId: fixture.serviceId,
+                key: executionPartnerKey,
+                executionEnabled: true,
+              }
+            : { ...customerSession, bearer };
+        },
+      );
+      refreshExecutionSession = () => {
+        try {
+          void executionSessions
+            .issueNext()
+            .catch(() => process.kill(process.pid, "SIGTERM"));
+        } catch {
+          process.kill(process.pid, "SIGTERM");
+        }
+      };
+      process.on("SIGUSR2", refreshExecutionSession);
+    }
     const pendingSession = join(root, "native-session.pending");
-    await writeFile(
-      pendingSession,
-      JSON.stringify({
-        origin,
-        bearer: tokens[0],
-        scope: `ordelan-simulator:${userId}`,
-        key: randomUUID(),
-        fixture: { serviceId: fixture.serviceId, slotId: fixture.slotId },
-      }),
-      { flag: "wx", mode: 0o600 },
-    );
+    await writeFile(pendingSession, JSON.stringify(customerSession), {
+      flag: "wx",
+      mode: 0o600,
+    });
     try {
       await link(pendingSession, readyFile);
       wroteSession = true;
@@ -333,15 +385,15 @@ async function main() {
     await halted;
   } finally {
     try {
+      if (refreshExecutionSession)
+        process.off("SIGUSR2", refreshExecutionSession);
+      await executionSessions?.dispose();
       if (wroteSession) await unlink(readyFile);
       if (wroteDispatchSession) await unlink(dispatchFile);
     } finally {
       try {
         await app?.close();
-        if (app)
-          console.log(
-            `fixture-transport: tcp=${tcpConnections} tls=${tlsConnections} certificate-alert=${certificateAlerts} other-tls-error=${otherTlsErrors}`,
-          );
+        if (transportSummary) console.log(transportSummary());
       } finally {
         await pool.end();
       }
