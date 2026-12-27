@@ -45,9 +45,19 @@ function render(rows, nonce, message, pending, queueUnavailable = false) {
       </article>`,
     )
     .join("");
+  return previewPage(
+    "Pending requests",
+    `<p>Send an offer to the intended test Partner. An offer does not confirm the visit.</p>
+${message ? `<p class="status" role="status">${html(message)}</p>` : ""}
+${cards || (queueUnavailable ? "" : "<p>No pending synthetic requests to show.</p>")}
+${pending ? "" : '<a href="/">Refresh queue</a>'}`,
+  );
+}
+
+function previewPage(title, content) {
   return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pending requests · Ordelan</title>
+<title>${title} · Ordelan</title>
 <style>
   *{box-sizing:border-box}body{margin:0;background:#f7f5ed;color:#193328;font:16px/1.55 system-ui,sans-serif}
   main{max-width:54rem;margin:auto;padding:clamp(1rem,5vw,3rem)}h1,h2,p{margin:.2em 0 .55em}
@@ -58,11 +68,8 @@ function render(rows, nonce, message, pending, queueUnavailable = false) {
   button{min-height:44px;background:#184a37;border:0;color:#fff;border-radius:.6rem;font:inherit;font-weight:700;padding:.55rem 1rem}
   button:disabled{opacity:.55}button:focus-visible,a:focus-visible{outline:3px solid #9b5b1d;outline-offset:3px}
   .status{background:#f9eed9;padding:.65rem .8rem;border-radius:.5rem}
-</style><main><span class="tag">Ordelan founder · Test only</span><h1>Pending requests</h1>
-<p>Send an offer to the intended test Partner. An offer does not confirm the visit.</p>
-${message ? `<p class="status" role="status">${html(message)}</p>` : ""}
-${cards || (queueUnavailable ? "" : "<p>No pending synthetic requests to show.</p>")}
-${pending ? "" : '<a href="/">Refresh queue</a>'}</main></html>`;
+</style><main><span class="tag">Ordelan founder · Test only</span><h1>${title}</h1>
+${content}</main></html>`;
 }
 
 async function readForm(request) {
@@ -124,12 +131,11 @@ async function startPreview(client, journal, release) {
     return true;
   }
   const sentPage = () =>
-    render(
-      [],
-      nonce,
-      "Test offer sent. Visit not confirmed. Request: " +
-        receipt.bookingId +
-        (receipt.offerId ? ". Offer reference: " + receipt.offerId : ""),
+    previewPage(
+      "Test offer receipt",
+      `<p class="status" role="status">Test offer sent. Visit not confirmed. Request: ${html(receipt.bookingId)}${
+        receipt.offerId ? ". Offer reference: " + html(receipt.offerId) : ""
+      }</p>`,
     );
   const cleanupPage = () =>
     render(
