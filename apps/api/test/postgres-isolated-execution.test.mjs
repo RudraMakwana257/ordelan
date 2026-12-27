@@ -3,6 +3,12 @@ import test from "node:test";
 import { PostgresIsolatedExecution } from "../dist/booking/postgres-isolated-execution.js";
 
 const begin = "BEGIN ISOLATION LEVEL READ COMMITTED";
+const claim = {
+  actorId: "synthetic-actor",
+  operation: "en-route",
+  key: "synthetic-key",
+  hash: "synthetic-request-hash",
+};
 
 function executionConnection(replies) {
   const commands = [];
@@ -16,10 +22,18 @@ function executionConnection(replies) {
             commands.push("identity");
             return { rows: [{ ok: true }] };
           }
-          commands.push(sql);
-          const reply = replies[sql];
+          let statement = sql;
+          if (
+            sql.startsWith("INSERT INTO ordelan.synthetic_execution_commands")
+          )
+            statement = "claim";
+          if (sql.startsWith("SELECT c.request_hash")) statement = "receipt";
+          commands.push(statement);
+          const reply = replies[statement];
           if (reply instanceof Error) throw reply;
-          return { command: reply };
+          return typeof reply === "object"
+            ? reply
+            : { command: reply, rows: [] };
         },
         release(discard) {
           releases.push(discard);
@@ -48,6 +62,64 @@ test("execution work only starts after PostgreSQL confirms BEGIN", async () => {
   assert.deepEqual(commands, ["identity", begin, "ROLLBACK"]);
   assert.deepEqual(releases, [false]);
 });
+
+test("execution accepts a new claim acknowledged by PostgreSQL", async () => {
+  const { store, commands } = executionConnection({
+    [begin]: "BEGIN",
+    claim: { command: "INSERT", rowCount: 1 },
+    COMMIT: "COMMIT",
+  });
+  assert.equal(await store.transaction((tx) => tx.claim(claim)), null);
+  assert.deepEqual(commands, ["identity", begin, "claim", "COMMIT"]);
+});
+
+test("execution reads the saved receipt after a confirmed claim conflict", async () => {
+  const { store, commands } = executionConnection({
+    [begin]: "BEGIN",
+    claim: { command: "INSERT", rowCount: 0 },
+    receipt: {
+      rows: [
+        {
+          request_hash: claim.hash,
+          booking_id: "synthetic-booking",
+          version: 3,
+          status: "EN_ROUTE",
+        },
+      ],
+    },
+    COMMIT: "COMMIT",
+  });
+  assert.deepEqual(await store.transaction((tx) => tx.claim(claim)), {
+    bookingId: "synthetic-booking",
+    version: 3,
+    status: "EN_ROUTE",
+  });
+  assert.deepEqual(commands, ["identity", begin, "claim", "receipt", "COMMIT"]);
+});
+
+for (const [command, rowCount] of [
+  ["INSERT", null],
+  ["INSERT", 2],
+  ["UPDATE", 0],
+  ["UPDATE", 1],
+]) {
+  test(`execution rejects a claim acknowledged as ${command} ${rowCount}`, async () => {
+    const { store, commands, releases } = executionConnection({
+      [begin]: "BEGIN",
+      claim: { command, rowCount },
+      COMMIT: "COMMIT",
+      ROLLBACK: "ROLLBACK",
+    });
+    await assert.rejects(
+      store.transaction((tx) => tx.claim(claim)),
+      {
+        code: "SERVICE_UNAVAILABLE",
+      },
+    );
+    assert.deepEqual(commands, ["identity", begin, "claim", "ROLLBACK"]);
+    assert.deepEqual(releases, [false]);
+  });
+}
 
 test("execution returns work only after PostgreSQL confirms COMMIT", async () => {
   const { store, commands, releases } = executionConnection({
