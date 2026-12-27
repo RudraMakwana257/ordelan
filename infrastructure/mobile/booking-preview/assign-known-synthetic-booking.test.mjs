@@ -15,13 +15,13 @@ const fixture = {
 };
 const openOffer = { id: offerId, bookingId, status: "OPEN", version: 1 };
 
-function responseSequence(created, listed) {
+function responseSequence(created, listed, after = { offers: [] }) {
   const calls = [];
   const responses = [
     [201, created],
     [200, { offers: [listed] }],
     [200, { ...openOffer, status: "ACCEPTED", version: 2 }],
-    [200, { offers: [] }],
+    [200, after],
   ];
   return {
     calls,
@@ -43,6 +43,26 @@ test("accepts the verified synthetic offer and sees an empty Partner queue", asy
     ["GET", "/v1/partners/me/offers"],
   ]);
 });
+
+for (const [description, after] of [
+  ["an empty string", { offers: "" }],
+  ["an array-like object", { offers: { length: 0 } }],
+  ["a missing offers field", {}],
+  ["a null response", null],
+  ["an offer remaining in the queue", { offers: [openOffer] }],
+]) {
+  test(`rejects ${description} after accepting the synthetic offer`, async () => {
+    const api = responseSequence({ ...openOffer, partnerId }, openOffer, after);
+    await assert.rejects(
+      assignKnownSyntheticBooking(fixture, bookingId, api.request),
+      /Partner queue did not contain an empty offers array after acceptance/,
+    );
+    assert.deepEqual(
+      api.calls.map(([method]) => method),
+      ["POST", "GET", "POST", "GET"],
+    );
+  });
+}
 
 test("stops when the created offer names a different Partner", async () => {
   const api = responseSequence(

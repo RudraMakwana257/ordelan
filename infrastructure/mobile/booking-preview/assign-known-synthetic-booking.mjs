@@ -85,7 +85,10 @@ export async function assignKnownSyntheticBooking(
       accepted.version === 2,
   );
   const after = await call(partner, "GET", "/v1/partners/me/offers", 200);
-  assert.equal(after.offers.length, 0);
+  assert.ok(
+    Array.isArray(after?.offers) && after.offers.length === 0,
+    "Partner queue did not contain an empty offers array after acceptance",
+  );
 }
 
 if (import.meta.main) {
