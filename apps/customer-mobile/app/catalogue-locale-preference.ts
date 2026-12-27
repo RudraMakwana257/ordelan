@@ -15,7 +15,24 @@ type LocaleSave = {
 // Do not change the independently selected Safety Help language.
 const preferenceKey = "ordelan.catalogue-preview.locale";
 const latestSaves = new WeakMap<LocaleStorage, LocaleSave>();
-const latestPersistedSaves = new WeakMap<LocaleStorage, LocaleSave>();
+// Keep the newest verified storage observation across remounts. A read is
+// ordered when it starts; a write is ordered when storage confirms it.
+const confirmedLocales = new WeakMap<
+  LocaleStorage,
+  { saved: string | null; order: number }
+>();
+let observationOrder = 0;
+
+function rememberConfirmed(
+  storage: LocaleStorage,
+  saved: string | null,
+  order: number,
+) {
+  const previous = confirmedLocales.get(storage);
+  if (!previous || order > previous.order) {
+    confirmedLocales.set(storage, { saved, order });
+  }
+}
 
 export function createCatalogueLocalePreference(
   storage: LocaleStorage,
@@ -36,24 +53,11 @@ export function createCatalogueLocalePreference(
       let active = true;
       const done = Promise.resolve().then(async () => {
         let displayed: string | null | undefined;
-        let fallback:
-          | {
-              saved: string | null;
-              persistedBeforeRead: LocaleSave | undefined;
-            }
-          | undefined;
         function show(value: string | null) {
           if (displayed !== value) {
             apply(value);
             displayed = value;
           }
-        }
-        function bestKnownStoredLocale(): string | null | undefined {
-          const persisted = latestPersistedSaves.get(storage);
-          if (!fallback) return persisted?.locale;
-          return persisted && persisted !== fallback.persistedBeforeRead
-            ? persisted.locale
-            : fallback.saved;
         }
         while (active && !selected) {
           const latest = latestSaves.get(storage);
@@ -64,13 +68,14 @@ export function createCatalogueLocalePreference(
             if (!active || selected) return;
             // Revert a rejected provisional choice to the best verified
             // preference immediately, without waiting for reconciliation.
-            if (!latest.persisted) show(bestKnownStoredLocale() ?? null);
+            if (!latest.persisted)
+              show(confirmedLocales.get(storage)?.saved ?? null);
             if (latest.persisted && latest === latestSaves.get(storage)) return;
             continue;
           }
 
           // Another catalogue can save while this storage read is pending.
-          const persistedBeforeRead = latestPersistedSaves.get(storage);
+          const readOrder = ++observationOrder;
           let saved: string | null;
           try {
             saved = await storage.getItem(preferenceKey);
@@ -80,18 +85,17 @@ export function createCatalogueLocalePreference(
               reportWarning("read");
               if (!active || selected) return;
               if (latest !== latestSaves.get(storage)) continue;
-              const known = bestKnownStoredLocale();
+              const known = confirmedLocales.get(storage)?.saved;
               if (known !== undefined) show(known);
             }
             return;
           }
-          if (latest !== latestSaves.get(storage)) {
-            // A successful but superseded read can still be the last
-            // verified stored choice if the refresh also fails.
-            fallback = { saved, persistedBeforeRead };
-            continue;
-          }
-          if (active && !selected) show(saved);
+          if (!active || selected) return;
+          // Even a superseded successful read is a verified observation, but
+          // it must not replace a more recent confirmed write or disk read.
+          rememberConfirmed(storage, saved, readOrder);
+          if (latest !== latestSaves.get(storage)) continue;
+          show(saved);
           return;
         }
       });
@@ -116,7 +120,7 @@ export function createCatalogueLocalePreference(
           try {
             await storage.setItem(preferenceKey, locale);
             current.persisted = true;
-            latestPersistedSaves.set(storage, current);
+            rememberConfirmed(storage, locale, ++observationOrder);
           } catch {
             reportWarning("write");
           } finally {

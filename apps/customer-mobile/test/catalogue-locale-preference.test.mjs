@@ -32,14 +32,20 @@ test("each preview language can be restored by a new instance without changing S
 
 test("a late storage read cannot replace a newly selected language", async (t) => {
   const read = Promise.withResolvers();
+  let reads = 0;
   const pref = createCatalogueLocalePreference(
     {
-      getItem: () => read.promise,
+      getItem: () => {
+        reads += 1;
+        return read.promise;
+      },
       setItem: async () => {},
     },
     expectNoWarnings(t),
   );
   const pending = pref.restore(() => assert.fail("stale selection applied"));
+  await Promise.resolve();
+  assert.equal(reads, 1);
   await pref.save("hi-Latn");
   read.resolve("gu");
   await pending.done;
@@ -483,4 +489,73 @@ test("a display callback error is not a storage read warning", async () => {
   });
   await assert.rejects(restoring.done, error);
   assert.deepEqual(warnings, []);
+});
+
+test("a rejected first provisional save keeps a locale previously confirmed by a disk read", async () => {
+  const write = Promise.withResolvers();
+  const read = Promise.withResolvers();
+  const readStarted = Promise.withResolvers();
+  const restored = [];
+  const warnings = [];
+  let reads = 0;
+  const storage = {
+    getItem() {
+      if (reads++ === 0) return Promise.resolve("gu");
+      readStarted.resolve();
+      return read.promise;
+    },
+    setItem: () => write.promise,
+  };
+  const warn = (operation) => warnings.push(operation);
+  const previous = createCatalogueLocalePreference(storage, warn);
+  const previouslyRestored = [];
+  await previous.restore((value) => previouslyRestored.push(value)).done;
+  assert.deepEqual(previouslyRestored, ["gu"]);
+  const saving = previous.save("hi-Latn");
+  const restoring = createCatalogueLocalePreference(storage, warn).restore(
+    (value) => restored.push(value),
+  );
+  await Promise.resolve();
+  assert.deepEqual(restored, ["hi-Latn"]);
+  write.reject(new Error("write rejected"));
+  try {
+    await readStarted.promise;
+    assert.deepEqual(restored, ["hi-Latn", "gu"]);
+  } finally {
+    read.reject(new Error("read unavailable"));
+    await Promise.all([saving, restoring.done]);
+  }
+  assert.deepEqual(restored, ["hi-Latn", "gu"]);
+  assert.deepEqual(warnings, ["write", "read"]);
+});
+
+test("an older disk read cannot overwrite a newer confirmed disk read for future fallback", async () => {
+  const older = Promise.withResolvers();
+  const warnings = [];
+  let reads = 0;
+  const storage = {
+    getItem() {
+      if (reads++ === 0) return older.promise;
+      if (reads === 2) return Promise.resolve("gu-Latn");
+      return Promise.reject(new Error("read unavailable"));
+    },
+    setItem: async () => {},
+  };
+  const warn = (operation) => warnings.push(operation);
+  const a = createCatalogueLocalePreference(storage, warn).restore(() => {});
+  await Promise.resolve();
+  assert.equal(reads, 1);
+  const newer = [];
+  await createCatalogueLocalePreference(storage, warn).restore((value) =>
+    newer.push(value),
+  ).done;
+  assert.deepEqual(newer, ["gu-Latn"]);
+  older.resolve("gu");
+  await a.done;
+  const fallback = [];
+  await createCatalogueLocalePreference(storage, warn).restore((value) =>
+    fallback.push(value),
+  ).done;
+  assert.deepEqual(fallback, ["gu-Latn"]);
+  assert.deepEqual(warnings, ["read"]);
 });
