@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   executionCopy,
+  executionOrder,
+  executionStage,
   executionVersions,
   isExecutionStatus,
   partnerAction,
@@ -41,5 +43,28 @@ test("all five draft locales distinguish the six execution states and four Partn
     assert.ok(
       copy.confirm && copy.refresh && copy.testOnly && copy.lastVerifiedStatus,
     );
+  }
+});
+
+test("the verified lifecycle has six ordinal stages in every draft locale", () => {
+  const labels = {
+    en: "Step 6 of 6",
+    hi: "चरण 6 / 6",
+    gu: "પગલું 6 / 6",
+    "hi-Latn": "Step 6 / 6",
+    "gu-Latn": "Paglu 6 / 6",
+  };
+  assert.deepEqual(executionOrder, Object.keys(executionVersions));
+  for (const locale of Object.keys(executionCopy)) {
+    const stages = executionOrder.map((status) =>
+      executionStage(status, locale),
+    );
+    assert.deepEqual(
+      stages.map(({ step }) => step),
+      [1, 2, 3, 4, 5, 6],
+    );
+    assert.ok(stages.every(({ total }) => total === 6));
+    assert.equal(new Set(stages.map(({ label }) => label)).size, 6);
+    assert.equal(stages[5].label, labels[locale]);
   }
 });

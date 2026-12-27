@@ -24,6 +24,20 @@ export async function assertLocalMigrationIdentity(client) {
 }
 
 export async function assertAppliedMigrationsMatch(client, migrations) {
+  // Drizzle uses the newest applied timestamp as its cutoff for pending SQL.
+  let previousTimestamp = 0;
+  for (const [position, { folderMillis }] of migrations.entries()) {
+    if (
+      !Number.isSafeInteger(folderMillis) ||
+      folderMillis <= previousTimestamp
+    ) {
+      throw new MigrationHistoryMismatchError(
+        `Checked-in migration ${position + 1} must have a positive safe integer timestamp newer than the previous migration`,
+      );
+    }
+    previousTimestamp = folderMillis;
+  }
+
   const table = await client.query(
     `SELECT n.nspname AS schema_name, c.relname AS relation_name
      FROM pg_catalog.pg_class AS c

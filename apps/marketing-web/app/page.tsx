@@ -3,13 +3,14 @@ import { pilotPublicContent } from "./pilot-public-content";
 export default function PublicPage() {
   return (
     <>
+      <a className="skipLink" href="#main-content">
+        Skip to main content
+      </a>
       <header className="siteHeader">
-        <a className="brand" href="#main-content" aria-label="Ordelan home">
-          {pilotPublicContent.brand}
-        </a>
+        <span className="brand">{pilotPublicContent.brand}</span>
         <span className="workingBrand">Working brand</span>
       </header>
-      <main id="main-content">
+      <main id="main-content" tabIndex={-1}>
         <section className="hero" aria-labelledby="pilot-heading">
           <p className="eyebrow">{pilotPublicContent.statusLabel}</p>
           <h1 id="pilot-heading">{pilotPublicContent.heading}</h1>
