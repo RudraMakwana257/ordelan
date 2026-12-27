@@ -40,6 +40,7 @@ export function createApiAdapter() {
 @Injectable()
 export class DatabaseProbe implements OnApplicationShutdown {
   private pendingCheck: Promise<void> | undefined;
+  private shutdown: Promise<void> | undefined;
   private readonly pool = new Pool({
     max: 1,
     connectionTimeoutMillis: 1000,
@@ -74,13 +75,16 @@ export class DatabaseProbe implements OnApplicationShutdown {
     }
   }
 
-  async onApplicationShutdown(signal?: string) {
-    await this.pool.end();
-    if (signal) {
-      console.info(
-        JSON.stringify({ event: "database_probe_pool_closed", signal }),
-      );
-    }
+  onApplicationShutdown(signal?: string): Promise<void> {
+    // Startup cleanup and a shutdown signal can both reach this hook.
+    this.shutdown ??= this.pool.end().then(() => {
+      if (signal) {
+        console.info(
+          JSON.stringify({ event: "database_probe_pool_closed", signal }),
+        );
+      }
+    });
+    return this.shutdown;
   }
 }
 
