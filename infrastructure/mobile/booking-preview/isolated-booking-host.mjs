@@ -387,9 +387,15 @@ async function main() {
     try {
       if (refreshExecutionSession)
         process.off("SIGUSR2", refreshExecutionSession);
-      await executionSessions?.dispose();
-      if (wroteSession) await unlink(readyFile);
-      if (wroteDispatchSession) await unlink(dispatchFile);
+      // A failed removal must not skip cleanup of the other owned files.
+      const sessionCleanup = await Promise.allSettled([
+        executionSessions?.dispose(),
+        wroteSession ? unlink(readyFile) : undefined,
+        wroteDispatchSession ? unlink(dispatchFile) : undefined,
+      ]);
+      if (sessionCleanup.some(({ status }) => status === "rejected")) {
+        throw new Error("Could not remove all disposable session files");
+      }
     } finally {
       try {
         await app?.close();
