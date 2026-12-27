@@ -78,6 +78,16 @@ async function readForm(request) {
 
 /** Loopback-only server. The client owns the signed founder token, not HTML. */
 export async function startFounderQueuePreview(client, journal) {
+  const release = await journal.acquire();
+  try {
+    return await startPreview(client, journal, release);
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+async function startPreview(client, journal, release) {
   let origin;
   const sent = await journal.readReceipt();
   // Receipts written before the preview stored offer references have no offerId.
@@ -94,7 +104,25 @@ export async function startFounderQueuePreview(client, journal) {
   const resumed = existing ? client.restoreSelection(existing) : null;
   let listed = resumed ? [resumed] : [];
   let pending = resumed?.bookingId ?? null;
+  let rejectedIntent = false;
   let busy = false;
+  let closed = false;
+  let nonce = randomUUID();
+  const finishRequest = () => {
+    busy = false;
+    if (closed) release();
+  };
+  async function clearRejectedIntent() {
+    try {
+      await journal.clear();
+    } catch (error) {
+      if (error?.code !== "ENOENT") return false;
+    }
+    rejectedIntent = false;
+    // Require a fresh form even if the queue still lists the same version.
+    nonce = randomUUID();
+    return true;
+  }
   const sentPage = () =>
     render(
       [],
@@ -103,7 +131,14 @@ export async function startFounderQueuePreview(client, journal) {
         receipt.bookingId +
         (receipt.offerId ? ". Offer reference: " + receipt.offerId : ""),
     );
-  const nonce = randomUUID();
+  const cleanupPage = () =>
+    render(
+      [],
+      nonce,
+      "Test offer not sent. Could not clear its local record. Refresh the queue to try cleanup again.",
+      null,
+      true,
+    );
   const accessCode = randomBytes(32).toString("base64url");
   const credential = Buffer.from(
     "Basic " + Buffer.from("founder:" + accessCode).toString("base64"),
@@ -168,6 +203,10 @@ export async function startFounderQueuePreview(client, journal) {
         }
         busy = true;
         try {
+          if (rejectedIntent && !(await clearRejectedIntent())) {
+            send(503, cleanupPage());
+            return;
+          }
           listed = await client.list();
           send(200, render(listed, nonce));
         } catch {
@@ -183,7 +222,7 @@ export async function startFounderQueuePreview(client, journal) {
             ),
           );
         } finally {
-          busy = false;
+          finishRequest();
         }
         return;
       }
@@ -211,10 +250,16 @@ export async function startFounderQueuePreview(client, journal) {
           form.get("nonce") !== nonce ||
           !form.has("bookingVersion") ||
           !id ||
-          !uuid.test(id) ||
-          (pending && pending !== id) ||
-          (!replayingReceipt && !selected)
+          !uuid.test(id)
         ) {
+          send(403, "Select a pending request from the local preview.");
+          return;
+        }
+        if (rejectedIntent) {
+          send(503, cleanupPage());
+          return;
+        }
+        if ((pending && pending !== id) || (!replayingReceipt && !selected)) {
           send(403, "Select a pending request from the local preview.");
           return;
         }
@@ -274,13 +319,21 @@ export async function startFounderQueuePreview(client, journal) {
           send(200, sentPage());
         } catch (error) {
           if (error instanceof FounderOfferUnavailable) {
-            await journal.clear();
             pending = null;
             listed = listed.filter((row) => row.bookingId !== id);
-            send(
-              409,
-              render(listed, nonce, "Test offer not sent. Refresh the queue."),
-            );
+            rejectedIntent = true;
+            if (await clearRejectedIntent()) {
+              send(
+                409,
+                render(
+                  listed,
+                  nonce,
+                  "Test offer not sent. Refresh the queue.",
+                ),
+              );
+            } else {
+              send(503, cleanupPage());
+            }
           } else {
             send(
               503,
@@ -294,9 +347,13 @@ export async function startFounderQueuePreview(client, journal) {
           }
         }
       } finally {
-        busy = false;
+        finishRequest();
       }
     })().catch(() => send(400, "Invalid preview request."));
+  });
+  server.once("close", () => {
+    closed = true;
+    if (!busy) release();
   });
   await new Promise((resolve, reject) => {
     server.once("error", reject);

@@ -1,7 +1,9 @@
 // Only for a disposable runner's private directory. The journal stores no bearer.
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { link, open, unlink } from "node:fs/promises";
+import { link, open, realpath, unlink } from "node:fs/promises";
+import { createServer } from "node:net";
+import { basename, dirname, join } from "node:path";
 
 export async function publishPrivateFixture(path, content) {
   const temporary = path + "." + randomUUID();
@@ -37,6 +39,24 @@ export function createFounderOfferJournal(
     .update(JSON.stringify([origin, founder, partnerId]))
     .digest("hex");
 
+  async function acquire() {
+    const directory = await realpath(dirname(path));
+    const name = join(directory, basename(path));
+    const digest = createHash("sha256").update(name).digest();
+    // The kernel releases the fixture's lease even if the preview is killed.
+    // An occupied port fails closed, including collisions with other services.
+    const port = 20_000 + (digest.readUInt32BE() % 10_000);
+    const lease = createServer((socket) => socket.destroy());
+    await new Promise((resolve, reject) => {
+      lease.once("error", reject);
+      lease.listen({ host: "127.0.0.1", port, exclusive: true }, () => {
+        lease.off("error", reject);
+        resolve();
+      });
+    });
+    return () => lease.close();
+  }
+
   async function readRecord(recordPath) {
     let file;
     try {
@@ -68,6 +88,7 @@ export function createFounderOfferJournal(
   // Persist the verified result before clearing the uncertain submission.
   const receiptPath = path + ".sent";
   return {
+    acquire,
     read: () => readRecord(path),
     save,
     readReceipt: () => readRecord(receiptPath),

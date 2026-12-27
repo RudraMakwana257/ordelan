@@ -18,7 +18,14 @@ loopback address and enter the separately printed username and one-run access
 code when prompted. The signed founder token stays in the preview server, not
 in browser HTML. Select a pending request and
 press **Send test offer** to use the existing intended-Partner dispatch route.
-The browser never supplies the Partner ID, version, or retry key. If the result
+Only one live founder preview can own a fixture journal. Stop the old preview
+before opening another for that fixture. A loopback port reserves ownership
+until the preview and its in-flight work stop. The operating system releases
+the port if the preview process exits. If another listener occupies the port,
+free that port before reopening the same fixture. The saved offer record remains
+available for recovery once the port is free.
+
+The server selects the Partner and preserves the retry key. If the result
 is uncertain, retry the same request. The preview remembers the selected booking
 and version in a private file inside the same disposable fixture, so restarting
 it does not turn an uncertain result into a blank list. No offer is sent on

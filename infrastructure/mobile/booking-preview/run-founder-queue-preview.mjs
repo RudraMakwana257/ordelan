@@ -42,7 +42,11 @@ try {
   const stop = () => server.close();
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
-} catch {
-  globalThis.console.error("Could not open the disposable founder preview.");
+} catch (error) {
+  globalThis.console.error(
+    error?.code === "EADDRINUSE"
+      ? `The founder preview could not reserve loopback port ${error.port}. Close the previous preview or free the port, then reopen the same fixture.`
+      : "Could not open the disposable founder preview.",
+  );
   process.exitCode = 1;
 }

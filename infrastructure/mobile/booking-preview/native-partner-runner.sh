@@ -47,3 +47,22 @@ run_native_partner() {
   stop_preview_metro
   start_preview_metro apps/customer-mobile
 }
+
+# Explicitly provision a newly issued, one-time test session after the offer
+# test proved the original was consumed. No automatic reuse by the installed app.
+run_native_partner_execution() {
+  local session=$1 container
+  container=$(xcrun simctl get_app_container "$device" "$partner_bundle" data)
+  python3 "$SUPPORT_DIR/provision-ios-simulator-booking.py" --partner "$session" "$container"
+  stop_preview_metro
+  start_preview_metro "$partner_app_dir"
+  (cd "$partner_app_dir/ios"
+    xcodebuild -workspace OrdelanPartner.xcworkspace -scheme SafetyHelpUITests -configuration Debug \
+      -sdk iphonesimulator -destination "id=$device" -derivedDataPath "$d/partner-build" -jobs 2 \
+      -parallel-testing-enabled NO -only-testing:SafetyHelpUITests/PartnerOfferUITests/testAdvancesAssignedTestVisit \
+      CODE_SIGNING_ALLOWED=NO test-without-building | tee "$d/partner-execution.log"
+  )
+  grep -Eq "^Test Case .* testAdvancesAssignedTestVisit]' passed" "$d/partner-execution.log"
+  stop_preview_metro
+  start_preview_metro apps/customer-mobile
+}

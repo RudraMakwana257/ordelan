@@ -68,6 +68,11 @@ test("only the current owner status schema can describe an assignment", () => {
   assert.deepEqual(currentBookingResponse.properties.status.enum, [
     "REQUESTED",
     "ASSIGNED",
+    "EN_ROUTE",
+    "ARRIVED",
+    "IN_PROGRESS",
+    "AWAITING_CONFIRMATION",
+    "COMPLETED",
   ]);
   const offerList = partnerOffersResponse.properties.offers;
   assert.equal(offerList.maxItems, 1);

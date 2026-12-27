@@ -6,6 +6,7 @@ import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { FounderQueuePort } from "./booking/isolated-founder-queue.js";
 import { StagingBookingModule } from "./booking/staging-booking.module.js";
 import { StagingBookingPort } from "./booking/staging-booking.port.js";
+import { StagingExecutionPort } from "./booking/staging-execution.port.js";
 import { StagingDispatchPort } from "./booking/staging-dispatch.port.js";
 
 function notAvailable(): never {
@@ -28,6 +29,11 @@ class DocumentationFounderQueue extends FounderQueuePort {
   list = notAvailable;
 }
 
+class DocumentationExecution extends StagingExecutionPort {
+  list = notAvailable;
+  advance = notAvailable;
+}
+
 @Module({
   imports: [
     StagingBookingModule.register(
@@ -39,6 +45,7 @@ class DocumentationFounderQueue extends FounderQueuePort {
       new DocumentationBooking(),
       new DocumentationDispatch(),
       new DocumentationFounderQueue(),
+      new DocumentationExecution(),
     ),
   ],
 })

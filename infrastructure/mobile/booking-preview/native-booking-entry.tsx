@@ -67,6 +67,8 @@ async function readConnection(
 
   const api = createStagingBookingClient({
     origin,
+    executionEnabled:
+      "executionEnabled" in payload && payload.executionEnabled === true,
     getAccessToken: async () => bearer,
     async fetchRequest(url, init) {
       const isRequestPost =

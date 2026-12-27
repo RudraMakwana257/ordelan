@@ -1,3 +1,13 @@
+export const executionStatuses = [
+  "ASSIGNED",
+  "EN_ROUTE",
+  "ARRIVED",
+  "IN_PROGRESS",
+  "AWAITING_CONFIRMATION",
+  "COMPLETED",
+] as const;
+export type ExecutionStatus = (typeof executionStatuses)[number];
+
 export type QuoteInput = { serviceId: string; slotId: string };
 export type BookingInput = { quoteId: string; quoteVersion: number };
 
@@ -19,7 +29,7 @@ export type RequestedBookingView = Visit & {
 
 export type CurrentBookingView =
   | RequestedBookingView
-  | (Omit<RequestedBookingView, "status"> & { status: "ASSIGNED" });
+  | (Omit<RequestedBookingView, "status"> & { status: ExecutionStatus });
 
 export const bookingErrors = {
   INVALID_REQUEST: [400, "Invalid booking request"],
