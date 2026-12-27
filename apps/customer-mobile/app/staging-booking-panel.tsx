@@ -1,6 +1,9 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { getCatalogueTranslation } from "@ordelan/ui-mobile/catalogue-copy";
-import { executionCopy } from "@ordelan/ui-mobile/execution-preview";
+import {
+  executionCopy,
+  executionStage,
+} from "@ordelan/ui-mobile/execution-preview";
 import type { ExecutionStatus } from "@ordelan/ui-mobile/execution-preview";
 import type { CatalogueLocale } from "@ordelan/ui-mobile/catalogue-copy";
 import { formatStagingPrice } from "./staging-booking-price";
@@ -96,6 +99,15 @@ export function StagingBookingPanel({
             ? t("lastKnownRequest")
             : t("bookingHeading");
 
+  // Only a current authoritative execution read has a current stage. A
+  // pending request or stale snapshot must not look like a fresh progress bar.
+  const stage =
+    executionEnabled &&
+    flow.phase === "confirmed" &&
+    flow.booking.status !== "REQUESTED"
+      ? executionStage(flow.booking.status, locale)
+      : undefined;
+
   const notice = {
     idle: t("testOnly"),
     "loading-quote": t("loadingQuote"),
@@ -174,6 +186,38 @@ export function StagingBookingPanel({
       >
         {notice}
       </Text>
+      {stage ? (
+        <View style={styles.progress}>
+          <View style={styles.progressHeading}>
+            <Text style={styles.progressTitle} accessibilityLanguage={locale}>
+              {execution.title}
+            </Text>
+            <Text
+              accessibilityLanguage={locale}
+              testID="isolated-booking-execution-step"
+              style={styles.progressStep}
+            >
+              {stage.label}
+            </Text>
+          </View>
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={styles.progressTrack}
+          >
+            {Array.from({ length: stage.total }, (_, index) => (
+              <View
+                key={index}
+                style={[
+                  styles.progressSegment,
+                  index + 1 <= stage.step && styles.progressReached,
+                  index + 1 === stage.step && styles.progressCurrent,
+                ]}
+              />
+            ))}
+          </View>
+        </View>
+      ) : null}
       {((visit && price !== null) || bookingId) && (
         <View style={styles.details}>
           {visit && price !== null && (
@@ -250,6 +294,30 @@ const styles = StyleSheet.create({
     lineHeight: 23,
   },
   confirmedNotice: { color: "#173b2a", backgroundColor: "#e2eee4" },
+  progress: {
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: "#f0f3eb",
+    gap: 9,
+  },
+  progressHeading: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    alignItems: "baseline",
+    gap: 6,
+  },
+  progressTitle: { color: "#163328", fontSize: 15, fontWeight: "600" },
+  progressStep: { color: "#46594c", fontSize: 15, fontWeight: "600" },
+  progressTrack: { flexDirection: "row", gap: 5 },
+  progressSegment: {
+    flex: 1,
+    minHeight: 7,
+    backgroundColor: "#cdd8cc",
+    borderRadius: 4,
+  },
+  progressReached: { backgroundColor: "#73977c" },
+  progressCurrent: { backgroundColor: "#184132" },
   details: { gap: 2, paddingBottom: 3 },
   timeNote: { color: "#46594c", fontSize: 14, lineHeight: 20 },
   detail: {

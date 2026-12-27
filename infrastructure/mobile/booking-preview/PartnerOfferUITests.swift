@@ -72,12 +72,36 @@ final class PartnerOfferUITests: XCTestCase {
                       "A relaunched Partner app must not reopen the consumed test session")
         XCTAssertFalse(button.exists)
         XCTAssertFalse(bookingReference.exists)
+        XCTAssertTrue(app.buttons["safety-help-trigger"].exists,
+                      "Bundled guidance must not require a signed test session")
     }
     func testAdvancesAssignedTestVisit() {
         let app = XCUIApplication()
         app.launch()
         let status = app.staticTexts["partner-test-execution-status"]
         XCTAssertTrue(waitForTitle("Test visit confirmed", on: status, timeout: 45))
+        let safety = app.buttons["safety-help-trigger"]
+        XCTAssertTrue(safety.waitForExistence(timeout: 5))
+        XCTAssertTrue(safety.isHittable)
+        safety.tap()
+        XCTAssertTrue(app.staticTexts["safety-help-panel-heading"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Guidance language"].exists)
+        XCTAssertFalse(app.buttons["safety-help-dialer"].exists,
+                       "The disposable preview must not offer a real dialer action")
+        let back = app.buttons["safety-help-back"]
+        for _ in 0..<4 {
+            if back.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(back.isHittable)
+        back.tap()
+        for _ in 0..<4 {
+            if safety.isHittable { break }
+            app.swipeDown()
+        }
+        XCTAssertTrue(safety.isHittable)
+        XCTAssertTrue(waitForTitle("Test visit confirmed", on: status, timeout: 10),
+                      "Closing safety guidance must not change a test job")
         let reference = app.staticTexts["partner-test-execution-booking-id"]
         XCTAssertTrue(reference.waitForExistence(timeout: 15))
         let id = reference.label
