@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createCatalogueLocalePreference } from "../app/catalogue-locale-preference.ts";
 
-test("each preview language can be restored by a new instance without changing Safety Help", async () => {
+// Assert outside the callback, which deliberately cannot poison storage work.
+function expectNoWarnings(t) {
+  const warnings = [];
+  t.after(() => assert.deepEqual(warnings, []));
+  return (operation) => warnings.push(operation);
+}
+
+test("each preview language can be restored by a new instance without changing Safety Help", async (t) => {
   const items = new Map([["ordelan.safety.locale", "hi"]]);
   const storage = {
     getItem: async (key) => items.get(key) ?? null,
@@ -10,7 +17,7 @@ test("each preview language can be restored by a new instance without changing S
       items.set(key, value);
     },
   };
-  const warn = () => assert.fail("unexpected storage warning");
+  const warn = expectNoWarnings(t);
   for (const language of ["en", "hi", "gu", "hi-Latn", "gu-Latn"]) {
     await createCatalogueLocalePreference(storage, warn).save(language);
     let restored;
@@ -23,14 +30,14 @@ test("each preview language can be restored by a new instance without changing S
   assert.equal(items.get("ordelan.safety.locale"), "hi");
 });
 
-test("a late storage read cannot replace a newly selected language", async () => {
+test("a late storage read cannot replace a newly selected language", async (t) => {
   const read = Promise.withResolvers();
   const pref = createCatalogueLocalePreference(
     {
       getItem: () => read.promise,
       setItem: async () => {},
     },
-    () => assert.fail("unexpected storage warning"),
+    expectNoWarnings(t),
   );
   const pending = pref.restore(() => assert.fail("stale selection applied"));
   await pref.save("hi-Latn");
@@ -38,7 +45,7 @@ test("a late storage read cannot replace a newly selected language", async () =>
   await pending.done;
 });
 
-test("unmount cancels a pending restore", async () => {
+test("unmount cancels a pending restore", async (t) => {
   const read = Promise.withResolvers();
   let reads = 0;
   let restored = 0;
@@ -50,7 +57,7 @@ test("unmount cancels a pending restore", async () => {
       },
       setItem: async () => {},
     },
-    () => assert.fail("unexpected storage warning"),
+    expectNoWarnings(t),
   );
   const pending = pref.restore(() => {
     restored += 1;
@@ -90,7 +97,7 @@ test("writes stay ordered and recover after a failed first save", async () => {
   assert.deepEqual(writes, ["read", "hi", "write", "gu-Latn"]);
 });
 
-test("a remounted catalogue saves after every older queued selection", async () => {
+test("a remounted catalogue saves after every older queued selection", async (t) => {
   const firstWrite = Promise.withResolvers();
   const writes = [];
   let saved = "en";
@@ -102,7 +109,7 @@ test("a remounted catalogue saves after every older queued selection", async () 
       saved = language;
     },
   };
-  const warn = () => assert.fail("unexpected storage warning");
+  const warn = expectNoWarnings(t);
   const previous = createCatalogueLocalePreference(storage, warn);
   const first = previous.save("hi");
   const second = previous.save("gu");
@@ -117,7 +124,7 @@ test("a remounted catalogue saves after every older queued selection", async () 
   assert.equal(saved, "gu-Latn");
 });
 
-test("a remounted catalogue restores the live language during a stalled save", async () => {
+test("a remounted catalogue restores the live language during a stalled save", async (t) => {
   const delayedWrite = Promise.withResolvers();
   const writes = [];
   let reads = 0;
@@ -133,7 +140,7 @@ test("a remounted catalogue restores the live language during a stalled save", a
       saved = language;
     },
   };
-  const warn = () => assert.fail("unexpected storage warning");
+  const warn = expectNoWarnings(t);
   const previous = createCatalogueLocalePreference(storage, warn);
   const first = previous.save("hi-Latn");
   const latest = previous.save("gu-Latn");
@@ -162,7 +169,7 @@ test("a remounted catalogue restores the live language during a stalled save", a
   assert.equal(reads, 1);
 });
 
-test("a restore refreshes a successful read if another catalogue saves meanwhile", async () => {
+test("a restore refreshes a successful read if another catalogue saves meanwhile", async (t) => {
   const started = Promise.withResolvers();
   const oldRead = Promise.withResolvers();
   let saved = "en";
@@ -179,7 +186,7 @@ test("a restore refreshes a successful read if another catalogue saves meanwhile
       saved = language;
     },
   };
-  const warn = () => assert.fail("unexpected storage warning");
+  const warn = expectNoWarnings(t);
   const restored = [];
   const restoring = createCatalogueLocalePreference(storage, warn).restore(
     (value) => restored.push(value),
@@ -405,4 +412,75 @@ test("a failed refresh prefers a newer confirmed write over an older read", asyn
   assert.equal(reads, 2);
   assert.deepEqual(restored, ["gu-Latn"]);
   assert.deepEqual(warnings, ["write", "read"]);
+});
+
+test("a rejected provisional choice restores the earlier confirmed locale before a failed read", async () => {
+  const write = Promise.withResolvers();
+  const read = Promise.withResolvers();
+  const readStarted = Promise.withResolvers();
+  const restored = [];
+  const warnings = [];
+  const storage = {
+    getItem() {
+      readStarted.resolve();
+      return read.promise;
+    },
+    async setItem(_key, locale) {
+      if (locale === "hi-Latn") await write.promise;
+    },
+  };
+  const warn = (operation) => warnings.push(operation);
+  const writer = createCatalogueLocalePreference(storage, warn);
+  await writer.save("gu");
+  const saving = writer.save("hi-Latn");
+  const restoring = createCatalogueLocalePreference(storage, warn).restore(
+    (value) => restored.push(value),
+  );
+  await Promise.resolve();
+  assert.deepEqual(restored, ["hi-Latn"]);
+  write.reject(new Error("write rejected"));
+  try {
+    await readStarted.promise;
+    assert.deepEqual(restored, ["hi-Latn", "gu"]);
+  } finally {
+    read.reject(new Error("read unavailable"));
+    await Promise.all([saving, restoring.done]);
+  }
+  assert.deepEqual(restored, ["hi-Latn", "gu"]);
+  assert.deepEqual(warnings, ["write", "read"]);
+});
+
+test("a first unavailable read can recover a known confirmed locale", async () => {
+  const restored = [];
+  const warnings = [];
+  const storage = {
+    getItem: async () => {
+      throw new Error("read unavailable");
+    },
+    async setItem(_key, locale) {
+      if (locale === "hi-Latn") throw new Error("write rejected");
+    },
+  };
+  const warn = (operation) => warnings.push(operation);
+  const writer = createCatalogueLocalePreference(storage, warn);
+  await writer.save("gu");
+  await writer.save("hi-Latn");
+  await createCatalogueLocalePreference(storage, warn).restore((value) =>
+    restored.push(value),
+  ).done;
+  assert.deepEqual(restored, ["gu"]);
+  assert.deepEqual(warnings, ["write", "read"]);
+});
+
+test("a display callback error is not a storage read warning", async () => {
+  const warnings = [];
+  const error = new Error("display failed");
+  const storage = { getItem: async () => "gu", setItem: async () => {} };
+  const restoring = createCatalogueLocalePreference(storage, (operation) =>
+    warnings.push(operation),
+  ).restore(() => {
+    throw error;
+  });
+  await assert.rejects(restoring.done, error);
+  assert.deepEqual(warnings, []);
 });

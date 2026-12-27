@@ -35,71 +35,64 @@ export function createCatalogueLocalePreference(
     restore(apply: (saved: string | null) => void) {
       let active = true;
       const done = Promise.resolve().then(async () => {
-        let provisional: "none" | "shown" | "cleared" = "none";
+        let displayed: string | null | undefined;
         let fallback:
           | {
               saved: string | null;
               persistedBeforeRead: LocaleSave | undefined;
             }
           | undefined;
-        try {
-          while (active && !selected) {
-            const latest = latestSaves.get(storage);
-            // Use the live choice while native storage is still writing it.
-            if (latest?.pending) {
-              apply(latest.locale);
-              provisional = "shown";
-              await latest.done;
-              if (!active || selected) return;
-              // Once this write has failed, do not keep presenting its
-              // unpersisted locale while a reconciliation read is pending.
-              if (!latest.persisted) {
-                apply(null);
-                provisional = "cleared";
-              }
-              if (latest.persisted && latest === latestSaves.get(storage))
-                return;
-              continue;
-            }
+        function show(value: string | null) {
+          if (displayed !== value) {
+            apply(value);
+            displayed = value;
+          }
+        }
+        function bestKnownStoredLocale(): string | null | undefined {
+          const persisted = latestPersistedSaves.get(storage);
+          if (!fallback) return persisted?.locale;
+          return persisted && persisted !== fallback.persistedBeforeRead
+            ? persisted.locale
+            : fallback.saved;
+        }
+        while (active && !selected) {
+          const latest = latestSaves.get(storage);
+          // Use the live choice while native storage is still writing it.
+          if (latest?.pending) {
+            show(latest.locale);
+            await latest.done;
+            if (!active || selected) return;
+            // Revert a rejected provisional choice to the best verified
+            // preference immediately, without waiting for reconciliation.
+            if (!latest.persisted) show(bestKnownStoredLocale() ?? null);
+            if (latest.persisted && latest === latestSaves.get(storage)) return;
+            continue;
+          }
 
-            // Another catalogue can save while this storage read is pending.
-            const persistedBeforeRead = latestPersistedSaves.get(storage);
-            let saved: string | null;
-            try {
-              saved = await storage.getItem(preferenceKey);
-            } catch (error) {
+          // Another catalogue can save while this storage read is pending.
+          const persistedBeforeRead = latestPersistedSaves.get(storage);
+          let saved: string | null;
+          try {
+            saved = await storage.getItem(preferenceKey);
+          } catch {
+            if (latest !== latestSaves.get(storage)) continue;
+            if (active && !selected) {
+              reportWarning("read");
+              if (!active || selected) return;
               if (latest !== latestSaves.get(storage)) continue;
-              throw error;
+              const known = bestKnownStoredLocale();
+              if (known !== undefined) show(known);
             }
-            if (latest !== latestSaves.get(storage)) {
-              // A successful but superseded read can still be the last
-              // verified stored choice if the refresh also fails.
-              fallback = { saved, persistedBeforeRead };
-              continue;
-            }
-            if (
-              active &&
-              !selected &&
-              (saved !== null || provisional !== "cleared")
-            )
-              apply(saved);
             return;
           }
-        } catch {
-          if (active && !selected) {
-            reportWarning("read");
-            if (!active || selected) return;
-            if (fallback) {
-              const persisted = latestPersistedSaves.get(storage);
-              const value =
-                persisted && persisted !== fallback.persistedBeforeRead
-                  ? persisted.locale
-                  : fallback.saved;
-              if (value !== null || provisional !== "cleared") apply(value);
-            } else if (provisional === "shown") {
-              apply(null);
-            }
+          if (latest !== latestSaves.get(storage)) {
+            // A successful but superseded read can still be the last
+            // verified stored choice if the refresh also fails.
+            fallback = { saved, persistedBeforeRead };
+            continue;
           }
+          if (active && !selected) show(saved);
+          return;
         }
       });
 
