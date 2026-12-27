@@ -415,7 +415,7 @@ test(
         );
         await assertEffect(0);
         t.diagnostic(
-          "The worker connection is idle after losing a real BEGIN acknowledgement",
+          "The worker connection is idle after a simulated acknowledgement loss following a real BEGIN",
         );
 
         const failedEffect = new Error(
