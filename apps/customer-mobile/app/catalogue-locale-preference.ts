@@ -15,6 +15,7 @@ type LocaleSave = {
 // Do not change the independently selected Safety Help language.
 const preferenceKey = "ordelan.catalogue-preview.locale";
 const latestSaves = new WeakMap<LocaleStorage, LocaleSave>();
+const latestPersistedSaves = new WeakMap<LocaleStorage, LocaleSave>();
 
 export function createCatalogueLocalePreference(
   storage: LocaleStorage,
@@ -22,11 +23,25 @@ export function createCatalogueLocalePreference(
 ) {
   let selected = false;
 
+  function reportWarning(operation: "read" | "write") {
+    try {
+      warn(operation);
+    } catch {
+      // Diagnostics must not interrupt reconciliation or poison the save queue.
+    }
+  }
+
   return {
     restore(apply: (saved: string | null) => void) {
       let active = true;
       const done = Promise.resolve().then(async () => {
         let provisional: "none" | "shown" | "cleared" = "none";
+        let fallback:
+          | {
+              saved: string | null;
+              persistedBeforeRead: LocaleSave | undefined;
+            }
+          | undefined;
         try {
           while (active && !selected) {
             const latest = latestSaves.get(storage);
@@ -48,6 +63,7 @@ export function createCatalogueLocalePreference(
             }
 
             // Another catalogue can save while this storage read is pending.
+            const persistedBeforeRead = latestPersistedSaves.get(storage);
             let saved: string | null;
             try {
               saved = await storage.getItem(preferenceKey);
@@ -55,7 +71,12 @@ export function createCatalogueLocalePreference(
               if (latest !== latestSaves.get(storage)) continue;
               throw error;
             }
-            if (latest !== latestSaves.get(storage)) continue;
+            if (latest !== latestSaves.get(storage)) {
+              // A successful but superseded read can still be the last
+              // verified stored choice if the refresh also fails.
+              fallback = { saved, persistedBeforeRead };
+              continue;
+            }
             if (
               active &&
               !selected &&
@@ -66,8 +87,18 @@ export function createCatalogueLocalePreference(
           }
         } catch {
           if (active && !selected) {
-            warn("read");
-            if (provisional === "shown") apply(null);
+            reportWarning("read");
+            if (!active || selected) return;
+            if (fallback) {
+              const persisted = latestPersistedSaves.get(storage);
+              const value =
+                persisted && persisted !== fallback.persistedBeforeRead
+                  ? persisted.locale
+                  : fallback.saved;
+              if (value !== null || provisional !== "cleared") apply(value);
+            } else if (provisional === "shown") {
+              apply(null);
+            }
           }
         }
       });
@@ -92,8 +123,9 @@ export function createCatalogueLocalePreference(
           try {
             await storage.setItem(preferenceKey, locale);
             current.persisted = true;
+            latestPersistedSaves.set(storage, current);
           } catch {
-            warn("write");
+            reportWarning("write");
           } finally {
             current.pending = false;
           }

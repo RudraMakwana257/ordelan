@@ -324,3 +324,85 @@ test("a rejected provisional write cannot override a local selection or cancelle
     assert.deepEqual(warnings, ["write"]);
   }
 });
+
+test("a failed refresh retains the last verified storage read, not a rejected choice", async () => {
+  const started = Promise.withResolvers();
+  const firstRead = Promise.withResolvers();
+  const restored = [];
+  const warnings = [];
+  let reads = 0;
+  const storage = {
+    getItem() {
+      if (reads++ === 0) {
+        started.resolve();
+        return firstRead.promise;
+      }
+      return Promise.reject(new Error("refresh unavailable"));
+    },
+    setItem: async () => {
+      throw new Error("write rejected");
+    },
+  };
+  const warn = (operation) => warnings.push(operation);
+  const restoring = createCatalogueLocalePreference(storage, warn).restore(
+    (value) => restored.push(value),
+  );
+  await started.promise;
+  await createCatalogueLocalePreference(storage, warn).save("hi-Latn");
+  firstRead.resolve("gu");
+  await restoring.done;
+  assert.equal(reads, 2);
+  assert.deepEqual(restored, ["gu"]);
+  assert.deepEqual(warnings, ["write", "read"]);
+});
+
+test("a throwing write warning cannot poison the next catalogue save", async () => {
+  const writes = [];
+  const storage = {
+    getItem: async () => writes.at(-1),
+    async setItem(_key, value) {
+      if (value === "hi") throw new Error("write rejected");
+      writes.push(value);
+    },
+  };
+  const pref = createCatalogueLocalePreference(storage, () => {
+    throw new Error("warning callback unavailable");
+  });
+  const first = pref.save("hi");
+  const second = pref.save("gu");
+  await Promise.all([first, second]);
+  assert.deepEqual(writes, ["gu"]);
+});
+
+test("a failed refresh prefers a newer confirmed write over an older read", async () => {
+  const started = Promise.withResolvers();
+  const firstRead = Promise.withResolvers();
+  const restored = [];
+  const warnings = [];
+  let reads = 0;
+  const storage = {
+    getItem() {
+      if (reads++ === 0) {
+        started.resolve();
+        return firstRead.promise;
+      }
+      return Promise.reject(new Error("refresh unavailable"));
+    },
+    async setItem(_key, value) {
+      if (value === "hi-Latn") throw new Error("write rejected");
+    },
+  };
+  const warn = (operation) => warnings.push(operation);
+  const restoring = createCatalogueLocalePreference(storage, warn).restore(
+    (value) => restored.push(value),
+  );
+  await started.promise;
+  const writer = createCatalogueLocalePreference(storage, warn);
+  await writer.save("gu-Latn");
+  await writer.save("hi-Latn");
+  firstRead.resolve("gu");
+  await restoring.done;
+  assert.equal(reads, 2);
+  assert.deepEqual(restored, ["gu-Latn"]);
+  assert.deepEqual(warnings, ["write", "read"]);
+});
