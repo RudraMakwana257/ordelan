@@ -336,6 +336,40 @@ test("disposable PostgreSQL releases pending capacity on assignment and blocks o
     quote: { id: quote.id, version: quote.version },
     key: "customer-request",
   };
+  const persistedRequests = `SELECT
+    (SELECT count(*)::int FROM ordelan.staging_requested_bookings) AS bookings,
+    (SELECT count(*)::int FROM ordelan.staging_booking_request_keys) AS claims,
+    (SELECT count(*)::int FROM ordelan.staging_admission_records) AS admissions,
+    (SELECT count(*)::int FROM ordelan.outbox_events) AS events`;
+  const before = await setup.query(persistedRequests);
+  // Only the disposable schema uses this trigger. An acknowledged INSERT 0 0
+  // must not be treated as a persisted capacity record.
+  await setup.query(`
+    CREATE FUNCTION ordelan.skip_fixture_admission() RETURNS trigger
+    LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END; $$;
+    CREATE TRIGGER skip_fixture_admission BEFORE INSERT
+      ON ordelan.staging_admission_records FOR EACH ROW
+      EXECUTE FUNCTION ordelan.skip_fixture_admission();
+  `);
+  try {
+    const rejected = await call(
+      0,
+      "POST",
+      "/v1/bookings",
+      503,
+      requestInput,
+      attempt.key,
+    );
+    assert.equal(rejected.error.code, "SERVICE_UNAVAILABLE");
+    const after = await setup.query(persistedRequests);
+    assert.deepEqual(after.rows, before.rows);
+  } finally {
+    await setup.query(`
+      DROP TRIGGER skip_fixture_admission ON ordelan.staging_admission_records;
+      DROP FUNCTION ordelan.skip_fixture_admission();
+    `);
+  }
+  // The same quote and key are usable after rolling back the failed write.
   await assert.rejects(
     sendRecoverableBooking(newStore(), attempt, "fresh", send, () => false),
     /discarded/,
