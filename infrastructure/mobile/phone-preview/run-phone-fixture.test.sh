@@ -32,6 +32,16 @@ SH
 cat > "$scratch/selected tool/openssl" <<'SH'
 #!/bin/sh
 printf '%s\n' "$1" >> "$ORDELAN_TEST_OPENSSL_CALLS"
+case "$1:${3:-}" in
+  req:-x509) stage=root ;;
+  req:*) stage=leaf ;;
+  x509:*) stage=sign ;;
+  *) stage= ;;
+esac
+if [ -n "${ORDELAN_TEST_FAIL_STAGE:-}" ] && [ "$stage" = "$ORDELAN_TEST_FAIL_STAGE" ]; then
+  printf '%s\n' 'Synthetic private OpenSSL output' >&2
+  exit 1
+fi
 exec "$ORDELAN_TEST_REAL_OPENSSL" "$@"
 SH
 chmod 700 "$scratch/path/openssl" "$scratch/selected tool/openssl"
@@ -43,6 +53,24 @@ if PATH="$scratch/path:$PATH" ORDELAN_FIXTURE_OPENSSL= \
 fi
 grep -qF 'OpenSSL 3 is required' "$scratch/rejected"
 test -z "$(ls -A "$TMPDIR")"
+
+for stage in root leaf sign; do
+  case "$stage" in
+    root) expected='Could not generate the private fixture CA.' ;;
+    leaf) expected='Could not generate the private fixture leaf key and request.' ;;
+    sign) expected='Could not sign the private fixture leaf certificate.' ;;
+  esac
+  if PATH="$scratch/path:$PATH" ORDELAN_FIXTURE_OPENSSL="$scratch/selected tool/openssl" \
+    ORDELAN_TEST_FAIL_STAGE="$stage" bash "$launcher" prepare "$sha" \
+      > "$scratch/failed-out" 2> "$scratch/failed-error"; then
+    printf '%s\n' "The synthetic $stage failure unexpectedly passed." >&2
+    exit 1
+  fi
+  test "$(cat "$scratch/failed-error")" = "$expected"
+  test ! -s "$scratch/failed-out"
+  test -z "$(ls -A "$TMPDIR")"
+done
+: > "$ORDELAN_TEST_OPENSSL_CALLS"
 
 PATH="$scratch/path:$PATH" ORDELAN_FIXTURE_OPENSSL="$scratch/selected tool/openssl" \
   bash "$launcher" prepare "$sha" > "$scratch/accepted"
