@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { observeFixtureTransport } from "./fixture-transport.mjs";
 
 test("fixture transport reports fixed error categories instead of raw error details", () => {
   const server = new EventEmitter();
-  const summary = observeFixtureTransport(server);
+  const summary = observeFixtureTransport(server, null);
   assert.equal(
     summary(),
     "fixture-transport: tcp=0 tls=0 certificate-alert=0 other-tls-error=0\n" +
@@ -39,7 +42,7 @@ test("fixture transport reports fixed error categories instead of raw error deta
 
 test("fixture transport counts one HTTP connection even when it carries multiple requests", () => {
   const server = new EventEmitter();
-  const summary = observeFixtureTransport(server);
+  const summary = observeFixtureTransport(server, null);
   const socket = {};
   const second = {};
   server.emit("secureConnection", socket);
@@ -55,4 +58,27 @@ test("fixture transport counts one HTTP connection even when it carries multiple
       "fixture-tls-other: reset=0 timeout=0 unclassified=0\n" +
       "fixture-http-transport: tls-with-http=2 requests=3",
   );
+});
+
+test("the workflow summary appends only the fixed transport counters", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ordelan-transport-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const summaryPath = join(directory, "summary");
+  await writeFile(summaryPath, "Existing summary\n");
+  const server = new EventEmitter();
+  const summary = observeFixtureTransport(server, summaryPath);
+  const socket = {};
+  server.emit("secureConnection", socket);
+  server.emit("request", { socket, url: "/synthetic-private-path" });
+
+  const counters = summary();
+  assert.match(counters, /fixture-http-transport: tls-with-http=1 requests=1$/);
+  assert.equal(
+    await readFile(summaryPath, "utf8"),
+    "Existing summary\n\n### Fixture transport\n\n" +
+      "```text\n" +
+      counters +
+      "\n```\n",
+  );
+  assert.doesNotMatch(counters, /synthetic-private-path/);
 });
