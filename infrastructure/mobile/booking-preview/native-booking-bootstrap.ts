@@ -11,6 +11,61 @@ export class NativeBookingBootstrapError extends Error {
   }
 }
 
+type GenerationStorage = {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+};
+
+const pendingGenerations = new Map<string, Promise<number>>();
+
+export async function reserveNativeBookingGeneration(
+  storage: GenerationStorage,
+  scope: string,
+  signal: AbortSignal,
+): Promise<number> {
+  const counterKey = `ordelan:ci:key-generation:${encodeURIComponent(scope)}`;
+  const previous = pendingGenerations.get(counterKey) ?? Promise.resolve();
+  const pending = previous.then(reserve, reserve);
+  pendingGenerations.set(counterKey, pending);
+  try {
+    return await pending;
+  } finally {
+    if (pendingGenerations.get(counterKey) === pending)
+      pendingGenerations.delete(counterKey);
+  }
+
+  async function reserve() {
+    if (signal.aborted) throw new NativeBookingBootstrapError("configure");
+    // A cancelled read cannot block the scope indefinitely. Once a write
+    // starts, however, keep the queue slot until storage confirms its outcome.
+    const read = storage.getItem(counterKey);
+    let onAbort: (() => void) | undefined;
+    const aborted = new Promise<never>((_, reject) => {
+      onAbort = () => reject(new NativeBookingBootstrapError("configure"));
+      signal.addEventListener("abort", onAbort, { once: true });
+      if (signal.aborted) onAbort();
+    });
+    let current: string | null;
+    try {
+      current = await Promise.race([read, aborted]);
+    } finally {
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+    }
+    if (signal.aborted) throw new NativeBookingBootstrapError("configure");
+    const storedGeneration = Number(current ?? "0");
+    const generation = storedGeneration + 1;
+    // A missing key starts a new counter. A stored key must use our write format.
+    if (
+      !Number.isSafeInteger(generation) ||
+      (current !== null &&
+        (storedGeneration < 1 || String(storedGeneration) !== current))
+    )
+      throw new Error("Invalid fixture request generation");
+    await storage.setItem(counterKey, String(generation));
+    return generation;
+  }
+}
+
 export async function bootstrapNativeBooking<Connection>({
   read,
   consume,

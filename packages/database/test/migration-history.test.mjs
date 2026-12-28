@@ -48,6 +48,35 @@ test("an exact applied prefix of the checked-in history is accepted", async () =
   assert.equal(client.queries.length, 2);
 });
 
+for (const [name, timestamp] of [
+  ["duplicate", migrations[0].folderMillis],
+  ["decreasing", migrations[0].folderMillis - 1],
+  ["fractional", migrations[1].folderMillis + 0.5],
+  ["unsafe", Number.MAX_SAFE_INTEGER + 1],
+  ["string", String(migrations[1].folderMillis)],
+  ["missing", undefined],
+]) {
+  test(`a ${name} source timestamp fails before checking the database`, async () => {
+    const client = clientWith({
+      rows: [
+        {
+          hash: migrations[0].hash,
+          created_at: String(migrations[0].folderMillis),
+        },
+      ],
+    });
+    const history = [
+      migrations[0],
+      { ...migrations[1], folderMillis: timestamp },
+    ];
+    await assert.rejects(assertAppliedMigrationsMatch(client, history), {
+      name: "MigrationHistoryMismatchError",
+      message: /migration 2.*timestamp/i,
+    });
+    assert.equal(client.queries.length, 0);
+  });
+}
+
 for (const [name, rows] of [
   [
     "changed migration content",
