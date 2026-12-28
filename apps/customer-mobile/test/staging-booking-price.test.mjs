@@ -37,3 +37,21 @@ test("formatting without formatToParts uses Numbers at the Intl boundary and pre
     Intl.NumberFormat = original;
   }
 });
+
+test("preview prices retain Indian grouping when Intl falls back to a Western locale", () => {
+  const original = Intl.NumberFormat;
+  try {
+    Intl.NumberFormat = class {
+      constructor(_locale, options) {
+        this.format = new original("en-US", options).format;
+      }
+    };
+    assert.equal(formatStagingPrice("gu-IN", "123456789"), "₹12,34,567.89");
+    assert.equal(
+      formatStagingPrice("gu-IN", "9223372036854775807"),
+      "₹92,23,37,20,36,85,47,758.07",
+    );
+  } finally {
+    Intl.NumberFormat = original;
+  }
+});
