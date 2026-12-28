@@ -6,6 +6,8 @@ import { link, open, realpath, unlink } from "node:fs/promises";
 import { createServer } from "node:net";
 import { basename, dirname, join } from "node:path";
 
+const maxJournalBytes = 2048;
+
 export async function publishPrivateFixture(path, content) {
   const temporary = path + "." + randomUUID();
   const file = await open(temporary, "wx", 0o600);
@@ -59,7 +61,6 @@ export function createFounderOfferJournal(
   }
 
   async function readRecord(recordPath) {
-    const maxBytes = 2048;
     let file;
     try {
       file = await open(
@@ -72,10 +73,14 @@ export function createFounderOfferJournal(
     }
     try {
       const info = await file.stat();
-      if (!info.isFile() || (info.mode & 0o077) !== 0 || info.size > maxBytes)
+      if (
+        !info.isFile() ||
+        (info.mode & 0o077) !== 0 ||
+        info.size > maxJournalBytes
+      )
         throw new Error("Invalid private offer journal");
       // One extra byte detects growth without reading the rest of the file.
-      const bytes = Buffer.alloc(maxBytes + 1);
+      const bytes = Buffer.alloc(maxJournalBytes + 1);
       let length = 0;
       while (length < bytes.length) {
         const { bytesRead } = await file.read(
@@ -87,7 +92,8 @@ export function createFounderOfferJournal(
         if (bytesRead === 0) break;
         length += bytesRead;
       }
-      if (length > maxBytes) throw new Error("Invalid private offer journal");
+      if (length > maxJournalBytes)
+        throw new Error("Invalid private offer journal");
       const record = JSON.parse(bytes.toString("utf8", 0, length));
       if (record?.scope !== scope || !record.request)
         throw new Error("Offer journal belongs to another fixture");
@@ -97,8 +103,11 @@ export function createFounderOfferJournal(
     }
   }
 
-  function save(request) {
-    return publishPrivateFixture(path, JSON.stringify({ scope, request }));
+  async function writeRecord(recordPath, request) {
+    const content = JSON.stringify({ scope, request });
+    if (Buffer.byteLength(content) > maxJournalBytes)
+      throw new Error("Invalid private offer journal");
+    await publishPrivateFixture(recordPath, content);
   }
 
   // Persist the verified result before clearing the uncertain submission.
@@ -106,10 +115,9 @@ export function createFounderOfferJournal(
   return {
     acquire,
     read: () => readRecord(path),
-    save,
+    save: (request) => writeRecord(path, request),
     readReceipt: () => readRecord(receiptPath),
-    recordSent: (request) =>
-      publishPrivateFixture(receiptPath, JSON.stringify({ scope, request })),
+    recordSent: (request) => writeRecord(receiptPath, request),
     clear: () => unlink(path),
   };
 }
