@@ -16,6 +16,14 @@ export function createOfferLocalePreference(
   let latestSelection = 0;
   let pendingWrite = Promise.resolve();
 
+  function reportWarning(operation: "read" | "write") {
+    try {
+      warn(operation);
+    } catch {
+      // A diagnostic failure must not interrupt restore or poison the save queue.
+    }
+  }
+
   return {
     restore(apply: (locale: OfferLocale) => void) {
       let active = true;
@@ -29,7 +37,7 @@ export function createOfferLocalePreference(
           const saved = languages.find(({ id }) => id === value);
           if (active && selected === undefined && saved) apply(saved.id);
         } catch {
-          if (active && selected === undefined) warn("read");
+          if (active && selected === undefined) reportWarning("read");
         }
       }
       return {
@@ -48,7 +56,7 @@ export function createOfferLocalePreference(
         try {
           await storage.setItem(preferenceKey, locale);
         } catch {
-          warn("write");
+          reportWarning("write");
         }
       });
       return pendingWrite;

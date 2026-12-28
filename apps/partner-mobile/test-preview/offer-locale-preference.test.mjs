@@ -112,3 +112,48 @@ test("unsupported or unfetched values leave the default and a failed write allow
   assert.deepEqual(warnings, ["read", "write"]);
   assert.deepEqual(writes, ["hi", "gu"]);
 });
+
+test("a throwing storage warning does not block the next language save", async () => {
+  let saved = null;
+  const warnings = [];
+  const preference = createOfferLocalePreference(
+    {
+      getItem: async () => saved,
+      async setItem(_key, locale) {
+        if (locale === "hi") throw new Error("storage unavailable");
+        saved = locale;
+      },
+    },
+    (operation) => {
+      warnings.push(operation);
+      throw new Error("warning reporter unavailable");
+    },
+  );
+
+  const first = await Promise.allSettled([preference.save("hi")]);
+  const second = await Promise.allSettled([preference.save("gu")]);
+  assert.equal(saved, "gu");
+  assert.equal(first[0].status, "fulfilled");
+  assert.equal(second[0].status, "fulfilled");
+  assert.deepEqual(warnings, ["write"]);
+});
+
+test("a throwing read warning leaves the default language available", async () => {
+  const applied = [];
+  const warnings = [];
+  const preference = createOfferLocalePreference(
+    {
+      async getItem() {
+        throw new Error("storage unavailable");
+      },
+      setItem: async () => {},
+    },
+    (operation) => {
+      warnings.push(operation);
+      throw new Error("warning reporter unavailable");
+    },
+  );
+  await preference.restore((locale) => applied.push(locale)).done;
+  assert.deepEqual(applied, []);
+  assert.deepEqual(warnings, ["read"]);
+});
