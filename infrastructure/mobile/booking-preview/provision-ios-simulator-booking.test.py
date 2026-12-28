@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -34,26 +35,34 @@ class ProvisionSessionTests(unittest.TestCase):
 
             first_replacing = Event()
             release_first = Event()
-            second_replacing = Event()
+            second_blocked = Event()
+            flock = fcntl.flock
             replace = os.replace
+
+            def observe_lock_attempt(lock, operation):
+                if first_replacing.is_set():
+                    with self.assertRaises(BlockingIOError):
+                        flock(lock, operation | fcntl.LOCK_NB)
+                    second_blocked.set()
+                flock(lock, operation)
 
             def hold_first_replace(source, destination):
                 if not first_replacing.is_set():
                     first_replacing.set()
                     if not release_first.wait(timeout=5):
                         raise TimeoutError("First provisioner was not released")
-                else:
-                    second_replacing.set()
                 replace(source, destination)
 
-            with patch.object(os, "replace", side_effect=hold_first_replace):
+            with (
+                patch.object(fcntl, "flock", side_effect=observe_lock_attempt),
+                patch.object(os, "replace", side_effect=hold_first_replace),
+            ):
                 with ThreadPoolExecutor(max_workers=2) as executor:
                     first = executor.submit(provisioner["provision"], first_fixture, container)
                     try:
                         self.assertTrue(first_replacing.wait(timeout=5))
                         second = executor.submit(provisioner["provision"], second_fixture, container)
-                        # The unlocked implementation reaches replace before the first publishes.
-                        second_replacing.wait(timeout=1)
+                        self.assertTrue(second_blocked.wait(timeout=5))
                     finally:
                         release_first.set()
                     first.result(timeout=5)
