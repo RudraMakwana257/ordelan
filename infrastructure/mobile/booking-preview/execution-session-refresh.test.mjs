@@ -118,13 +118,14 @@ test("a visible credential acknowledges the phase even if its temporary cleanup 
     await refresh.issueNext();
     assert.deepEqual(roles, ["partner", "customer", "customer"]);
     assert.throws(() => refresh.issueNext(), /Unexpected/);
-    const disposal = refresh.dispose();
+    const disposal = Promise.all([refresh.dispose(), refresh.dispose()]);
     // Without the pending-operation wait, removeFinal is invoked before
     // dispose returns its promise. Asserting entry, not completion, is decisive.
     assert.deepEqual(finalRemovals, []);
     releaseCleanup();
     await first;
     await disposal;
+    await refresh.dispose();
     assert.equal(finalRemovals.length, 3);
     assert.deepEqual(await readdir(root), []);
   } finally {
@@ -196,4 +197,34 @@ test("a persistent temporary removal failure lets host cleanup continue", async 
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("shutdown callers all receive a published file removal failure", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "ordelan-session-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const failure = new Error("Synthetic published removal failure");
+  let attempts = 0;
+  const refresh = createExecutionSessionRefresher(
+    root,
+    async () => ({ bearer: "synthetic-partner" }),
+    {
+      async removeFinal() {
+        attempts++;
+        throw failure;
+      },
+    },
+  );
+  await refresh.issueNext();
+  const requireFailure = (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.deepEqual(error.errors, [failure]);
+    return true;
+  };
+  await Promise.all([
+    assert.rejects(refresh.dispose(), requireFailure),
+    assert.rejects(refresh.dispose(), requireFailure),
+  ]);
+  await assert.rejects(refresh.dispose(), requireFailure);
+  assert.equal(attempts, 1);
+  assert.throws(() => refresh.issueNext(), /Unexpected/);
 });
