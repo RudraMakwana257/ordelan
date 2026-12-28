@@ -190,3 +190,37 @@ test("clearing a displayed visit does not make an older version actionable", asy
   await flow.refresh();
   assert.deepEqual(state, { kind: "ready", job: arrived });
 });
+
+for (const acknowledged of [true, false]) {
+  test(`a pre-action job read after a ${acknowledged ? "verified" : "lost"} receipt`, async () => {
+    const reads = [assigned, { ...assigned }, { ...assigned }, onWay];
+    const writes = [];
+    let state;
+    const flow = createExecutionFlow(
+      {
+        async listJobs() {
+          return reads.shift();
+        },
+        async advanceJob(job) {
+          writes.push(job);
+          if (!acknowledged) throw new Error("response lost");
+        },
+      },
+      assigned.bookingId,
+      (next) => (state = next),
+    );
+    await flow.refresh();
+    await flow.refresh({ job: state.job, action: "en-route" });
+    for (let index = 0; index < 2; index++) {
+      assert.deepEqual(
+        state,
+        acknowledged
+          ? { kind: "unavailable", lastVerified: assigned }
+          : { kind: "ready", job: assigned },
+      );
+      await flow.refresh();
+    }
+    assert.deepEqual(state, { kind: "ready", job: onWay });
+    assert.deepEqual(writes, [assigned]);
+  });
+}
