@@ -56,11 +56,12 @@ export async function recordStagingAdmission(
   guardId: string,
   deadline: Date,
 ) {
-  await db.query(
+  const inserted = await db.query(
     `INSERT INTO ordelan.staging_admission_records (booking_id, guard_id, deadline)
      VALUES ($1, $2, $3)`,
     [bookingId, guardId, deadline],
   );
+  if (inserted.rowCount !== 1) throw new BookingFailure("SERVICE_UNAVAILABLE");
 }
 
 /** Release an active record while holding its admission guard. */
