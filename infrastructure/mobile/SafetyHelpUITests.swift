@@ -3,32 +3,34 @@ import Foundation
 import XCTest
 
 final class SafetyHelpUITests: XCTestCase {
+    private var lastLanguageTap = "none"
+
     override func setUp() {
         super.setUp()
         continueAfterFailure = false
+        lastLanguageTap = "none"
     }
 
     func testBundledSafetyHelpAllLanguagesAndRestartPersistence() {
         let app = XCUIApplication()
         app.launch()
 
-        let language = app.staticTexts["safety-help-language-heading"]
         openPanel(in: app, title: "Urgent safety help")
-        assertLabel("Guidance language", on: language)
+        assertLanguageHeading("Guidance language", in: app)
         closePanel(in: app, backLabel: "Back", title: "Urgent safety help")
 
         verifyAdditionalLanguages(in: app)
 
         openPanel(in: app, title: "Urgent safety help")
         selectHindi(in: app)
-        assertLabel("जानकारी की भाषा", on: language)
+        assertLanguageHeading("जानकारी की भाषा", in: app)
         let hindiTitle = "सुरक्षा के लिए तुरंत मदद"
         closePanel(in: app, backLabel: "वापस", title: hindiTitle)
 
         app.terminate()
         app.launch()
         openPanel(in: app, title: hindiTitle)
-        assertLabel("जानकारी की भाषा", on: language)
+        assertLanguageHeading("जानकारी की भाषा", in: app)
     }
 
     private func waitForLabel(
@@ -49,12 +51,45 @@ final class SafetyHelpUITests: XCTestCase {
 
     private func assertLabel(
         _ expected: String, on element: XCUIElement, timeout: TimeInterval = 10,
+        diagnostics: (() -> String)? = nil,
         file: StaticString = #filePath, line: UInt = #line
     ) {
         guard !waitForLabel(expected, on: element, timeout: timeout) else { return }
         // The final UI snapshot can already contain the expected label.
         let observed = element.exists ? element.label : "missing element"
-        XCTAssertEqual(observed, expected, file: file, line: line)
+        guard observed != expected else { return }
+        XCTAssertEqual(observed, expected, diagnostics?() ?? "", file: file, line: line)
+    }
+
+    private func assertLanguageHeading(
+        _ expected: String, in app: XCUIApplication,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        assertLabel(expected, on: app.staticTexts["safety-help-language-heading"],
+            diagnostics: { self.languageControlDiagnostics(in: app) }, file: file, line: line)
+    }
+
+    // On a failed locale assertion, distinguish an unchanged accessibility
+    // selection from a control that moved, disappeared, or became unreachable.
+    // Only report the five fixed Safety Help controls, never the app hierarchy.
+    private func languageControlDiagnostics(in app: XCUIApplication) -> String {
+        let viewport = app.scrollViews.firstMatch
+        let viewportFrame = viewport.exists ? String(describing: viewport.frame) : "missing"
+        let choices = ["en", "hi", "gu", "hi-Latn", "gu-Latn"].map { id -> String in
+            let identifier = "safety-help-language-\(id)"
+            let matches = app.descendants(matching: .any).matching(identifier: identifier)
+            let count = matches.count
+            guard count > 0 else { return "\(id):missing" }
+            let choice = matches.firstMatch
+            guard choice.exists else { return "\(id):disappeared" }
+            let rawValue = String(describing: choice.value ?? "")
+            let knownValues = ["0", "1", "checked", "unchecked", "mixed", "selected", "not selected"]
+            let value = rawValue.isEmpty ? "none" : (knownValues.contains(rawValue) ? rawValue : "other")
+            return "\(id):count=\(count),selected=\(choice.isSelected),value=\(value)," +
+                "hittable=\(choice.isHittable),frame=\(choice.frame)"
+        }
+        return "Safety Help locale diagnostics: lastTap=\(lastLanguageTap); viewport=\(viewportFrame); " +
+            choices.joined(separator: "; ")
     }
 
     private func openPanel(in app: XCUIApplication, title: String) {
@@ -119,11 +154,10 @@ final class SafetyHelpUITests: XCTestCase {
             ("en", "English", "Urgent safety help", "Guidance language", "Back")
         ]
         var previousTitle = "Urgent safety help"
-        let language = app.staticTexts["safety-help-language-heading"]
         for locale in localeChecks {
             openPanel(in: app, title: previousTitle)
             selectLanguage(in: app, id: locale.id, label: locale.choice, expectedHeading: locale.heading)
-            assertLabel(locale.heading, on: language)
+            assertLanguageHeading(locale.heading, in: app)
             closePanel(in: app, backLabel: locale.back, title: locale.title)
             if locale.id == "gu" {
                 app.terminate()
@@ -151,6 +185,7 @@ final class SafetyHelpUITests: XCTestCase {
         // XCTest exposes the React Native radio control as Other. Tap the
         // center of the verified control instead of its inferred hit point.
         let center = choice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        lastLanguageTap = "\(id):center,frame=\(choice.frame),selected=\(choice.isSelected)"
         center.tap()
         if !waitForLabel(expectedHeading, on: heading, timeout: 4),
            let previous, heading.exists, heading.label == previous,
@@ -158,6 +193,7 @@ final class SafetyHelpUITests: XCTestCase {
            choice.identifier == identifier, choice.label == label {
             XCTContext.runActivity(named: "Retry the unchanged \(id) language selection at its native hit point") { _ in
                 // A second tap at the same frame center can miss the same radio.
+                self.lastLanguageTap = "\(id):native,frame=\(choice.frame),selected=\(choice.isSelected)"
                 choice.tap()
             }
         }
@@ -207,7 +243,7 @@ final class SafetyHelpUITests: XCTestCase {
         let language = app.staticTexts["safety-help-language-heading"]
         scrollTo(in: app) { isWithinViewport(language, in: app) }
         XCTAssertTrue(isWithinViewport(language, in: app), "The Hindi language label must fit in the scroll viewport")
-        assertLabel("जानकारी की भाषा", on: language)
+        assertLanguageHeading("जानकारी की भाषा", in: app)
         closePanel(in: app, backLabel: "वापस", title: hindiTitle)
         scrollTo(in: app) { trigger.isHittable }
         XCTAssertTrue(trigger.isHittable)
