@@ -90,10 +90,10 @@ export function createCatalogueLocalePreference(
             }
             return;
           }
-          if (!active || selected) return;
           // Even a superseded successful read is a verified observation, but
           // it must not replace a more recent confirmed write or disk read.
           const confirmed = rememberConfirmed(storage, saved, readOrder);
+          if (!active || selected) return;
           if (latest !== latestSaves.get(storage)) continue;
           show(confirmed);
           return;
