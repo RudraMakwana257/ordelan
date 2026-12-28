@@ -236,11 +236,13 @@ export class PostgresStagingBooking extends StagingBookingPort {
       slot.guard_id,
       slot.confirmation_deadline,
     );
-    await db.query(
+    const receiptLink = await db.query(
       `UPDATE ordelan.staging_booking_request_keys SET booking_id = $3
-       WHERE customer_id = $1 AND request_key = $2`,
+       WHERE customer_id = $1 AND request_key = $2 AND booking_id IS NULL`,
       [customer, key, id],
     );
+    if (receiptLink.rowCount !== 1)
+      throw new BookingFailure("SERVICE_UNAVAILABLE");
     await appendOutboxEvent(db, {
       eventId: randomUUID(),
       aggregateId: id,

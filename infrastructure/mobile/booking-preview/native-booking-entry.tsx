@@ -9,6 +9,7 @@ import type { IsolatedBookingConnection } from "./isolated-booking-preview";
 import {
   bootstrapNativeBooking,
   NativeBookingBootstrapError,
+  reserveNativeBookingGeneration,
 } from "./native-booking-bootstrap.local";
 import {
   createStagingBookingClient,
@@ -56,13 +57,11 @@ async function readConnection(
 
   // Reserve a generation before display; re-injection preserves this counter.
   // The booking recovery record, not this allocator, owns any retry key.
-  const counterKey = `ordelan:ci:key-generation:${encodeURIComponent(scope)}`;
-  const generation =
-    Number((await AsyncStorage.getItem(counterKey)) ?? "0") + 1;
-  if (signal.aborted) throw new NativeBookingBootstrapError("configure");
-  if (!Number.isSafeInteger(generation) || generation < 1)
-    throw new Error("Invalid fixture request generation");
-  await AsyncStorage.setItem(counterKey, String(generation));
+  const generation = await reserveNativeBookingGeneration(
+    AsyncStorage,
+    scope,
+    signal,
+  );
   let intent = 0;
 
   const api = createStagingBookingClient({
