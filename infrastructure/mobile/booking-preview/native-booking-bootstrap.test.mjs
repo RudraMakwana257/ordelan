@@ -93,6 +93,48 @@ test("an aborted queued reservation skips storage after the preceding write fail
   assert.equal(writes, 2);
 });
 
+test("malformed stored generations cannot reset or advance the counter", async () => {
+  const signal = new globalThis.AbortController().signal;
+  const corruptValues = [
+    "",
+    " ",
+    "0",
+    "01",
+    "0x10",
+    "1e2",
+    "0.99999999999999999",
+    "1\n",
+    String(Number.MAX_SAFE_INTEGER),
+  ];
+  const writes = [];
+  let saved = null;
+  const storage = {
+    async getItem() {
+      return saved;
+    },
+    async setItem(_key, value) {
+      writes.push(value);
+      saved = value;
+    },
+  };
+  for (const value of corruptValues) {
+    saved = value;
+    await assert.rejects(
+      reserveNativeBookingGeneration(storage, "malformed-counter", signal),
+      /Invalid fixture request generation/,
+      JSON.stringify(value),
+    );
+    assert.equal(saved, value);
+  }
+  assert.deepEqual(writes, []);
+  saved = String(Number.MAX_SAFE_INTEGER - 1);
+  assert.equal(
+    await reserveNativeBookingGeneration(storage, "malformed-counter", signal),
+    Number.MAX_SAFE_INTEGER,
+  );
+  assert.deepEqual(writes, [String(Number.MAX_SAFE_INTEGER)]);
+});
+
 test(
   "aborting a stalled read releases the scope without a late write",
   { timeout: 1_000 },
