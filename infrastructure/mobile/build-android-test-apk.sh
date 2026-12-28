@@ -33,6 +33,10 @@ trap 'rm -rf -- "$report"' EXIT
 "$tools/apksigner" verify "$apk"
 "$tools/aapt" dump badging "$apk" > "$report/badging"
 grep -Fq "package: name='$app_id' " "$report/badging"
+if grep -Eq '^application-debuggable[[:space:]]*$' "$report/badging"; then
+  printf 'Stock Android test APK must not be debuggable.\n' >&2
+  exit 1
+fi
 test "$(unzip -p "$apk" assets/index.android.bundle | wc -c)" -gt 0
 zipinfo -1 "$apk" > "$report/entries"
 grep -q '^lib/arm64-v8a/.*\.so$' "$report/entries"
