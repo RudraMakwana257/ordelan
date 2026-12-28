@@ -51,6 +51,39 @@ test("a late storage read cannot replace a newly selected language", async (t) =
   await pending.done;
 });
 
+test("a read superseded by a local selection can restore the verified locale after a failed save", async () => {
+  const read = Promise.withResolvers();
+  const readStarted = Promise.withResolvers();
+  const write = Promise.withResolvers();
+  const warnings = [];
+  const restored = [];
+  let reads = 0;
+  const storage = {
+    getItem() {
+      if (reads++ > 0) return Promise.reject(new Error("read unavailable"));
+      readStarted.resolve();
+      return read.promise;
+    },
+    setItem: () => write.promise,
+  };
+  const warn = (operation) => warnings.push(operation);
+  const first = createCatalogueLocalePreference(storage, warn);
+  const restoring = first.restore(() =>
+    assert.fail("local selection overridden"),
+  );
+  await readStarted.promise;
+  const saving = first.save("hi-Latn");
+  read.resolve("gu");
+  await restoring.done;
+  write.reject(new Error("write rejected"));
+  await saving;
+  await createCatalogueLocalePreference(storage, warn).restore((value) =>
+    restored.push(value),
+  ).done;
+  assert.deepEqual(restored, ["gu"]);
+  assert.deepEqual(warnings, ["write", "read"]);
+});
+
 test("unmount cancels a pending restore", async (t) => {
   const read = Promise.withResolvers();
   let reads = 0;
