@@ -13,7 +13,11 @@ final class PartnerOfferUITests: XCTestCase {
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }
 
-    func testAcceptsOneSyntheticOffer() {
+    func testAcceptsOneSyntheticOffer() throws {
+        let expectedBookingId = try XCTUnwrap(
+            ProcessInfo.processInfo.environment["ORDELAN_EXPECTED_BOOKING_ID"].flatMap(UUID.init(uuidString:)),
+            "The disposable runner must supply the committed synthetic booking UUID"
+        )
         let app = XCUIApplication()
         app.launch()
         let state = app.staticTexts["partner-test-offer-state"]
@@ -63,8 +67,8 @@ final class PartnerOfferUITests: XCTestCase {
         XCTAssertTrue(bookingReference.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Booking ID"].exists)
         let referenceText = [bookingReference.label, bookingReference.value as? String ?? ""]
-        XCTAssertTrue(referenceText.contains { UUID(uuidString: $0) != nil },
-                      "The accepted offer must display a booking UUID")
+        XCTAssertTrue(referenceText.compactMap(UUID.init(uuidString:)).contains(expectedBookingId),
+                      "The acceptance receipt must display the committed synthetic booking UUID")
 
         app.terminate()
         app.launch()
