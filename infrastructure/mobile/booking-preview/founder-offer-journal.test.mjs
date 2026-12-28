@@ -1,10 +1,44 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createFounderOfferJournal } from "./founder-offer-journal.mjs";
+
+test("the founder journal only publishes records its reader can reopen", async (t) => {
+  const overhead = Buffer.byteLength(
+    JSON.stringify({ scope: "0".repeat(64), request: { note: "" } }),
+  );
+  const capacity = 2048 - overhead;
+  const note = "é".repeat(Math.floor(capacity / 2)) + "x".repeat(capacity % 2);
+  const exact = { note };
+  const oversized = { note: note + "x" };
+  for (const [write, read] of [
+    ["save", "read"],
+    ["recordSent", "readReceipt"],
+  ]) {
+    await t.test(write, async (t) => {
+      const directory = await fs.mkdtemp(
+        join(tmpdir(), "ordelan-journal-write-"),
+      );
+      t.after(() => fs.rm(directory, { recursive: true, force: true }));
+      const journal = createFounderOfferJournal(join(directory, "offer.json"), {
+        origin: "https://127.0.0.1:18443",
+        founder: "synthetic-founder",
+        partnerId: "synthetic-partner",
+      });
+      await assert.rejects(
+        journal[write](oversized),
+        /Invalid private offer journal/,
+      );
+      assert.deepEqual(await fs.readdir(directory), []);
+      await journal[write](exact);
+      assert.deepEqual(await journal[read](), exact);
+    });
+  }
+});
 
 test("the founder journal caps reads even if an open file grows", async (t) => {
   const directory = await fs.mkdtemp(join(tmpdir(), "ordelan-journal-cap-"));
