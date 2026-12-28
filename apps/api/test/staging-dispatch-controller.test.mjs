@@ -7,13 +7,59 @@ import { NestFactory } from "@nestjs/core";
 import { FastifyAdapter } from "@nestjs/platform-fastify";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { AuthModule } from "../dist/auth/auth.module.js";
+import { IsolatedBookingExecutionRead } from "../dist/booking/isolated-booking-execution-read.js";
 import { FounderQueuePort } from "../dist/booking/isolated-founder-queue.js";
+import { IsolatedStagingExecution } from "../dist/booking/isolated-staging-execution.js";
+import { BookingFailure } from "../dist/booking/staging-booking.port.js";
 import { StagingFounderQueueController } from "../dist/booking/staging-founder-queue.controller.js";
 import { StagingDispatchController } from "../dist/booking/staging-dispatch.controller.js";
 import {
   DispatchFailure,
   StagingDispatchPort,
 } from "../dist/booking/staging-dispatch.port.js";
+
+test("the optional execution overlay preserves receipts for other booking owners", async () => {
+  const scope = {
+    customerId: randomUUID(),
+    partnerId: randomUUID(),
+    slotId: randomUUID(),
+  };
+  const otherCustomer = randomUUID();
+  const receipt = { id: randomUUID(), version: 1, status: "REQUESTED" };
+  const fixtureReceipt = { ...receipt, id: randomUUID() };
+  const executionReads = [];
+  const projection = new IsolatedBookingExecutionRead(
+    {
+      async read(customerId, bookingId) {
+        if (customerId === otherCustomer && bookingId === receipt.id)
+          return receipt;
+        if (customerId === scope.customerId && bookingId === fixtureReceipt.id)
+          return fixtureReceipt;
+        throw new BookingFailure("NOT_FOUND");
+      },
+    },
+    new IsolatedStagingExecution(
+      {
+        async read(bookingId, readScope) {
+          executionReads.push([bookingId, readScope]);
+          return { bookingId, version: 2, status: "ASSIGNED" };
+        },
+      },
+      scope,
+    ),
+  );
+  assert.deepEqual(await projection.read(otherCustomer, receipt.id), receipt);
+  await assert.rejects(projection.read(otherCustomer, fixtureReceipt.id), {
+    code: "NOT_FOUND",
+  });
+  assert.deepEqual(executionReads, []);
+  assert.deepEqual(await projection.read(scope.customerId, fixtureReceipt.id), {
+    ...fixtureReceipt,
+    version: 2,
+    status: "ASSIGNED",
+  });
+  assert.deepEqual(executionReads, [[fixtureReceipt.id, scope]]);
+});
 
 test("isolated dispatch HTTP passes only verified actors to the dispatch port", async (t) => {
   const base = "https://dispatch-fixture.invalid";

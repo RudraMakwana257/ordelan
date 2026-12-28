@@ -5,7 +5,14 @@ import { Buffer } from "node:buffer";
 import console from "node:console";
 import process from "node:process";
 import { URL } from "node:url";
-import { readFileSync, statSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+} from "node:fs";
 
 const [role, serial, kind, source, ...extra] = process.argv.slice(2);
 if (
@@ -24,6 +31,34 @@ function parsePrivateJson(value) {
     return JSON.parse(value);
   } catch {
     throw new Error("Invalid private fixture JSON");
+  }
+}
+function readPrivateSession(path) {
+  const maxBytes = 60000;
+  // Inspect and read one open file. Nonblocking open lets us reject a pipe
+  // without waiting for a writer on platforms that support it.
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  try {
+    const file = fstatSync(fd);
+    if (
+      !file.isFile() ||
+      file.size > maxBytes ||
+      (process.platform !== "win32" && (file.mode & 0o077) !== 0)
+    )
+      throw new Error("Expected a small owner-private fixture file");
+    // Read one extra byte to detect growth after the metadata check.
+    const bytes = Buffer.alloc(maxBytes + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const count = readSync(fd, bytes, length, bytes.length - length, null);
+      if (count === 0) break;
+      length += count;
+    }
+    if (length > maxBytes)
+      throw new Error("Expected a small owner-private fixture file");
+    return parsePrivateJson(bytes.toString("utf8", 0, length));
+  } finally {
+    closeSync(fd);
   }
 }
 function origin(value) {
@@ -63,14 +98,7 @@ if (kind === "probe") {
 } else if (kind === "session") {
   // Only the known signed synthetic fixture format may be staged. The API,
   // not this unverified local JWT read, establishes actual authorization.
-  const file = statSync(source);
-  if (
-    !file.isFile() ||
-    file.size > 60000 ||
-    (process.platform !== "win32" && (file.mode & 0o077) !== 0)
-  )
-    throw new Error("Expected a small owner-private fixture file");
-  const session = parsePrivateJson(readFileSync(source, "utf8"));
+  const session = readPrivateSession(source);
   if (
     !session ||
     typeof session !== "object" ||
@@ -93,14 +121,17 @@ if (kind === "probe") {
   const claims = parsePrivateJson(
     Buffer.from(pieces[1], "base64url").toString("utf8"),
   );
+  if (typeof claims?.exp !== "number")
+    throw new Error("Invalid or expired private fixture bearer");
   const expiry = claims.exp * 1000;
+  const now = Date.now();
   if (
     claims.iss !== "https://ordelan-simulator-fixture.invalid/auth/v1" ||
     claims.aud !== "authenticated" ||
     claims.aal !== "aal1" ||
     !Number.isSafeInteger(expiry) ||
-    expiry <= Date.now() ||
-    expiry - Date.now() > 20 * 60 * 1000
+    expiry <= now ||
+    expiry - now > 20 * 60 * 1000
   )
     throw new Error("Invalid or expired private fixture bearer");
   payload = {
