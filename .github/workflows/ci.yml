@@ -55,6 +55,7 @@ jobs:
       - name: Exercise founder offer preview recovery
         run: >-
           node --test
+          infrastructure/mobile/booking-preview/founder-offer-journal.test.mjs
           infrastructure/mobile/booking-preview/founder-queue-client.test.mjs
           infrastructure/mobile/booking-preview/founder-queue-preview.test.mjs
       - run: pnpm build
