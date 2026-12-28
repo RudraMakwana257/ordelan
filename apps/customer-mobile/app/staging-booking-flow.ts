@@ -1,3 +1,5 @@
+import type { ExecutionStatus } from "@ordelan/ui-mobile/execution-preview";
+
 /**
  * Customer presentation state for the approved isolated booking slice.
  * It deliberately does not own auth, HTTP payload types, or storage.
@@ -5,7 +7,7 @@
 type QuotePointer = { readonly id: string; readonly version: number };
 type BookingPointer = {
   readonly id: string;
-  readonly status: "REQUESTED" | "ASSIGNED";
+  readonly status: "REQUESTED" | ExecutionStatus;
 };
 type Attempt = { readonly quote: QuotePointer; readonly key: string };
 
@@ -32,7 +34,7 @@ export type BookingFlow<
       readonly phase: "reopening" | "read-unavailable";
       readonly operation: number;
       readonly bookingId: string;
-      readonly lastRequested: Booking | undefined;
+      readonly lastVerified: Booking | undefined;
     }
   | {
       readonly phase: "requested" | "confirmed";
@@ -60,6 +62,11 @@ export type BookingEvent<
   | { readonly type: "retry-send" }
   | { readonly type: "reopen"; readonly bookingId: string }
   | {
+      readonly type: "confirm-completion";
+      readonly operation: number;
+      readonly bookingId: string;
+    }
+  | {
       readonly type: "send-receipt" | "status-read";
       readonly operation: number;
       readonly booking: Booking;
@@ -67,7 +74,7 @@ export type BookingEvent<
   | {
       readonly type: "read-unavailable";
       readonly operation: number;
-      readonly retainLastRequest?: boolean;
+      readonly retainLastBooking?: boolean;
     }
   | { readonly type: "reset" };
 
@@ -80,7 +87,7 @@ export function reduceBookingFlow<
   state: BookingFlow<Quote, Booking>,
   event: BookingEvent<Quote, Booking>,
 ): BookingFlow<Quote, Booking> {
-  // Ignore responses from an older lookup or a superseded attempt.
+  // Ignore responses and completion gestures from superseded operations.
   if ("operation" in event && event.operation !== state.operation) return state;
   const next = state.operation + 1;
   switch (event.type) {
@@ -126,21 +133,28 @@ export function reduceBookingFlow<
       return state.phase === "sending"
         ? { phase: event.type, operation: state.operation }
         : state;
-    case "reopen": {
+    case "reopen":
+    case "confirm-completion": {
+      if (
+        event.type === "confirm-completion" &&
+        (state.phase !== "confirmed" ||
+          state.booking.status !== "AWAITING_CONFIRMATION")
+      )
+        return state;
       const bookingId = event.bookingId.toLowerCase();
       const eligible =
         state.phase === "idle" ||
-        (state.phase === "requested" &&
+        ((state.phase === "requested" || state.phase === "confirmed") &&
           state.booking.id.toLowerCase() === bookingId) ||
         (state.phase === "read-unavailable" && state.bookingId === bookingId);
       if (!eligible || bookingId.length === 0) return state;
-      const lastRequested =
-        state.phase === "requested"
+      const lastVerified =
+        state.phase === "requested" || state.phase === "confirmed"
           ? state.booking
           : state.phase === "read-unavailable"
-            ? state.lastRequested
+            ? state.lastVerified
             : undefined;
-      return { phase: "reopening", operation: next, bookingId, lastRequested };
+      return { phase: "reopening", operation: next, bookingId, lastVerified };
     }
     case "send-receipt":
     case "status-read": {
@@ -152,7 +166,7 @@ export function reduceBookingFlow<
       return expected
         ? {
             phase:
-              event.booking.status === "ASSIGNED" ? "confirmed" : "requested",
+              event.booking.status === "REQUESTED" ? "requested" : "confirmed",
             operation: state.operation,
             booking: event.booking,
           }
@@ -163,8 +177,8 @@ export function reduceBookingFlow<
         ? {
             ...state,
             phase: "read-unavailable",
-            lastRequested: event.retainLastRequest
-              ? state.lastRequested
+            lastVerified: event.retainLastBooking
+              ? state.lastVerified
               : undefined,
           }
         : state;
