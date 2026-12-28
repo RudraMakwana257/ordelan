@@ -52,8 +52,14 @@ export async function reserveNativeBookingGeneration(
       if (onAbort) signal.removeEventListener("abort", onAbort);
     }
     if (signal.aborted) throw new NativeBookingBootstrapError("configure");
-    const generation = Number(current ?? "0") + 1;
-    if (!Number.isSafeInteger(generation) || generation < 1)
+    const storedGeneration = Number(current ?? "0");
+    const generation = storedGeneration + 1;
+    // A missing key starts a new counter. A stored key must use our write format.
+    if (
+      !Number.isSafeInteger(generation) ||
+      (current !== null &&
+        (storedGeneration < 1 || String(storedGeneration) !== current))
+    )
       throw new Error("Invalid fixture request generation");
     await storage.setItem(counterKey, String(generation));
     return generation;
