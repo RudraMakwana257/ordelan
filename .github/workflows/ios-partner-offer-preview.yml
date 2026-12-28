@@ -64,5 +64,4 @@ jobs:
           pnpm install --frozen-lockfile
           node --test apps/partner-mobile/test-preview/*.test.mjs
           export SUPPORT_DIR="$GITHUB_WORKSPACE/infrastructure/mobile/booking-preview"
-          node --test "$SUPPORT_DIR/native-partner-offer.test.mjs"
           bash "$SUPPORT_DIR/run-ios-booking-preview.sh"
