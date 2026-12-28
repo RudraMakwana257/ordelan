@@ -39,10 +39,12 @@ export function createOfferFlow(
     }
   }
 
-  async function submit() {
+  async function submit(displayed: OfferState) {
     if (
       disposed ||
       busy ||
+      // A delayed tap must not act on an inbox or retry state the user did not see.
+      state !== displayed ||
       (state.kind !== "open" && state.kind !== "uncertain")
     )
       return;
