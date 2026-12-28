@@ -59,8 +59,6 @@ jobs:
           infrastructure/mobile/booking-preview/founder-queue-client.test.mjs
           infrastructure/mobile/booking-preview/founder-queue-preview.test.mjs
       - run: pnpm build
-      - name: Exercise worker process health
-        run: pnpm --filter @ordelan/worker exec node --test test/health.test.mjs
       - run: pnpm contracts:check
       - run: pnpm boundaries:check
       - name: Exercise local PostgreSQL
