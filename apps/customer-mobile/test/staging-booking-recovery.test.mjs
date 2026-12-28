@@ -3,6 +3,7 @@ import test from "node:test";
 import { setImmediate } from "node:timers";
 import {
   BookingPreparationStorageBlocked,
+  BookingRecoveryOccupied,
   BookingRejectionStorageBlocked,
   createBookingRecovery,
   preferredReopenId,
@@ -151,6 +152,47 @@ test("if writing the receipt fails after the server responds, retain the origina
     /disk denied/,
   );
   assert.deepEqual(await recovery.load(), { kind: "retryable", attempt });
+});
+
+test("a receipt that was saved before a storage error cannot become retryable", async (t) => {
+  for (const canRead of [true, false]) {
+    await t.test(
+      canRead ? "receipt readable" : "receipt read fails",
+      async () => {
+        const storage = deviceStorage();
+        const { getItem, setItem } = storage;
+        const writes = [];
+        storage.setItem = async (key, value) => {
+          const record = JSON.parse(value);
+          writes.push(record.kind);
+          await setItem(key, value);
+          if (record.kind === "receipt") {
+            if (!canRead)
+              storage.getItem = async () => {
+                throw new Error("receipt read temporarily unavailable");
+              };
+            throw new Error("receipt acknowledgment lost");
+          }
+        };
+        const recovery = createBookingRecovery(storage, "scope");
+        const response = sendRecoverableBooking(
+          recovery,
+          attempt,
+          "fresh",
+          async () => booking,
+          notDefinitive,
+        );
+        if (canRead) assert.deepEqual(await response, booking);
+        else await assert.rejects(response, BookingRecoveryOccupied);
+        storage.getItem = getItem;
+        assert.deepEqual(writes, ["locked", "receipt"]);
+        assert.deepEqual(await createBookingRecovery(storage, "scope").load(), {
+          kind: "receipt",
+          bookingId: booking.id,
+        });
+      },
+    );
+  }
 });
 
 test("same-scope mounts cannot replace or clear an unacknowledged attempt", async () => {
