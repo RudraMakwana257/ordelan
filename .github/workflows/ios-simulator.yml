@@ -105,14 +105,21 @@ jobs:
               -configuration Release -sdk iphonesimulator -destination "id=$device" \
               -derivedDataPath "$output" -jobs 2 -parallel-testing-enabled NO \
               -only-testing:"SafetyHelpUITests/SafetyHelpUITests/$test_name" \
-              CODE_SIGNING_ALLOWED=NO test | tee "$log"
+              CODE_SIGNING_ALLOWED=NO test | tee "$log" || return $?
             grep -Eq "^Test Case .* ${test_name}]' passed" "$log"
           }
-          run_safety_test testBundledSafetyHelpAllLanguagesAndRestartPersistence
+          safety_failed=0
+          run_safety_test testBundledSafetyHelpAllLanguagesAndRestartPersistence || safety_failed=1
+
+          # The first test can leave any locale saved, especially after a failure.
+          # Start the independent maximum-text-size check with clean app data.
+          xcrun simctl uninstall "$device" "$BUNDLE_ID"
+          xcrun simctl install "$device" "$app"
 
           max_size=accessibility-extra-extra-extra-large
           xcrun simctl ui "$device" content_size "$max_size"
           actual_size=$(xcrun simctl ui "$device" content_size)
           printf '%s\n' "$actual_size"
           [[ "$actual_size" =~ (^|[[:space:]])$max_size[[:space:]]*$ ]]
-          run_safety_test testHindiSafetyHelpAndBackAtMaximumTextSize
+          run_safety_test testHindiSafetyHelpAndBackAtMaximumTextSize || safety_failed=1
+          exit "$safety_failed"
