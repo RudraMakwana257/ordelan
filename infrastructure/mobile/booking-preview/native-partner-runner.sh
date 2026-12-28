@@ -53,12 +53,15 @@ run_native_partner() {
 # test proved the original was consumed. No automatic reuse by the installed app.
 run_native_partner_execution() {
   local session=$1 container
+  # The enclosing preview runner reads original_id from the committed booking.
+  local booking_id=${original_id:?Expected the committed synthetic booking ID}
   container=$(xcrun simctl get_app_container "$device" "$partner_bundle" data)
   python3 "$SUPPORT_DIR/provision-ios-simulator-booking.py" --partner "$session" "$container"
   stop_preview_metro
   start_preview_metro "$partner_app_dir"
   (cd "$partner_app_dir/ios"
-    xcodebuild -workspace OrdelanPartner.xcworkspace -scheme SafetyHelpUITests -configuration Debug \
+    TEST_RUNNER_ORDELAN_EXPECTED_BOOKING_ID="$booking_id" \
+      xcodebuild -workspace OrdelanPartner.xcworkspace -scheme SafetyHelpUITests -configuration Debug \
       -sdk iphonesimulator -destination "id=$device" -derivedDataPath "$d/partner-build" -jobs 2 \
       -parallel-testing-enabled NO -only-testing:SafetyHelpUITests/PartnerOfferUITests/testAdvancesAssignedTestVisit \
       CODE_SIGNING_ALLOWED=NO test-without-building | tee "$d/partner-execution.log"

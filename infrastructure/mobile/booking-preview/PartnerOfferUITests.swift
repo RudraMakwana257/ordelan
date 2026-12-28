@@ -13,11 +13,15 @@ final class PartnerOfferUITests: XCTestCase {
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }
 
-    func testAcceptsOneSyntheticOffer() throws {
-        let expectedBookingId = try XCTUnwrap(
+    private func expectedBookingID() throws -> UUID {
+        try XCTUnwrap(
             ProcessInfo.processInfo.environment["ORDELAN_EXPECTED_BOOKING_ID"].flatMap(UUID.init(uuidString:)),
             "The disposable runner must supply the committed synthetic booking UUID"
         )
+    }
+
+    func testAcceptsOneSyntheticOffer() throws {
+        let expectedBookingId = try expectedBookingID()
         let app = XCUIApplication()
         app.launch()
         let state = app.staticTexts["partner-test-offer-state"]
@@ -79,7 +83,8 @@ final class PartnerOfferUITests: XCTestCase {
         XCTAssertTrue(app.buttons["safety-help-trigger"].exists,
                       "Bundled guidance must not require a signed test session")
     }
-    func testAdvancesAssignedTestVisit() {
+    func testAdvancesAssignedTestVisit() throws {
+        let expectedBookingId = try expectedBookingID()
         let app = XCUIApplication()
         app.launch()
         let status = app.staticTexts["partner-test-execution-status"]
@@ -109,7 +114,8 @@ final class PartnerOfferUITests: XCTestCase {
         let reference = app.staticTexts["partner-test-execution-booking-id"]
         XCTAssertTrue(reference.waitForExistence(timeout: 15))
         let id = reference.label
-        XCTAssertNotNil(UUID(uuidString: id))
+        XCTAssertEqual(UUID(uuidString: id), expectedBookingId,
+                       "The execution card must display the committed synthetic booking UUID")
         let service = app.staticTexts["partner-test-execution-service"]
         let startTime = app.staticTexts["partner-test-execution-start-time"]
         let endTime = app.staticTexts["partner-test-execution-end-time"]
