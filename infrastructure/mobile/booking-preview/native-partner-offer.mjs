@@ -1,5 +1,6 @@
 // Disposable runner only. The founder creates the offer; the installed app accepts it.
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { constants } from "node:fs";
 import { open, readFile, stat } from "node:fs/promises";
 import process from "node:process";
@@ -14,6 +15,8 @@ const [phase, operatorPath, customerPath, bookingId, output] =
   process.argv.slice(2);
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const jwt = /^[\w-]+\.[\w-]+\.[\w-]+$/;
+// The simulator provisioner stores the session inline in AsyncStorage.
+const maxSessionBytes = 1024;
 assert.match(bookingId, uuid);
 assert.ok(["prepare", "verify", "verify-queue"].includes(phase));
 async function privateFixture(path) {
@@ -51,7 +54,11 @@ async function call(token, path, status) {
 }
 
 async function provisionSession(path, session) {
-  const content = JSON.stringify(session);
+  const content = Buffer.from(JSON.stringify(session));
+  assert.ok(
+    content.length <= maxSessionBytes,
+    "Partner session exceeds the simulator limit",
+  );
   try {
     await publishPrivateFixture(path, content);
   } catch (error) {
@@ -63,11 +70,22 @@ async function provisionSession(path, session) {
     try {
       const info = await file.stat();
       assert.ok(
-        info.isFile() && (info.mode & 0o077) === 0 && info.size <= 1024,
+        info.isFile() &&
+          (info.mode & 0o077) === 0 &&
+          info.size <= maxSessionBytes,
         "Expected an existing private Partner session",
       );
+      // Read one extra byte to detect growth after the size check.
+      const chunks = [];
+      for await (const chunk of file.createReadStream({
+        start: 0,
+        end: maxSessionBytes,
+        autoClose: false,
+      })) {
+        chunks.push(chunk);
+      }
       assert.ok(
-        (await file.readFile("utf8")) === content,
+        Buffer.concat(chunks).equals(content),
         "Existing Partner session belongs to another offer or fixture",
       );
     } finally {
@@ -107,12 +125,24 @@ if (phase === "verify-queue") {
       "Signed founder queue offered the same pending test booking.",
     );
     const inbox = await call(operator.partner, "/v1/partners/me/offers", 200);
-    assert.equal(inbox.offers.length, 1);
-    assert.equal(inbox.offers[0].id, created.offerId);
-    assert.equal(
-      inbox.offers[0].bookingId,
-      bookingId,
+    assert.ok(Array.isArray(inbox?.offers) && inbox.offers.length === 1);
+    const [offer] = inbox.offers;
+    assert.ok(
+      offer?.id === created.offerId,
+      "Partner inbox offer did not match",
+    );
+    assert.ok(
+      offer.bookingId === bookingId,
       "Partner inbox booking did not match the prepared request",
+    );
+    assert.ok(
+      offer.status === "OPEN" &&
+        offer.version === 1 &&
+        offer.serviceId === customer.fixture.serviceId &&
+        offer.expiresAt === request.confirmationDeadline &&
+        offer.startAt === request.startAt &&
+        offer.endAt === request.endAt,
+      "Partner inbox details did not match the prepared offer",
     );
     await provisionSession(output, {
       origin: origin.origin,
