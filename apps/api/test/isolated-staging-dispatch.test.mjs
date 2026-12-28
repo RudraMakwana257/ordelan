@@ -163,7 +163,8 @@ test("the dispatch transaction returns a receipt only after PostgreSQL confirms 
                   return { rows: [{ ok: true }] };
                 queries.push(statement);
                 return {
-                  command: statement === "COMMIT" ? command : statement,
+                  command:
+                    statement === "COMMIT" ? command : statement.split(" ")[0],
                 };
               },
               release(discard) {
@@ -192,4 +193,68 @@ test("the dispatch transaction returns a receipt only after PostgreSQL confirms 
       assert.deepEqual(releases, [false]);
     });
   }
+});
+
+test("dispatch skips offer work unless PostgreSQL confirms BEGIN", async () => {
+  const queries = [];
+  const store = new PostgresIsolatedDispatch(
+    {
+      async connect() {
+        return {
+          async query(statement) {
+            if (statement.startsWith("SELECT current_database()"))
+              return { rows: [{ ok: true }] };
+            queries.push(statement);
+            return {
+              command: statement.startsWith("BEGIN") ? "SELECT" : statement,
+            };
+          },
+          release() {},
+        };
+      },
+    },
+    "customer",
+  );
+  let worked = false;
+  await assert.rejects(
+    store.transaction(async () => {
+      worked = true;
+      return accepted;
+    }),
+    { code: "SERVICE_UNAVAILABLE" },
+  );
+  assert.equal(worked, false);
+  assert.deepEqual(queries, [
+    "BEGIN ISOLATION LEVEL READ COMMITTED",
+    "ROLLBACK",
+  ]);
+});
+
+test("dispatch discards a pooled connection unless PostgreSQL confirms ROLLBACK", async () => {
+  const releases = [];
+  const store = new PostgresIsolatedDispatch(
+    {
+      async connect() {
+        return {
+          async query(statement) {
+            if (statement.startsWith("SELECT current_database()"))
+              return { rows: [{ ok: true }] };
+            return { command: statement === "ROLLBACK" ? "SELECT" : "BEGIN" };
+          },
+          release(discard) {
+            releases.push(discard);
+          },
+        };
+      },
+    },
+    "customer",
+  );
+  const original = new Error("Synthetic dispatch failure");
+  await assert.rejects(
+    store.transaction(async () => {
+      throw original;
+    }),
+    (error) => error === original,
+  );
+  assert.deepEqual(releases, [true]);
 });

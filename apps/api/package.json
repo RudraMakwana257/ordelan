@@ -10,7 +10,7 @@
     "openapi:generate": "node scripts/openapi.mjs",
     "openapi:check": "node scripts/openapi.mjs --check",
     "dev": "node --watch dist/main.js",
-    "test": "node --test test/health.test.mjs test/contracts.test.mjs test/auth.test.mjs test/append-outbox-event.test.mjs test/api-process.test.mjs test/isolated-staging-dispatch.test.mjs test/staging-dispatch-controller.test.mjs test/staging-dispatch-wire.test.mjs",
+    "test": "node --test test/health.test.mjs test/contracts.test.mjs test/auth.test.mjs test/append-outbox-event.test.mjs test/api-process.test.mjs test/isolated-staging-dispatch.test.mjs test/staging-dispatch-controller.test.mjs test/staging-dispatch-wire.test.mjs test/postgres-isolated-execution.test.mjs",
     "test:integration": "node --test test/database.test.mjs",
     "test:dispatch:isolated": "node --test test/isolated-dispatch-postgres.mjs && node --test test/isolated-dispatch-commit-postgres.mjs",
     "dev:compile": "tsc --watch --preserveWatchOutput"
