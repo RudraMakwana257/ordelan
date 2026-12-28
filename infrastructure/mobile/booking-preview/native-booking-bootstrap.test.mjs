@@ -93,6 +93,108 @@ test("an aborted queued reservation skips storage after the preceding write fail
   assert.equal(writes, 2);
 });
 
+test(
+  "aborting a stalled read releases the scope without a late write",
+  { timeout: 1_000 },
+  async () => {
+    const entered = Promise.withResolvers();
+    const stalled = Promise.withResolvers();
+    const cancelled = new globalThis.AbortController();
+    const signal = new globalThis.AbortController().signal;
+    let saved = null;
+    let reads = 0;
+    const writes = [];
+    const storage = {
+      async getItem() {
+        if (++reads === 1) {
+          entered.resolve();
+          return stalled.promise;
+        }
+        return saved;
+      },
+      async setItem(_key, value) {
+        writes.push(value);
+        saved = value;
+      },
+    };
+    const first = assert.rejects(
+      reserveNativeBookingGeneration(storage, "stalled-read", cancelled.signal),
+      { stage: "configure" },
+    );
+    await entered.promise;
+    const next = reserveNativeBookingGeneration(
+      storage,
+      "stalled-read",
+      signal,
+    );
+    cancelled.abort();
+    await first;
+    assert.equal(await next, 1);
+    stalled.resolve(null);
+    await setImmediate();
+    assert.equal(
+      await reserveNativeBookingGeneration(storage, "stalled-read", signal),
+      2,
+    );
+    assert.deepEqual(writes, ["1", "2"]);
+  },
+);
+
+test(
+  "aborting an active write retains ordering through a cancelled waiter",
+  { timeout: 1_000 },
+  async () => {
+    const entered = Promise.withResolvers();
+    const allowWrite = Promise.withResolvers();
+    const cancelledWriter = new globalThis.AbortController();
+    const cancelledWaiter = new globalThis.AbortController();
+    const signal = new globalThis.AbortController().signal;
+    let saved = null;
+    let reads = 0;
+    const storage = {
+      async getItem() {
+        reads++;
+        return saved;
+      },
+      async setItem(_key, value) {
+        if (value === "1") {
+          entered.resolve();
+          await allowWrite.promise;
+        }
+        saved = value;
+      },
+    };
+    const first = reserveNativeBookingGeneration(
+      storage,
+      "stalled-write",
+      cancelledWriter.signal,
+    );
+    await entered.promise;
+    const skipped = assert.rejects(
+      reserveNativeBookingGeneration(
+        storage,
+        "stalled-write",
+        cancelledWaiter.signal,
+      ),
+      { stage: "configure" },
+    );
+    const next = reserveNativeBookingGeneration(
+      storage,
+      "stalled-write",
+      signal,
+    );
+    cancelledWriter.abort();
+    cancelledWaiter.abort();
+    await setImmediate();
+    assert.equal(reads, 1);
+    allowWrite.resolve();
+    assert.equal(await first, 1);
+    await skipped;
+    assert.equal(await next, 2);
+    assert.equal(reads, 2);
+  },
+);
+
 test("a stalled bootstrap identifies its stage and ignores late resolution", async (t) => {
   for (const stage of ["read-session", "consume-session", "configure"]) {
     await t.test(stage, async (t) => {
