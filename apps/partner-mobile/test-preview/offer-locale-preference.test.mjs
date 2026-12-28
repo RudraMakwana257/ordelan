@@ -9,15 +9,18 @@ test("all five offer languages restore in a fresh runtime without changing Safet
     getItem: async (key) => values.get(key) ?? null,
     setItem: async (key, value) => values.set(key, value),
   };
+  const warnings = [];
+  const report = (operation) => warnings.push(operation);
   for (const locale of ["en", "hi", "gu", "hi-Latn", "gu-Latn"]) {
-    await createOfferLocalePreference(storage, assert.fail).save(locale);
+    await createOfferLocalePreference(storage, report).save(locale);
     const restored = [];
-    await createOfferLocalePreference(storage, assert.fail).restore((value) =>
+    await createOfferLocalePreference(storage, report).restore((value) =>
       restored.push(value),
     ).done;
     assert.deepEqual(restored, [locale]);
     assert.equal(values.get(safetyKey), "hi");
   }
+  assert.deepEqual(warnings, []);
 });
 
 test("a late restore cannot override a tap and a remount gets the latest choice", async () => {
@@ -25,6 +28,7 @@ test("a late restore cannot override a tap and a remount gets the latest choice"
   const writeStarted = Promise.withResolvers();
   const firstWrite = Promise.withResolvers();
   const writes = [];
+  const warnings = [];
   const preference = createOfferLocalePreference(
     {
       getItem: () => read.promise,
@@ -36,7 +40,7 @@ test("a late restore cannot override a tap and a remount gets the latest choice"
         }
       },
     },
-    assert.fail,
+    (operation) => warnings.push(operation),
   );
   const restored = [];
   const pending = preference.restore((value) => restored.push(value));
@@ -52,12 +56,14 @@ test("a late restore cannot override a tap and a remount gets the latest choice"
   firstWrite.resolve();
   await Promise.all([first, second]);
   assert.deepEqual(writes, ["hi-Latn", "gu-Latn"]);
+  assert.deepEqual(warnings, []);
 });
 
 test("selecting another language skips choices still waiting to be saved", async () => {
   const writeStarted = Promise.withResolvers();
   const firstWrite = Promise.withResolvers();
   const writes = [];
+  const warnings = [];
   const preference = createOfferLocalePreference(
     {
       getItem: async () => null,
@@ -69,7 +75,7 @@ test("selecting another language skips choices still waiting to be saved", async
         }
       },
     },
-    assert.fail,
+    (operation) => warnings.push(operation),
   );
   const first = preference.save("hi");
   await writeStarted.promise;
@@ -78,6 +84,7 @@ test("selecting another language skips choices still waiting to be saved", async
   firstWrite.resolve();
   await Promise.all([first, superseded, latest]);
   assert.deepEqual(writes, ["hi", "gu-Latn"]);
+  assert.deepEqual(warnings, []);
 });
 
 test("unsupported or unfetched values leave the default and a failed write allows another save", async () => {
