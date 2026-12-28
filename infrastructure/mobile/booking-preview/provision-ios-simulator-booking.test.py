@@ -1,8 +1,12 @@
+from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import runpy
 import tempfile
+from threading import Event
 import unittest
+from unittest.mock import patch
 
 
 provisioner = runpy.run_path(
@@ -11,6 +15,59 @@ provisioner = runpy.run_path(
 
 
 class ProvisionSessionTests(unittest.TestCase):
+    def test_competing_provisioners_cannot_replace_a_pending_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            container = root / "CoreSimulator" / "Devices" / "synthetic-app"
+            container.mkdir(parents=True)
+            first_fixture = root / "first.json"
+            second_fixture = root / "second.json"
+            for fixture, bearer in (
+                (first_fixture, "synthetic.first.session"),
+                (second_fixture, "synthetic.second.session"),
+            ):
+                fixture.touch(mode=0o600)
+                fixture.write_text(json.dumps({
+                    "origin": "https://127.0.0.1:12345",
+                    "bearer": bearer,
+                }))
+
+            first_replacing = Event()
+            release_first = Event()
+            second_replacing = Event()
+            replace = os.replace
+
+            def hold_first_replace(source, destination):
+                if not first_replacing.is_set():
+                    first_replacing.set()
+                    if not release_first.wait(timeout=5):
+                        raise TimeoutError("First provisioner was not released")
+                else:
+                    second_replacing.set()
+                replace(source, destination)
+
+            with patch.object(os, "replace", side_effect=hold_first_replace):
+                with ThreadPoolExecutor(max_workers=2) as executor:
+                    first = executor.submit(provisioner["provision"], first_fixture, container)
+                    try:
+                        self.assertTrue(first_replacing.wait(timeout=5))
+                        second = executor.submit(provisioner["provision"], second_fixture, container)
+                        # The unlocked implementation reaches replace before the first publishes.
+                        second_replacing.wait(timeout=1)
+                    finally:
+                        release_first.set()
+                    first.result(timeout=5)
+                    with self.assertRaisesRegex(ValueError, "Unconsumed test session"):
+                        second.result(timeout=5)
+
+            manifest = (
+                container / "Library" / "Application Support"
+                / provisioner["BOOKING_TEST_BUNDLE"] / provisioner["PERSISTENCE_FOLDER"]
+                / "manifest.json"
+            )
+            session = json.loads(manifest.read_text())[provisioner["SESSION_KEY"]]
+            self.assertEqual(json.loads(session)["bearer"], "synthetic.first.session")
+
     def test_pending_session_cannot_be_replaced(self):
         for partner in (False, True):
             with self.subTest(partner=partner), tempfile.TemporaryDirectory() as directory:
