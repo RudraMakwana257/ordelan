@@ -529,33 +529,43 @@ test("a rejected first provisional save keeps a locale previously confirmed by a
   assert.deepEqual(warnings, ["write", "read"]);
 });
 
-test("an older disk read cannot overwrite a newer confirmed disk read for future fallback", async () => {
+test("an older disk read uses the newer confirmed value for display and fallback", async (t) => {
+  for (const confirmed of ["gu-Latn", null]) {
+    await t.test(String(confirmed), () => verifyReadOrder(confirmed));
+  }
+});
+
+async function verifyReadOrder(confirmed) {
   const older = Promise.withResolvers();
   const warnings = [];
   let reads = 0;
   const storage = {
     getItem() {
       if (reads++ === 0) return older.promise;
-      if (reads === 2) return Promise.resolve("gu-Latn");
+      if (reads === 2) return Promise.resolve(confirmed);
       return Promise.reject(new Error("read unavailable"));
     },
     setItem: async () => {},
   };
   const warn = (operation) => warnings.push(operation);
-  const a = createCatalogueLocalePreference(storage, warn).restore(() => {});
+  const earlier = [];
+  const firstRestore = createCatalogueLocalePreference(storage, warn).restore(
+    (value) => earlier.push(value),
+  );
   await Promise.resolve();
   assert.equal(reads, 1);
   const newer = [];
   await createCatalogueLocalePreference(storage, warn).restore((value) =>
     newer.push(value),
   ).done;
-  assert.deepEqual(newer, ["gu-Latn"]);
+  assert.deepEqual(newer, [confirmed]);
   older.resolve("gu");
-  await a.done;
+  await firstRestore.done;
+  assert.deepEqual(earlier, [confirmed]);
   const fallback = [];
   await createCatalogueLocalePreference(storage, warn).restore((value) =>
     fallback.push(value),
   ).done;
-  assert.deepEqual(fallback, ["gu-Latn"]);
+  assert.deepEqual(fallback, [confirmed]);
   assert.deepEqual(warnings, ["read"]);
-});
+}
