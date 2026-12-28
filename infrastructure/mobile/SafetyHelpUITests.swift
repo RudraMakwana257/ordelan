@@ -138,8 +138,8 @@ final class SafetyHelpUITests: XCTestCase {
         if !waitForLabel(title, on: trigger, timeout: 4),
            !trigger.exists, heading.exists, heading.label == title,
            isWithinViewport(back, in: app), back.isHittable, back.label == backLabel {
-            XCTContext.runActivity(named: "Retry the unchanged Safety Help Back control") { _ in
-                center.tap()
+            XCTContext.runActivity(named: "Retry the unchanged Safety Help Back control at its native hit point") { _ in
+                back.tap()
             }
         }
         assertLabel(title, on: trigger)
