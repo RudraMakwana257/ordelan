@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import fs from "node:fs/promises";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -136,8 +139,26 @@ test("native preparation rejects a mismatched inbox and recovers the same sessio
   }
 
   inboxOffer = openOffer;
+  const baseSession = {
+    origin,
+    bearer: operator.partner,
+    serviceId,
+    key: offerId,
+  };
+  const room = 1024 - Buffer.byteLength(JSON.stringify(baseSession));
+  operator.partner = baseSession.bearer + "x".repeat(room + 1);
+  await writeFile(operatorPath, JSON.stringify(operator));
+  await assert.rejects(
+    prepare(),
+    /Partner session exceeds the simulator limit/,
+  );
+  await assert.rejects(stat(output), { code: "ENOENT" });
+
+  operator.partner = baseSession.bearer + "x".repeat(room);
+  await writeFile(operatorPath, JSON.stringify(operator));
   await prepare();
   const first = await readFile(output, "utf8");
+  assert.equal(Buffer.byteLength(first), 1024);
   assert.equal((await stat(output)).mode & 0o777, 0o600);
   await prepare();
   assert.equal(await readFile(output, "utf8"), first);
@@ -149,7 +170,7 @@ test("native preparation rejects a mismatched inbox and recovers the same sessio
   );
   assert.deepEqual(
     offerKeys,
-    Array(3 + Object.keys(mismatches).length).fill(
+    Array(4 + Object.keys(mismatches).length).fill(
       `founder-queue-${bookingId}-1`,
     ),
   );
@@ -161,4 +182,39 @@ test("native preparation rejects a mismatched inbox and recovers the same sessio
     /Existing Partner session belongs to another offer/,
   );
   assert.equal(await readFile(output, "utf8"), otherSession);
+
+  await writeFile(output, first);
+  const open = fs.open;
+  let bytesRead = 0;
+  const growth = "x".repeat(4096);
+  const mock = t.mock.method(fs, "open", async (path, ...args) => {
+    const file = await open(path, ...args);
+    if (path !== output) return file;
+    const stat = file.stat.bind(file);
+    const stream = file.createReadStream.bind(file);
+    file.stat = async () => {
+      const info = await stat();
+      await fs.appendFile(output, growth);
+      return info;
+    };
+    file.createReadStream = async function* (options) {
+      for await (const chunk of stream(options)) {
+        bytesRead += chunk.length;
+        yield chunk;
+      }
+    };
+    return file;
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(
+      prepare(),
+      /Existing Partner session belongs to another offer/,
+    );
+    assert.equal(bytesRead, 1025);
+    assert.equal(await readFile(output, "utf8"), first + growth);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
