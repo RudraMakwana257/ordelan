@@ -19,6 +19,8 @@ export function createExecutionFlow(
   let active = true;
   let busy = false;
   let current: ExecutionState = { kind: "loading" };
+  // Keep the version boundary even when an invalid read clears the display.
+  let latestVerified: Pick<ExecutionJob, "bookingId" | "version"> | undefined;
 
   function apply(next: ExecutionState) {
     if (active) {
@@ -65,12 +67,14 @@ export function createExecutionFlow(
           throw new Error("Unexpected test job");
         if (
           job &&
-          lastVerified?.bookingId === job.bookingId &&
-          job.version < lastVerified.version
+          latestVerified?.bookingId === job.bookingId &&
+          job.version < latestVerified.version
         ) {
-          apply({ kind: "unavailable", lastVerified });
+          apply({ kind: "unavailable", ...snapshot });
           return;
         }
+        if (job)
+          latestVerified = { bookingId: job.bookingId, version: job.version };
         apply(job ? { kind: "ready", job } : { kind: "empty" });
       } catch (error) {
         apply({
