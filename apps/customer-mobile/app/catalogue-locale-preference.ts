@@ -29,9 +29,9 @@ function rememberConfirmed(
   order: number,
 ) {
   const previous = confirmedLocales.get(storage);
-  if (!previous || order > previous.order) {
-    confirmedLocales.set(storage, { saved, order });
-  }
+  if (previous && order < previous.order) return previous.saved;
+  confirmedLocales.set(storage, { saved, order });
+  return saved;
 }
 
 export function createCatalogueLocalePreference(
@@ -93,9 +93,9 @@ export function createCatalogueLocalePreference(
           if (!active || selected) return;
           // Even a superseded successful read is a verified observation, but
           // it must not replace a more recent confirmed write or disk read.
-          rememberConfirmed(storage, saved, readOrder);
+          const confirmed = rememberConfirmed(storage, saved, readOrder);
           if (latest !== latestSaves.get(storage)) continue;
-          show(saved);
+          show(confirmed);
           return;
         }
       });
