@@ -123,3 +123,33 @@ export async function bootstrapNativeBooking<Connection>({
     return configure(raw, controller.signal);
   }
 }
+
+/** A remounted preview can join startup while its private session is being obtained. */
+export function shareNativeBookingBootstrap<Connection, Update>(
+  start: (notify: (update: Update) => void) => Promise<Connection>,
+) {
+  type Listener = (update: Update) => void;
+  let pending:
+    | { ready: Promise<Connection>; listeners: Set<Listener> }
+    | undefined;
+
+  return (listener: Listener) => {
+    if (!pending) {
+      const listeners = new Set<Listener>();
+      const ready = Promise.resolve().then(() =>
+        start((update) => {
+          for (const report of listeners) report(update);
+        }),
+      );
+      pending = { ready, listeners };
+      const clear = () => {
+        pending = undefined;
+      };
+      void ready.then(clear, clear);
+    }
+
+    const { ready, listeners } = pending;
+    listeners.add(listener);
+    return { ready, cancel: () => listeners.delete(listener) };
+  };
+}
