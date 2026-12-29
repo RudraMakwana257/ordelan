@@ -40,7 +40,14 @@ test("a verified acceptance uses the receipt timestamp and a localized label", (
   }
 });
 
-test("resumed jobs preserve both IST dates and years across New Year", () => {
+test("resumed jobs label both IST endpoints and preserve the year boundary", () => {
+  const visitLabels = {
+    en: ["Visit start", "Visit end"],
+    hi: ["विज़िट शुरू होने का समय", "विज़िट खत्म होने का समय"],
+    gu: ["મુલાકાત શરૂ થવાનો સમય", "મુલાકાત પૂરી થવાનો સમય"],
+    "hi-Latn": ["Visit shuru hone ka samay", "Visit khatam hone ka samay"],
+    "gu-Latn": ["Mulakat sharu thavano samay", "Mulakat puri thavano samay"],
+  };
   const visit = {
     startAt: "2029-12-31T18:20:00Z",
     endAt: "2029-12-31T18:50:00Z",
@@ -55,16 +62,25 @@ test("resumed jobs preserve both IST dates and years across New Year", () => {
       hour: "numeric",
       minute: "2-digit",
     });
+    const [startLabel, endLabel] = visitLabels[locale];
     const details = getExecutionVisitDetails(visit, locale);
     assert.deepEqual(details, {
       service: offerCopy[locale][0][3],
       visitLabel: offerCopy[locale][0][4],
+      startLabel,
+      endLabel,
       start: expected.format(new Date(visit.startAt)) + " IST",
       end: expected.format(new Date(visit.endAt)) + " IST",
     });
     assert.notEqual(details.start, details.end);
     assert.equal(details.start, formatTestVisitTime(visit.startAt, locale));
     assert.equal(details.end, formatTestVisitTime(visit.endAt, locale));
+    const sameInstant = getExecutionVisitDetails(
+      { ...visit, endAt: visit.startAt },
+      locale,
+    );
+    assert.equal(sameInstant.start, sameInstant.end);
+    assert.notEqual(sameInstant.startLabel, sameInstant.endLabel);
     const years = [visit.startAt, visit.endAt].map(
       (time) =>
         expected

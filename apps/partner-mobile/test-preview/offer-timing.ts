@@ -12,6 +12,14 @@ const acceptedAtLabel: Record<OfferLocale, string> = {
   "gu-Latn": "Svikaryano samay",
 };
 
+const visitTimeLabels: Record<OfferLocale, readonly [string, string]> = {
+  en: ["Visit start", "Visit end"],
+  hi: ["विज़िट शुरू होने का समय", "विज़िट खत्म होने का समय"],
+  gu: ["મુલાકાત શરૂ થવાનો સમય", "મુલાકાત પૂરી થવાનો સમય"],
+  "hi-Latn": ["Visit shuru hone ka samay", "Visit khatam hone ka samay"],
+  "gu-Latn": ["Mulakat sharu thavano samay", "Mulakat puri thavano samay"],
+};
+
 export function getOfferTiming(state: OfferDetailState, locale: OfferLocale) {
   if (state.kind === "accepted") {
     return {
@@ -42,9 +50,12 @@ export function getExecutionVisitDetails(
   locale: OfferLocale,
 ) {
   const labels = offerCopy[locale][0];
+  const [startLabel, endLabel] = visitTimeLabels[locale];
   return {
     service: labels[3],
     visitLabel: labels[4],
+    startLabel,
+    endLabel,
     start: formatTestVisitTime(job.startAt, locale),
     end: formatTestVisitTime(job.endAt, locale),
   };

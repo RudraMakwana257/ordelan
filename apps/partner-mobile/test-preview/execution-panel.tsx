@@ -112,12 +112,18 @@ export function ExecutionPartnerPanel({
               <Text accessibilityLanguage={locale} style={styles.note}>
                 {visit.visitLabel}
               </Text>
+              <Text accessibilityLanguage={locale} style={styles.note}>
+                {visit.startLabel}
+              </Text>
               <Text
                 accessibilityLanguage={locale}
                 style={styles.detail}
                 testID="partner-test-execution-start-time"
               >
                 {visit.start}
+              </Text>
+              <Text accessibilityLanguage={locale} style={styles.note}>
+                {visit.endLabel}
               </Text>
               <Text
                 accessibilityLanguage={locale}
