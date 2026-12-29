@@ -602,3 +602,43 @@ async function verifyReadOrder(confirmed) {
   assert.deepEqual(fallback, [confirmed]);
   assert.deepEqual(warnings, ["read"]);
 }
+
+test("an older failed save does not roll back a newer pending language", async () => {
+  const olderWrite = Promise.withResolvers();
+  const newerWrite = Promise.withResolvers();
+  const newerDisplayed = Promise.withResolvers();
+  const restored = [];
+  const warnings = [];
+  let saved = "en";
+  const storage = {
+    getItem: async () => saved,
+    async setItem(_key, locale) {
+      await (locale === "hi" ? olderWrite.promise : newerWrite.promise);
+      saved = locale;
+    },
+  };
+  const warn = (operation) => warnings.push(operation);
+  const first = createCatalogueLocalePreference(storage, warn);
+  await first.restore(() => {}).done;
+
+  const savingOlder = first.save("hi");
+  const restoring = createCatalogueLocalePreference(storage, warn).restore(
+    (locale) => {
+      restored.push(locale);
+      if (locale === "gu") newerDisplayed.resolve();
+    },
+  );
+  await Promise.resolve();
+  const savingNewer = first.save("gu");
+
+  olderWrite.reject(new Error("synthetic older save failure"));
+  await newerDisplayed.promise;
+  const whilePending = [...restored];
+  newerWrite.resolve();
+  await Promise.all([savingOlder, savingNewer, restoring.done]);
+
+  assert.deepEqual(whilePending, ["hi", "gu"]);
+  assert.deepEqual(restored, ["hi", "gu"]);
+  assert.deepEqual(warnings, ["write"]);
+  assert.equal(saved, "gu");
+});
