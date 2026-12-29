@@ -252,10 +252,11 @@ export function StagingBookingPanel({
               testID: "isolated-booking-id",
             })}
           {lastVerified &&
-            lastVerified.status !== "REQUESTED" &&
             detail(
               execution.lastVerifiedStatus,
-              execution.states[lastVerified.status],
+              lastVerified.status === "REQUESTED"
+                ? t("notConfirmed")
+                : execution.states[lastVerified.status],
             )}
           {pendingRequest &&
             detail(
