@@ -1,5 +1,7 @@
+import { Buffer } from "node:buffer";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
+import { URL, URLSearchParams } from "node:url";
 import { FounderOfferUnavailable } from "./founder-queue-client.mjs";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -23,7 +25,10 @@ const html = (value) =>
   );
 
 function render(rows, nonce, message, pending, queueUnavailable = false) {
-  const cards = rows
+  const visibleRows = pending
+    ? rows.filter((row) => row.bookingId === pending)
+    : rows;
+  const cards = visibleRows
     .map(
       (row) => `
       <article>
@@ -38,7 +43,7 @@ function render(rows, nonce, message, pending, queueUnavailable = false) {
           <input type="hidden" name="nonce" value="${html(nonce)}">
           <input type="hidden" name="bookingId" value="${html(row.bookingId)}">
           <input type="hidden" name="bookingVersion" value="${html(row.bookingVersion)}">
-          <button type="submit" ${pending && pending !== row.bookingId ? "disabled" : ""}>
+          <button type="submit">
             ${pending ? "Retry same test offer" : "Send test offer"}
           </button>
         </form>
@@ -66,7 +71,7 @@ function previewPage(title, content) {
   dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(12rem,100%),1fr));gap:1rem}
   dt{font-weight:700}dd{margin:0}code{overflow-wrap:anywhere}a{color:#184a37}
   button{min-height:44px;background:#184a37;border:0;color:#fff;border-radius:.6rem;font:inherit;font-weight:700;padding:.55rem 1rem}
-  button:disabled{opacity:.55}button:focus-visible,a:focus-visible{outline:3px solid #9b5b1d;outline-offset:3px}
+  button:focus-visible,a:focus-visible{outline:3px solid #9b5b1d;outline-offset:3px}
   .status{background:#f9eed9;padding:.65rem .8rem;border-radius:.5rem}
 </style><main><span class="tag">Ordelan founder · Test only</span><h1>${title}</h1>
 ${content}</main></html>`;
