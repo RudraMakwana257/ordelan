@@ -61,6 +61,20 @@ test(
     const base = await startSite(t);
     const home = await globalThis.fetch(`${base}/`, { signal: t.signal });
     assert.equal(home.status, 200);
+    assert.equal(home.headers.get("x-robots-tag"), "noindex, nofollow");
+    const head = await globalThis.fetch(`${base}/`, {
+      method: "HEAD",
+      signal: t.signal,
+    });
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get("x-robots-tag"), "noindex, nofollow");
+    assert.equal(await head.text(), "");
+
+    const missing = await globalThis.fetch(`${base}/unknown-pilot-route`, {
+      signal: t.signal,
+    });
+    assert.equal(missing.status, 404);
+    assert.equal(missing.headers.get("x-robots-tag"), "noindex, nofollow");
     assert.match(home.headers.get("content-type"), /^text\/html\b/i);
     const html = await home.text();
     const robots = /<meta name="robots" content="([^"]+)"\s*\/?\s*>/i.exec(
