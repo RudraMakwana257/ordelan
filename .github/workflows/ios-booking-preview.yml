@@ -9,6 +9,7 @@ on:
       - ".node-version"
       - ".npmrc"
       - "package.json"
+      - "tsconfig.base.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - "apps/api/**"
