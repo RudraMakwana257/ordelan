@@ -51,3 +51,48 @@ test("synchronous transport failures preserve a read-only Partner visit until a 
   assert.deepEqual(state, { kind: "ready", job: visit });
   assert.deepEqual(requests, Array(4).fill(["/v1/partners/me/jobs", "GET"]));
 });
+
+test("invalid Partner acceptance intents never reach transport", async () => {
+  const offer = {
+    id: "42000000-0000-4000-8000-000000000001",
+    bookingId: visit.bookingId,
+    serviceId: options.serviceId,
+    version: 1,
+    status: "OPEN",
+    expiresAt: "2030-01-02T04:00:00Z",
+    startAt: visit.startAt,
+    endAt: visit.endAt,
+  };
+  const requests = [];
+  const client = createOfferClient(options, async (url, init) => {
+    requests.push([new globalThis.URL(url).pathname, init.method]);
+    return globalThis.Response.json({
+      id: offer.id,
+      bookingId: offer.bookingId,
+      version: 2,
+      status: "ACCEPTED",
+      acceptedAt: "2030-01-02T03:59:00Z",
+    });
+  });
+  for (const invalid of [
+    { bookingId: "invalid" },
+    { serviceId: "10000000-0000-4000-8000-000000000002" },
+    { status: "ACCEPTED" },
+    { version: 0 },
+    { version: 1.5 },
+    { version: 2_147_483_647 },
+    { expiresAt: "2030-01-02T04:31:00Z" },
+    { endAt: offer.startAt },
+  ]) {
+    const description = JSON.stringify(invalid);
+    await assert.rejects(
+      client.accept({ ...offer, ...invalid }, "synthetic-key"),
+      /Invalid test acceptance intent/,
+      description,
+    );
+    assert.equal(requests.length, 0, description);
+  }
+  const receipt = await client.accept(offer, "synthetic-key");
+  assert.equal(receipt.bookingId, offer.bookingId);
+  assert.deepEqual(requests, [[`/v1/offers/${offer.id}/accept`, "POST"]]);
+});
