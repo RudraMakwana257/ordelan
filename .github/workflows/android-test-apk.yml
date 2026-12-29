@@ -73,7 +73,12 @@ jobs:
             echo 'Android SDK command-line tools are missing on the runner' >&2
             exit 1
           fi
-          "$sdkmanager" --sdk_root="$ANDROID_HOME" --install 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006' 'emulator' 'system-images;android-36;default;x86_64' </dev/null
+          sdk_packages=('platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006' 'emulator' 'system-images;android-36;default;x86_64')
+          if ! "$sdkmanager" --sdk_root="$ANDROID_HOME" --install "${sdk_packages[@]}" </dev/null; then
+            echo 'Android SDK installation failed. Retrying once.' >&2
+            sleep 5
+            "$sdkmanager" --sdk_root="$ANDROID_HOME" --install "${sdk_packages[@]}" </dev/null
+          fi
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
           echo "AVDMANAGER=${sdkmanager%/*}/avdmanager" >> "$GITHUB_ENV"
       - name: Assemble and inspect a local test APK
