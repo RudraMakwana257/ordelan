@@ -172,12 +172,17 @@ export function CataloguePreview({
             </View>
           </Pressable>
           {showLanguages && (
-            <View style={styles.options}>
+            <View
+              style={styles.options}
+              accessibilityRole="radiogroup"
+              accessibilityLabel={t("language")}
+              accessibilityLanguage={locale}
+            >
               {languages.map(({ id, label }) => (
                 <Pressable
                   key={id}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: id === locale }}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: id === locale }}
                   accessibilityLanguage={id}
                   onPress={() => {
                     setLocale(id);
