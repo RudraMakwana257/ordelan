@@ -4,7 +4,11 @@ import process from "node:process";
 import { createOpenApiDocument } from "../dist/openapi.js";
 import { createStagingOpenApiDocument } from "../dist/staging-openapi.js";
 
-const check = process.argv.includes("--check");
+const [mode, ...extra] = process.argv.slice(2);
+if (extra.length !== 0 || (mode !== undefined && mode !== "--check")) {
+  throw new Error("Usage: node scripts/openapi.mjs [--check]");
+}
+const check = mode === "--check";
 
 async function writeContract(file, document, expectedPaths) {
   const output = resolve(

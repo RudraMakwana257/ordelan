@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import process from "node:process";
 import test from "node:test";
 import { Module } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
@@ -15,6 +17,22 @@ const specification = JSON.parse(
     "utf8",
   ),
 );
+
+test("OpenAPI check rejects unexpected or repeated arguments", () => {
+  const script = resolve(import.meta.dirname, "../scripts/openapi.mjs");
+  for (const argument of ["--chek", "--check"]) {
+    const result = spawnSync(process.execPath, [script, "--check", argument], {
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(
+      result.stderr,
+      /Usage: node scripts\/openapi\.mjs \[--check\]/,
+    );
+  }
+});
 
 test("migration URL policy accepts the documented form and rejects host overrides without connecting", () => {
   const documented =
