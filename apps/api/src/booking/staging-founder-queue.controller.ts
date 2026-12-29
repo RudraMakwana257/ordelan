@@ -69,8 +69,15 @@ export class StagingFounderQueueController {
         throw new DispatchFailure("INVALID_REQUEST");
       return await this.queue.list(req.actor.userId);
     } catch (cause) {
-      const code =
-        cause instanceof DispatchFailure ? cause.code : "SERVICE_UNAVAILABLE";
+      const known = cause instanceof DispatchFailure;
+      if (!known)
+        console.error(
+          JSON.stringify({
+            event: "staging_founder_queue_unavailable",
+            requestId: req.id,
+          }),
+        );
+      const code = known ? cause.code : "SERVICE_UNAVAILABLE";
       const [status, message] = dispatchErrors[code];
       throw new HttpException(
         { error: { code, message, requestId: req.id } },
