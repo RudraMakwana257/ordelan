@@ -182,6 +182,7 @@ export function CataloguePreview({
                 <Pressable
                   key={id}
                   accessibilityRole="radio"
+                  accessibilityLabel={`${getCatalogueTranslation(id)("language")}: ${label}`}
                   accessibilityState={{ checked: id === locale }}
                   accessibilityLanguage={id}
                   onPress={() => {
