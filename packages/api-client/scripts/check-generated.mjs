@@ -3,9 +3,11 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+const clientRoot = join(import.meta.dirname, "..");
+const contractRoot = join(clientRoot, "../contracts");
+
 const temporaryDirectory = await mkdtemp(join(tmpdir(), "ordelan-client-"));
 try {
-  const repositoryRoot = join(import.meta.dirname, "../../..");
   for (const [contract, target] of [
     ["openapi.json", "schema.d.ts"],
     ["openapi.staging-booking.json", "staging-booking.d.ts"],
@@ -16,16 +18,14 @@ try {
       [
         "exec",
         "openapi-typescript",
-        join(repositoryRoot, "packages/contracts", contract),
+        join(contractRoot, contract),
         "-o",
         output,
       ],
-      { stdio: "inherit" },
+      { cwd: clientRoot, stdio: "inherit" },
     );
     const expected = await readFile(output);
-    const actual = await readFile(
-      join(repositoryRoot, "packages/api-client/src", target),
-    );
+    const actual = await readFile(join(clientRoot, "src", target));
     if (!actual.equals(expected))
       throw new Error(`${target} is out of date; run pnpm contracts:generate`);
   }
