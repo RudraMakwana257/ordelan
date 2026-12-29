@@ -66,11 +66,11 @@ export function createCatalogueLocalePreference(
             show(latest.locale);
             await latest.done;
             if (!active || selected) return;
+            if (latest !== latestSaves.get(storage)) continue;
+            if (latest.persisted) return;
             // Revert a rejected provisional choice to the best verified
             // preference immediately, without waiting for reconciliation.
-            if (!latest.persisted)
-              show(confirmedLocales.get(storage)?.saved ?? null);
-            if (latest.persisted && latest === latestSaves.get(storage)) return;
+            show(confirmedLocales.get(storage)?.saved ?? null);
             continue;
           }
 
