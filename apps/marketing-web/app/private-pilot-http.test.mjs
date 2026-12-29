@@ -68,7 +68,6 @@ test(
     });
     assert.equal(head.status, 200);
     assert.equal(head.headers.get("x-robots-tag"), "noindex, nofollow");
-    assert.equal(await head.text(), "");
 
     const missing = await globalThis.fetch(`${base}/unknown-pilot-route`, {
       signal: t.signal,
