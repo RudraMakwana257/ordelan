@@ -67,14 +67,20 @@ test("resumed jobs label both IST endpoints and preserve the year boundary", () 
     assert.deepEqual(details, {
       service: offerCopy[locale][0][3],
       visitLabel: offerCopy[locale][0][4],
-      start: `${startLabel}: ${expected.format(new Date(visit.startAt))} IST`,
-      end: `${endLabel}: ${expected.format(new Date(visit.endAt))} IST`,
+      startLabel,
+      endLabel,
+      start: expected.format(new Date(visit.startAt)) + " IST",
+      end: expected.format(new Date(visit.endAt)) + " IST",
     });
     assert.notEqual(details.start, details.end);
-    assert.ok(
-      details.start.endsWith(formatTestVisitTime(visit.startAt, locale)),
+    assert.equal(details.start, formatTestVisitTime(visit.startAt, locale));
+    assert.equal(details.end, formatTestVisitTime(visit.endAt, locale));
+    const sameInstant = getExecutionVisitDetails(
+      { ...visit, endAt: visit.startAt },
+      locale,
     );
-    assert.ok(details.end.endsWith(formatTestVisitTime(visit.endAt, locale)));
+    assert.equal(sameInstant.start, sameInstant.end);
+    assert.notEqual(sameInstant.startLabel, sameInstant.endLabel);
     const years = [visit.startAt, visit.endAt].map(
       (time) =>
         expected

@@ -54,7 +54,9 @@ export function getExecutionVisitDetails(
   return {
     service: labels[3],
     visitLabel: labels[4],
-    start: `${startLabel}: ${formatTestVisitTime(job.startAt, locale)}`,
-    end: `${endLabel}: ${formatTestVisitTime(job.endAt, locale)}`,
+    startLabel,
+    endLabel,
+    start: formatTestVisitTime(job.startAt, locale),
+    end: formatTestVisitTime(job.endAt, locale),
   };
 }
