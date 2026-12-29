@@ -177,6 +177,11 @@ export function SafetyHelp({
             key={id}
             testID={`safety-help-language-${id}`}
             accessibilityLanguage={id}
+            accessibilityLabel={
+              Platform.OS === "ios"
+                ? `${getSafetyTranslation(id)("language")}: ${label}`
+                : undefined
+            }
             accessibilityRole="radio"
             accessibilityState={{ checked: id === locale }}
             onPress={() => void localePreference.select(storage, id)}
