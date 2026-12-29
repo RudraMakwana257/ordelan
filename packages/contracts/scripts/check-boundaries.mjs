@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
+import process from "node:process";
 import { ESLint } from "eslint";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../../..");
@@ -60,10 +61,11 @@ for (const root of sourceRoots) {
   }
 }
 
-function boundaryMessages(result) {
+function blockingDiagnostics(result) {
   return result.messages
     .filter(
-      ({ ruleId }) =>
+      ({ fatal, ruleId }) =>
+        fatal ||
         ruleId === "privateImports/no-private-module-imports" ||
         ruleId === "no-restricted-imports",
     )
@@ -71,7 +73,7 @@ function boundaryMessages(result) {
 }
 
 const actualResults = await eslint.lintFiles(files);
-const actualViolations = actualResults.flatMap(boundaryMessages);
+const actualViolations = actualResults.flatMap(blockingDiagnostics);
 if (actualViolations.length) {
   throw new Error(
     actualViolations
@@ -81,6 +83,12 @@ if (actualViolations.length) {
 }
 
 const fixtures = [
+  {
+    name: "source that cannot be parsed",
+    file: "apps/customer-mobile/app/__boundary_fixture__.tsx",
+    code: "export const incomplete = ;",
+    denied: true,
+  },
   {
     name: "static package import",
     file: "apps/customer-mobile/app/__boundary_fixture__.tsx",
@@ -178,7 +186,7 @@ for (const fixture of fixtures) {
   const [result] = await eslint.lintText(fixture.code, {
     filePath: path.join(repositoryRoot, fixture.file),
   });
-  const violations = boundaryMessages(result);
+  const violations = blockingDiagnostics(result);
   assert.equal(
     violations.length > 0,
     fixture.denied,
