@@ -57,9 +57,10 @@ export async function createStagingOpenApiDocument() {
     new FastifyAdapter(),
     { logger: false, abortOnError: false },
   );
+  let document: ReturnType<typeof SwaggerModule.createDocument>;
   try {
     await app.init();
-    return SwaggerModule.createDocument(
+    document = SwaggerModule.createDocument(
       app,
       new DocumentBuilder()
         .setTitle("Ordelan isolated staging booking API")
@@ -68,7 +69,18 @@ export async function createStagingOpenApiDocument() {
         .build(),
       { operationIdFactory: (_controller, method) => method },
     );
-  } finally {
-    await app.close();
+  } catch (generationError) {
+    try {
+      await app.close();
+    } catch (closeError) {
+      throw new AggregateError(
+        [generationError, closeError],
+        "Staging OpenAPI generation and cleanup failed",
+        { cause: generationError },
+      );
+    }
+    throw generationError;
   }
+  await app.close();
+  return document;
 }
