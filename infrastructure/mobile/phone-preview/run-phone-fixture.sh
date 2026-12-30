@@ -39,13 +39,16 @@ if [[ "$mode" = prepare ]]; then
     -subj '/CN=Ordelan private phone root' \
     -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
     -addext 'keyUsage=critical,keyCertSign,cRLSign' \
-    -keyout "$d/ca.key" -out "$d/ca.pem" >/dev/null 2>&1
+    -keyout "$d/ca.key" -out "$d/ca.pem" >/dev/null 2>&1 ||
+    fail 'Could not generate the private fixture CA.'
   "$fixture_openssl" req -new -newkey rsa:2048 -nodes -subj '/CN=127.0.0.1' \
-    -keyout "$d/key.pem" -out "$d/leaf.csr" >/dev/null 2>&1
+    -keyout "$d/key.pem" -out "$d/leaf.csr" >/dev/null 2>&1 ||
+    fail 'Could not generate the private fixture leaf key and request.'
   printf '%s\n' 'basicConstraints=critical,CA:FALSE' \
     'extendedKeyUsage=serverAuth' 'subjectAltName=IP:127.0.0.1' >"$d/leaf.ext"
   "$fixture_openssl" x509 -req -in "$d/leaf.csr" -CA "$d/ca.pem" -CAkey "$d/ca.key" \
-    -CAcreateserial -days 1 -sha256 -extfile "$d/leaf.ext" -out "$d/cert.pem" >/dev/null 2>&1
+    -CAcreateserial -days 1 -sha256 -extfile "$d/leaf.ext" -out "$d/cert.pem" >/dev/null 2>&1 ||
+    fail 'Could not sign the private fixture leaf certificate.'
   rm -- "$d/ca.key" "$d/ca.srl" "$d/leaf.csr" "$d/leaf.ext"
   printf '%s\n' "$sha" >"$d/source-sha"
   printf 'Private fixture directory: %s\nPublic CA for both builds: %s/ca.pem\n' "$d" "$d"
