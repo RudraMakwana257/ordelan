@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, fork } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { once } from "node:events";
+import { on, once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { performance } from "node:perf_hooks";
@@ -42,6 +42,9 @@ function startWorker(port, schema, mode, workerPassword) {
   });
   // Observe early failure even while the parent is checking persisted state.
   unexpectedExit.catch(() => {});
+  // Keep listening while the ready message is being validated so a queued
+  // delivery in the same turn is available to the second read.
+  const messages = on(child, "message", { close: ["close"] });
   const ready = waitForMessage();
   const delivery = ready.then((message) => {
     assert.equal(message, "ready");
@@ -49,8 +52,11 @@ function startWorker(port, schema, mode, workerPassword) {
   });
   delivery.catch(() => {});
   function waitForMessage() {
+    const message = messages
+      .next()
+      .then(({ value, done }) => (done ? unexpectedExit : value[0]));
     return Promise.race([
-      once(child, "message").then(([message]) => message),
+      message,
       unexpectedExit,
       delay(90000, undefined, { ref: false }).then(() => {
         throw new Error(`Worker ${mode} IPC timed out`);
