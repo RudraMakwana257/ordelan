@@ -65,8 +65,10 @@ footer {
 
 .siteHeader {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 0.5rem 1rem;
   min-height: 72px;
   border-bottom: 1px solid var(--line);
 }
@@ -108,6 +110,7 @@ h1 {
   font-weight: 720;
   letter-spacing: -0.055em;
   line-height: 0.98;
+  overflow-wrap: anywhere;
 }
 
 h2 {
