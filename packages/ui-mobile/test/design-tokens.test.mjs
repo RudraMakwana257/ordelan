@@ -25,6 +25,16 @@ const cssToken = (name) =>
 const kebab = (name) =>
   name.replace(/[A-Z]/g, (char) => "-" + char.toLowerCase());
 
+test("Turbo tracks the shared premium stylesheet for web builds", () => {
+  const turbo = JSON.parse(
+    readFileSync(new URL("../../../turbo.json", import.meta.url), "utf8"),
+  );
+  assert.ok(
+    turbo.globalDependencies.includes("packages/ui-mobile/src/premium.css"),
+    "The shared web stylesheet must be included in the Turbo cache key",
+  );
+});
+
 function rgb(hex) {
   return hex
     .match(/[a-f0-9]{2}/gi)
