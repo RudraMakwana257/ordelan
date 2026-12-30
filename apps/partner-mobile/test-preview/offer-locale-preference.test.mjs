@@ -164,3 +164,32 @@ test("a throwing read warning leaves the default language available", async () =
   assert.deepEqual(applied, []);
   assert.deepEqual(warnings, ["read"]);
 });
+
+test("only the current language warns when two in-flight saves fail", async () => {
+  const started = Promise.withResolvers();
+  const firstWrite = Promise.withResolvers();
+  const warnings = [];
+  let warningsBeforeCurrentWrite;
+  const preference = createOfferLocalePreference(
+    {
+      getItem: async () => null,
+      async setItem(_key, locale) {
+        if (locale === "hi") {
+          started.resolve();
+          await firstWrite.promise;
+          return;
+        }
+        warningsBeforeCurrentWrite = warnings.length;
+        throw new Error("current preference storage unavailable");
+      },
+    },
+    (operation) => warnings.push(operation),
+  );
+  const first = preference.save("hi");
+  await started.promise;
+  const current = preference.save("gu-Latn");
+  firstWrite.reject(new Error("superseded preference storage unavailable"));
+  await Promise.all([first, current]);
+  assert.equal(warningsBeforeCurrentWrite, 0);
+  assert.deepEqual(warnings, ["write"]);
+});
