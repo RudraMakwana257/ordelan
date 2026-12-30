@@ -15,8 +15,8 @@ async function pollMigratedOutbox({
     throw new Error("Expected an isolated outbox fixture schema");
   }
 
-  await client.query("BEGIN");
   try {
+    await client.query("BEGIN");
     // Do not lock or mutate API-owned rows. The receipt is the exclusive claim.
     // No high-water mark: transactions can commit out of insertion order.
     const { rows } = await client.query(
@@ -149,6 +149,31 @@ export async function assertMigratedOutboxPolling({
 
   const event = randomUUID();
   await append(event, recent);
+  const beginError = new Error("Synthetic lost relay BEGIN acknowledgement");
+  await assert.rejects(
+    pollMigratedOutbox({
+      client: {
+        async query(statement, values) {
+          const result = await relay.query(statement, values);
+          if (statement === "BEGIN") throw beginError;
+          return result;
+        },
+      },
+      boss,
+      queue,
+      schema,
+      beforeEnqueue: () => assert.fail("Unconfirmed transaction ran the relay"),
+    }),
+    (error) => error === beginError,
+  );
+  const { rows: sessions } = await admin.query(
+    `SELECT state = 'idle' AND xact_start IS NULL AS idle
+       FROM pg_stat_activity WHERE pid = $1`,
+    [relay.processID],
+  );
+  assert.deepEqual(sessions, [{ idle: true }]);
+  assert.deepEqual(await counts(), { receipts: 0, jobs: 0 });
+
   await assert.rejects(
     poll(relay, "fixture_unconfigured"),
     /does not exist|not enqueued/i,
