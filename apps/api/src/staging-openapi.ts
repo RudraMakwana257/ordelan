@@ -76,7 +76,7 @@ export async function createStagingOpenApiDocument() {
       throw new AggregateError(
         [generationError, closeError],
         "Staging OpenAPI generation and cleanup failed",
-        { cause: generationError },
+        { cause: closeError },
       );
     }
     throw generationError;
