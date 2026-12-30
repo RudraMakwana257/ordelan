@@ -56,7 +56,7 @@ export function createOfferLocalePreference(
         try {
           await storage.setItem(preferenceKey, locale);
         } catch {
-          reportWarning("write");
+          if (selection === latestSelection) reportWarning("write");
         }
       });
       return pendingWrite;
