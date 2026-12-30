@@ -95,7 +95,14 @@ export class IsolatedStagingExecution extends StagingExecutionPort {
       // returned to a different actor, booking or fixture.
       if (!current) throw new ExecutionFailure("NOT_FOUND");
       if (previous) {
-        if (previous.bookingId !== current.bookingId)
+        // The saved receipt describes this command's transition, even if the
+        // booking has advanced since the transition was committed.
+        if (
+          previous.bookingId !== current.bookingId ||
+          previous.version !== input.bookingVersion + 1 ||
+          previous.status !== nextStatus ||
+          previous.version > current.version
+        )
           throw new ExecutionFailure("SERVICE_UNAVAILABLE");
         return previous;
       }
