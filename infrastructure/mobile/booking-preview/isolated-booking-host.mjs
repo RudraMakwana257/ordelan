@@ -2,7 +2,7 @@
 import "reflect-metadata";
 import console from "node:console";
 import { randomUUID } from "node:crypto";
-import { readFile, writeFile, unlink, stat, link } from "node:fs/promises";
+import { readFile, unlink, stat } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import process from "node:process";
 import { URL } from "node:url";
@@ -22,6 +22,7 @@ import { IsolatedBookingExecutionRead } from "../dist/booking/isolated-booking-e
 import { PostgresIsolatedDispatch } from "../dist/booking/postgres-isolated-dispatch.js";
 import { createExecutionSessionRefresher } from "../../../infrastructure/mobile/booking-preview/execution-session-refresh.mjs";
 import { observeFixtureTransport } from "../../../infrastructure/mobile/booking-preview/fixture-transport.mjs";
+import { publishPrivateFixture } from "../../../infrastructure/mobile/booking-preview/founder-offer-journal.mjs";
 
 function localDatabase(value, role) {
   if (typeof value !== "string")
@@ -283,6 +284,7 @@ async function main() {
   let executionSessions;
   let refreshExecutionSession;
   let transportSummary;
+  let sessionCleanupFailed;
   try {
     app = await NestFactory.create(
       SimulatorBookingFixture,
@@ -318,7 +320,7 @@ async function main() {
     });
     const origin = `https://127.0.0.1:${address.port}`;
     if (withDispatch) {
-      await writeFile(
+      await publishPrivateFixture(
         dispatchFile,
         JSON.stringify({
           origin,
@@ -326,7 +328,6 @@ async function main() {
           partner: tokens[2],
           partnerId: actors[2].userId,
         }),
-        { flag: "wx", mode: 0o600 },
       );
       wroteDispatchSession = true;
     }
@@ -371,17 +372,8 @@ async function main() {
       };
       process.on("SIGUSR2", refreshExecutionSession);
     }
-    const pendingSession = join(root, "native-session.pending");
-    await writeFile(pendingSession, JSON.stringify(customerSession), {
-      flag: "wx",
-      mode: 0o600,
-    });
-    try {
-      await link(pendingSession, readyFile);
-      wroteSession = true;
-    } finally {
-      await unlink(pendingSession);
-    }
+    await publishPrivateFixture(readyFile, JSON.stringify(customerSession));
+    wroteSession = true;
     await halted;
   } finally {
     try {
@@ -393,9 +385,9 @@ async function main() {
         wroteSession ? unlink(readyFile) : undefined,
         wroteDispatchSession ? unlink(dispatchFile) : undefined,
       ]);
-      if (sessionCleanup.some(({ status }) => status === "rejected")) {
-        throw new Error("Could not remove all disposable session files");
-      }
+      sessionCleanupFailed = sessionCleanup.some(
+        ({ status }) => status === "rejected",
+      );
     } finally {
       try {
         await app?.close();
@@ -405,6 +397,8 @@ async function main() {
       }
     }
   }
+  if (sessionCleanupFailed)
+    throw new Error("Could not remove all disposable session files");
 }
 
 try {
