@@ -1,4 +1,5 @@
 // Prepares a disposable checkout, never the normal release application.
+import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import console from "node:console";
 import process from "node:process";
@@ -11,6 +12,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -75,7 +77,16 @@ function readPublicCa(path) {
   try {
     if (!fstatSync(file).isFile())
       throw new Error("Expected a regular public CA file");
-    return readFileSync(file, "utf8").trim();
+    // A single public certificate needs little space. Bound the read even if
+    // the regular file grows after it was opened.
+    const bytes = Buffer.alloc(64 * 1024 + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const count = readSync(file, bytes, length, bytes.length - length, null);
+      if (count === 0) return bytes.toString("utf8", 0, length).trim();
+      length += count;
+    }
+    throw new Error("Public CA file exceeds 64 KiB");
   } finally {
     closeSync(file);
   }
