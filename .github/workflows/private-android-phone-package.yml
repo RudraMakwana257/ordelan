@@ -45,6 +45,8 @@ jobs:
           node-version-file: .node-version
       - name: Test private handoff input without a device
         run: node --test infrastructure/mobile/phone-preview/stage-android-input.test.mjs
+      - name: Test private fixture preparation without a device
+        run: bash infrastructure/mobile/phone-preview/run-phone-fixture.test.sh
       - run: pnpm install --frozen-lockfile
       - name: Prepare Android compilation toolchain
         shell: bash
@@ -112,7 +114,12 @@ jobs:
           test "$(openssl x509 -in "$scratch/ca.pem" -noout -fingerprint -sha256)" = "$(openssl x509 -in "$scratch/apk-ca.pem" -noout -fingerprint -sha256)"
           "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$scratch/manifest"
           grep -Fq 'android:networkSecurityConfig' "$scratch/manifest"
-          grep -Eq 'android:allowBackup.*0x0[[:space:]]*$' "$scratch/manifest"
+          for flag in allowBackup fullBackupContent usesCleartextTraffic; do
+            if ! grep -Eq "^[[:space:]]*A: android:${flag}[(][^)]*[)]=[(]type 0x12[)]0x0[[:space:]]*$" "$scratch/manifest"; then
+              printf 'Expected android:%s=false in the compiled manifest.\n' "$flag" >&2
+              exit 1
+            fi
+          done
           "$tools/aapt" dump xmltree "$apk" res/xml/ordelan_private_network.xml > "$scratch/network"
           grep -Fq '"127.0.0.1"' "$scratch/network"
           grep -Fq '"localhost"' "$scratch/network"

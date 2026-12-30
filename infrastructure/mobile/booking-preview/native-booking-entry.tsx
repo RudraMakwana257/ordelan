@@ -9,6 +9,8 @@ import type { IsolatedBookingConnection } from "./isolated-booking-preview";
 import {
   bootstrapNativeBooking,
   NativeBookingBootstrapError,
+  reserveNativeBookingGeneration,
+  shareNativeBookingBootstrap,
 } from "./native-booking-bootstrap.local";
 import {
   createStagingBookingClient,
@@ -56,13 +58,11 @@ async function readConnection(
 
   // Reserve a generation before display; re-injection preserves this counter.
   // The booking recovery record, not this allocator, owns any retry key.
-  const counterKey = `ordelan:ci:key-generation:${encodeURIComponent(scope)}`;
-  const generation =
-    Number((await AsyncStorage.getItem(counterKey)) ?? "0") + 1;
-  if (signal.aborted) throw new NativeBookingBootstrapError("configure");
-  if (!Number.isSafeInteger(generation) || generation < 1)
-    throw new Error("Invalid fixture request generation");
-  await AsyncStorage.setItem(counterKey, String(generation));
+  const generation = await reserveNativeBookingGeneration(
+    AsyncStorage,
+    scope,
+    signal,
+  );
   let intent = 0;
 
   const api = createStagingBookingClient({
@@ -135,6 +135,26 @@ async function readConnection(
   };
 }
 
+type FixtureUpdate = { kind: "read" | "transport" | "replay"; value: string };
+
+const joinBookingBootstrap = shareNativeBookingBootstrap<
+  IsolatedBookingConnection,
+  FixtureUpdate
+>((report) =>
+  bootstrapNativeBooking({
+    read: () => AsyncStorage.getItem(sessionKey),
+    consume: () => AsyncStorage.removeItem(sessionKey),
+    configure: (raw, signal) =>
+      readConnection(
+        raw,
+        signal,
+        (value) => report({ kind: "read", value }),
+        (value) => report({ kind: "transport", value }),
+        (value) => report({ kind: "replay", value }),
+      ),
+  }),
+);
+
 class FixtureRenderBoundary extends Component<
   { children: ReactNode },
   { errorKind?: string }
@@ -172,24 +192,12 @@ function NativeBookingFixture() {
   useEffect(() => {
     if (!__DEV__) return;
     let active = true;
-    void bootstrapNativeBooking({
-      read: () => AsyncStorage.getItem(sessionKey),
-      consume: () => AsyncStorage.removeItem(sessionKey),
-      configure: (raw, signal) =>
-        readConnection(
-          raw,
-          signal,
-          (id) => {
-            if (active) setCompletedRead(id);
-          },
-          (state) => {
-            if (active) setTransport(state);
-          },
-          (state) => {
-            if (active) setReplay(state);
-          },
-        ),
-    })
+    const subscription = joinBookingBootstrap(({ kind, value }) => {
+      if (kind === "read") setCompletedRead(value);
+      else if (kind === "transport") setTransport(value);
+      else setReplay(value);
+    });
+    void subscription.ready
       .then((localConnection) => {
         if (active) setConnection(localConnection);
       })
@@ -203,6 +211,7 @@ function NativeBookingFixture() {
       });
     return () => {
       active = false;
+      subscription.cancel();
     };
   }, []);
   if (__DEV__ && connection)

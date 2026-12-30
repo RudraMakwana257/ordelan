@@ -78,8 +78,16 @@ test("only a complete expected 409 can retire the offer intent", async (t) => {
       error: { ...conflict, requestId: undefined },
     },
     { name: "empty request ID", error: { ...conflict, requestId: "" } },
+    {
+      name: "whitespace-only request ID",
+      error: { ...conflict, requestId: " \t\n" },
+    },
     { name: "missing message", error: { ...conflict, message: undefined } },
     { name: "empty message", error: { ...conflict, message: "" } },
+    {
+      name: "whitespace-only message",
+      error: { ...conflict, message: " \t\n" },
+    },
     { name: "non-string message", error: { ...conflict, message: [] } },
     { name: "wrong HTTP status", error: conflict, status: 503 },
     {
