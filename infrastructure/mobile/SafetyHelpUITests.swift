@@ -3,77 +3,146 @@ import Foundation
 import XCTest
 
 final class SafetyHelpUITests: XCTestCase {
+    private var lastLanguageTap = "none"
+
     override func setUp() {
         super.setUp()
         continueAfterFailure = false
+        lastLanguageTap = "none"
     }
 
     func testBundledSafetyHelpAllLanguagesAndRestartPersistence() {
         let app = XCUIApplication()
         app.launch()
 
-        let language = app.staticTexts["safety-help-language-heading"]
         openPanel(in: app, title: "Urgent safety help")
-        assertLabel("Guidance language", on: language)
+        assertLanguageHeading("Guidance language", in: app)
         closePanel(in: app, backLabel: "Back", title: "Urgent safety help")
 
         verifyAdditionalLanguages(in: app)
 
         openPanel(in: app, title: "Urgent safety help")
         selectHindi(in: app)
-        assertLabel("जानकारी की भाषा", on: language)
+        assertLanguageHeading("जानकारी की भाषा", in: app)
         let hindiTitle = "सुरक्षा के लिए तुरंत मदद"
         closePanel(in: app, backLabel: "वापस", title: hindiTitle)
 
         app.terminate()
         app.launch()
         openPanel(in: app, title: hindiTitle)
-        assertLabel("जानकारी की भाषा", on: language)
+        assertLanguageHeading("जानकारी की भाषा", in: app)
     }
 
     private func waitForLabel(
         _ expected: String, on element: XCUIElement, timeout: TimeInterval
     ) -> Bool {
-        let predicate = NSPredicate(format: "exists == true AND label == %@", expected)
+        return waitForOneOfLabels([expected], on: element, timeout: timeout)
+    }
+
+    private func waitForOneOfLabels(
+        _ expected: [String], on element: XCUIElement, timeout: TimeInterval
+    ) -> Bool {
+        let predicate = NSCompoundPredicate(orPredicateWithSubpredicates: expected.map {
+            NSPredicate(format: "exists == true AND label == %@", $0)
+        })
         let labelChange = XCTNSPredicateExpectation(predicate: predicate, object: element)
         return XCTWaiter.wait(for: [labelChange], timeout: timeout) == .completed
     }
 
     private func assertLabel(
         _ expected: String, on element: XCUIElement, timeout: TimeInterval = 10,
+        diagnostics: (() -> String)? = nil,
         file: StaticString = #filePath, line: UInt = #line
     ) {
         guard !waitForLabel(expected, on: element, timeout: timeout) else { return }
         // The final UI snapshot can already contain the expected label.
         let observed = element.exists ? element.label : "missing element"
-        XCTAssertEqual(observed, expected, file: file, line: line)
+        guard observed != expected else { return }
+        XCTAssertEqual(observed, expected, diagnostics?() ?? "", file: file, line: line)
+    }
+
+    private func assertLanguageHeading(
+        _ expected: String, in app: XCUIApplication,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        assertLabel(expected, on: app.staticTexts["safety-help-language-heading"],
+            diagnostics: { self.languageControlDiagnostics(in: app) }, file: file, line: line)
+    }
+
+    // On a failed locale assertion, distinguish an unchanged accessibility
+    // selection from a control that moved, disappeared, or became unreachable.
+    // Only report the five fixed Safety Help controls, never the app hierarchy.
+    private func languageControlDiagnostics(in app: XCUIApplication) -> String {
+        let viewport = app.scrollViews.firstMatch
+        let viewportFrame = viewport.exists ? String(describing: viewport.frame) : "missing"
+        let choices = ["en", "hi", "gu", "hi-Latn", "gu-Latn"].map { id -> String in
+            let identifier = "safety-help-language-\(id)"
+            let matches = app.descendants(matching: .any).matching(identifier: identifier)
+            let count = matches.count
+            guard count > 0 else { return "\(id):missing" }
+            let choice = matches.firstMatch
+            guard choice.exists else { return "\(id):disappeared" }
+            let rawValue = String(describing: choice.value ?? "")
+            let knownValues = ["0", "1", "checked", "unchecked", "mixed", "selected", "not selected"]
+            let value = rawValue.isEmpty ? "none" : (knownValues.contains(rawValue) ? rawValue : "other")
+            return "\(id):count=\(count),selected=\(choice.isSelected),value=\(value)," +
+                "hittable=\(choice.isHittable),frame=\(choice.frame)"
+        }
+        return "Safety Help locale diagnostics: lastTap=\(lastLanguageTap); viewport=\(viewportFrame); " +
+            choices.joined(separator: "; ")
     }
 
     private func openPanel(in app: XCUIApplication, title: String) {
+        openPanel(in: app, titles: [title])
+    }
+
+    private func openPanel(in app: XCUIApplication, titles: [String]) {
         let trigger = app.buttons["safety-help-trigger"]
-        assertLabel(title, on: trigger, timeout: 15)
-        scrollTo(in: app) { trigger.isHittable }
+        guard waitForOneOfLabels(titles, on: trigger, timeout: 15) ||
+            (trigger.exists && titles.contains(trigger.label)) else {
+            XCTFail("Expected one of the supported Safety Help trigger titles: \(titles)")
+            return
+        }
+        scrollTo(in: app) { isWithinViewport(trigger, in: app) && trigger.isHittable }
+        XCTAssertTrue(isWithinViewport(trigger, in: app), "The Safety Help trigger must be fully visible")
         XCTAssertTrue(trigger.isHittable, "The Safety Help trigger must be reachable")
         let heading = app.staticTexts["safety-help-panel-heading"]
-        trigger.tap()
-        if waitForLabel(title, on: heading, timeout: 4) { return }
-        // A scroll or a busy simulator can consume a tap. Only retry while
-        // the same trigger is reachable and the panel is still closed.
-        if !heading.exists, trigger.exists, trigger.isHittable, trigger.label == title {
-            XCTContext.runActivity(named: "Retry the unchanged Safety Help trigger") { _ in
+        let center = trigger.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.tap()
+        if waitForOneOfLabels(titles, on: heading, timeout: 4) { return }
+        // Only retry while the panel is still closed and the same trigger
+        // remains reachable with an allowed title (locale restore may finish).
+        if !heading.exists, isWithinViewport(trigger, in: app), trigger.isHittable,
+           titles.contains(trigger.label) {
+            XCTContext.runActivity(named: "Retry the unchanged Safety Help trigger at its native hit point") { _ in
+                // Repeating the frame center can miss the same reachable button
+                // after relaunch. Let XCTest choose the button's hit point.
                 trigger.tap()
             }
         }
-        assertLabel(title, on: heading)
+        guard !waitForOneOfLabels(titles, on: heading, timeout: 10) else { return }
+        let observed = heading.exists ? heading.label : "missing element"
+        XCTAssertTrue(titles.contains(observed), "Expected Safety Help heading in \(titles), got \(observed)")
     }
 
     private func closePanel(in app: XCUIApplication, backLabel: String, title: String) {
         let back = app.buttons["safety-help-back"]
-        scrollTo(in: app) { back.isHittable }
+        let trigger = app.buttons["safety-help-trigger"]
+        let heading = app.staticTexts["safety-help-panel-heading"]
+        scrollTo(in: app) { isWithinViewport(back, in: app) && back.isHittable }
+        XCTAssertTrue(isWithinViewport(back, in: app), "The Safety Help Back control must be fully visible")
         XCTAssertTrue(back.isHittable, "The Safety Help Back control must be reachable")
         XCTAssertEqual(back.label, backLabel)
-        back.tap()
-        assertLabel(title, on: app.buttons["safety-help-trigger"])
+        let center = back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.tap()
+        if !waitForLabel(title, on: trigger, timeout: 4),
+           !trigger.exists, heading.exists, heading.label == title,
+           isWithinViewport(back, in: app), back.isHittable, back.label == backLabel {
+            XCTContext.runActivity(named: "Retry the unchanged Safety Help Back control at its native hit point") { _ in
+                back.tap()
+            }
+        }
+        assertLabel(title, on: trigger)
         XCTAssertFalse(app.staticTexts["safety-help-language-heading"].exists)
     }
 
@@ -85,11 +154,10 @@ final class SafetyHelpUITests: XCTestCase {
             ("en", "English", "Urgent safety help", "Guidance language", "Back")
         ]
         var previousTitle = "Urgent safety help"
-        let language = app.staticTexts["safety-help-language-heading"]
         for locale in localeChecks {
             openPanel(in: app, title: previousTitle)
             selectLanguage(in: app, id: locale.id, label: locale.choice, expectedHeading: locale.heading)
-            assertLabel(locale.heading, on: language)
+            assertLanguageHeading(locale.heading, in: app)
             closePanel(in: app, backLabel: locale.back, title: locale.title)
             if locale.id == "gu" {
                 app.terminate()
@@ -109,15 +177,23 @@ final class SafetyHelpUITests: XCTestCase {
         let previous = heading.exists ? heading.label : nil
         let identifier = "safety-help-language-\(id)"
         let choice = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
-        scrollTo(in: app) { choice.isHittable }
+        scrollTo(in: app) { isWithinViewport(choice, in: app) && choice.isHittable }
+        XCTAssertTrue(isWithinViewport(choice, in: app), "The exact \(id) control must be fully visible")
         XCTAssertTrue(choice.isHittable, "The exact \(id) control must be reachable")
         XCTAssertEqual(choice.identifier, identifier)
         XCTAssertEqual(choice.label, label)
-        choice.tap()
+        // XCTest exposes the React Native radio control as Other. Tap the
+        // center of the verified control instead of its inferred hit point.
+        let center = choice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        lastLanguageTap = "\(id):center,frame=\(choice.frame),selected=\(choice.isSelected)"
+        center.tap()
         if !waitForLabel(expectedHeading, on: heading, timeout: 4),
            let previous, heading.exists, heading.label == previous,
-           choice.exists, choice.isHittable, choice.identifier == identifier, choice.label == label {
-            XCTContext.runActivity(named: "Retry the unchanged \(id) language selection") { _ in
+           isWithinViewport(choice, in: app), choice.isHittable,
+           choice.identifier == identifier, choice.label == label {
+            XCTContext.runActivity(named: "Retry the unchanged \(id) language selection at its native hit point") { _ in
+                // A second tap at the same frame center can miss the same radio.
+                self.lastLanguageTap = "\(id):native,frame=\(choice.frame),selected=\(choice.isSelected)"
                 choice.tap()
             }
         }
@@ -136,10 +212,10 @@ final class SafetyHelpUITests: XCTestCase {
         }
     }
 
-    private func isWithinViewport(_ label: XCUIElement, in app: XCUIApplication) -> Bool {
+    private func isWithinViewport(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
         let scrollView = app.scrollViews.firstMatch
-        guard scrollView.exists, label.exists else { return false }
-        let frame = label.frame
+        guard scrollView.exists, element.exists else { return false }
+        let frame = element.frame
         return !frame.isEmpty && scrollView.frame.contains(frame)
     }
 
@@ -158,27 +234,16 @@ final class SafetyHelpUITests: XCTestCase {
             XCTFail("The Safety Help trigger must be reachable at maximum text size")
             return
         }
-        let supportedTitle = NSPredicate(
-            format: "exists == true AND (label == %@ OR label == %@)", englishTitle, hindiTitle
-        )
-        let initialTitle = XCTNSPredicateExpectation(predicate: supportedTitle, object: trigger)
-        guard XCTWaiter.wait(for: [initialTitle], timeout: 15) == .completed else {
-            XCTFail("Expected the English or Hindi Safety Help trigger before opening")
-            return
-        }
-        trigger.tap()
+        // Keep both supported titles valid through the actual panel open.
+        // A late locale restoration can change the label after the first read.
+        openPanel(in: app, titles: [englishTitle, hindiTitle])
         let heading = app.staticTexts["safety-help-panel-heading"]
-        let openHeading = XCTNSPredicateExpectation(predicate: supportedTitle, object: heading)
-        guard XCTWaiter.wait(for: [openHeading], timeout: 10) == .completed else {
-            XCTFail("Expected the English or Hindi Safety Help panel after opening")
-            return
-        }
         if heading.label != hindiTitle { selectHindi(in: app) }
 
         let language = app.staticTexts["safety-help-language-heading"]
         scrollTo(in: app) { isWithinViewport(language, in: app) }
         XCTAssertTrue(isWithinViewport(language, in: app), "The Hindi language label must fit in the scroll viewport")
-        assertLabel("जानकारी की भाषा", on: language)
+        assertLanguageHeading("जानकारी की भाषा", in: app)
         closePanel(in: app, backLabel: "वापस", title: hindiTitle)
         scrollTo(in: app) { trigger.isHittable }
         XCTAssertTrue(trigger.isHittable)

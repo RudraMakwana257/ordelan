@@ -40,15 +40,16 @@ test("a verified acceptance uses the receipt timestamp and a localized label", (
   }
 });
 
-test("resumed jobs preserve the same localized service and IST visit window", () => {
+test("resumed jobs preserve both IST dates and years across New Year", () => {
   const visit = {
-    startAt: "2030-01-02T18:20:00Z",
-    endAt: "2030-01-02T18:50:00Z",
+    startAt: "2029-12-31T18:20:00Z",
+    endAt: "2029-12-31T18:50:00Z",
   };
   for (const locale of Object.keys(offerCopy)) {
     const tag = locale.endsWith("-Latn") ? "en-IN" : locale + "-IN";
     const expected = new Intl.DateTimeFormat(tag, {
       timeZone: "Asia/Kolkata",
+      year: "numeric",
       month: "short",
       day: "numeric",
       hour: "numeric",
@@ -64,12 +65,13 @@ test("resumed jobs preserve the same localized service and IST visit window", ()
     assert.notEqual(details.start, details.end);
     assert.equal(details.start, formatTestVisitTime(visit.startAt, locale));
     assert.equal(details.end, formatTestVisitTime(visit.endAt, locale));
-    const formatted = [visit.startAt, visit.endAt].map(
+    const years = [visit.startAt, visit.endAt].map(
       (time) =>
         expected
           .formatToParts(new Date(time))
-          .find(({ type }) => type === "day").value,
+          .find(({ type }) => type === "year").value,
     );
-    assert.notEqual(formatted[0], formatted[1], "IST date must cross midnight");
+    const number = new Intl.NumberFormat(tag, { useGrouping: false });
+    assert.deepEqual(years, [number.format(2029), number.format(2030)]);
   }
 });
