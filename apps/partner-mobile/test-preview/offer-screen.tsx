@@ -188,7 +188,11 @@ export function OfferScreen({
     ) : null;
 
   return (
-    <ScrollView style={styles.surface} contentContainerStyle={styles.screen}>
+    <ScrollView
+      style={styles.surface}
+      contentContainerStyle={styles.screen}
+      contentInsetAdjustmentBehavior="automatic"
+    >
       <View style={styles.header}>
         <View style={styles.brandLockup}>
           <VisualIcon name="brand" size={32} />

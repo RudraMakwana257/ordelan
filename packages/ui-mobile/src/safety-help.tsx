@@ -107,9 +107,11 @@ export function SafetyHelp({
           pendingFocus.current = "heading";
           setIsOpen(true);
         }}
-        style={styles.button}
+        style={[styles.button, styles.trigger]}
       >
-        <Text style={styles.buttonText}>{t("title")}</Text>
+        <Text style={[styles.buttonText, styles.triggerText]}>
+          {t("title")}
+        </Text>
       </Pressable>
     );
   }
@@ -234,6 +236,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: radius.small,
   },
+  // Give the closed trigger a stable full-row hit area independent of the
+  // restored locale and text scale, matching the panel width.
+  trigger: { alignSelf: "center", width: "100%", maxWidth: 480 },
+  triggerText: { textAlign: "center" },
   buttonText: { color: color.accent, fontSize: type.body, fontWeight: "600" },
   emergencyButton: { backgroundColor: color.accent, borderColor: color.accent },
   pendingEmergencyButton: { opacity: 0.7 },

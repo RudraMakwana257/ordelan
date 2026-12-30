@@ -21,12 +21,16 @@ import {
   Image,
   Pressable,
   ScrollView,
-  SafeAreaView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
 import type { HostInstance } from "react-native";
+import {
+  SafeAreaProvider,
+  SafeAreaView,
+  initialWindowMetrics,
+} from "react-native-safe-area-context";
 import hingePhoto from "../assets/hinge-preview.jpg";
 import {
   getCatalogueTranslation,
@@ -47,11 +51,19 @@ const numberLocale: Record<CatalogueLocale, string> = {
   "gu-Latn": "en-IN",
 };
 
-export function CataloguePreview({
-  bookingConnection,
-}: {
+type CataloguePreviewProps = {
   bookingConnection?: IsolatedBookingConnection;
-}) {
+};
+
+export function CataloguePreview(props: CataloguePreviewProps) {
+  return (
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+      <CataloguePreviewContent {...props} />
+    </SafeAreaProvider>
+  );
+}
+
+function CataloguePreviewContent({ bookingConnection }: CataloguePreviewProps) {
   const [locale, setLocale] = useState<CatalogueLocale>("en");
   const [localePreference] = useState(() =>
     createCatalogueLocalePreference(AsyncStorage, (operation) =>
@@ -127,11 +139,17 @@ export function CataloguePreview({
     </Text>
   );
 
+  const showDock = __DEV__ && !!bookingConnection;
   return (
-    <View style={styles.shell}>
+    <SafeAreaView
+      style={styles.shell}
+      edges={
+        showDock ? ["top", "left", "right"] : ["top", "left", "right", "bottom"]
+      }
+    >
       <ScrollView
         ref={scroll}
-        contentInsetAdjustmentBehavior="automatic"
+        contentInsetAdjustmentBehavior="never"
         contentContainerStyle={[
           styles.content,
           bookingDetail && styles.bookingDetailContent,
@@ -366,7 +384,7 @@ export function CataloguePreview({
         <SafetyHelp storage={AsyncStorage} />
       </ScrollView>
       {__DEV__ && bookingConnection ? (
-        <SafeAreaView style={styles.dock}>
+        <SafeAreaView style={styles.dock} edges={["bottom"]}>
           <View accessibilityRole="tablist" style={styles.dockRow}>
             <Pressable
               accessibilityRole="tab"
@@ -415,7 +433,7 @@ export function CataloguePreview({
           </View>
         </SafeAreaView>
       ) : null}
-    </View>
+    </SafeAreaView>
   );
 }
 

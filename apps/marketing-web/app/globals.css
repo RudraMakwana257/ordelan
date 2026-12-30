@@ -5,6 +5,9 @@
   z-index: 1;
   inset-block-start: var(--space-sm);
   inset-inline-start: var(--space-sm);
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-target);
   padding: var(--space-xs) var(--space-sm);
   background: var(--glass-strong);
   color: var(--ink);
@@ -201,4 +204,11 @@ footer p {
 
 .fallback p {
   color: var(--muted);
+}
+
+.fallback a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-target);
+  padding-block: var(--space-xs);
 }

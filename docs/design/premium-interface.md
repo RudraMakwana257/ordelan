@@ -21,8 +21,9 @@ unavailable commercial features:
 Design system: deep ink and cobalt, light neutral canvas, subtle cool ambient
 lighting, white surfaces, fine dividers, and amber/green reserved for true
 warning/success state. Shared tokens enforce the 8-point grid, the
-32/24/16/12 type hierarchy, at least 48 logical units for actions, and text
-contrast. Glass is restrained to supporting surfaces. Browser blur falls back
+32/24/16/12 type hierarchy, at least 48 logical units for buttons, and text
+contrast. Individually check link target sizes; the shared button minimum does
+not automatically apply to links. Glass is restrained to supporting surfaces. Browser blur falls back
 to opaque surfaces and respects reduced transparency and contrast preferences.
 Native uses static gradients, translucent surfaces and inexpensive shadows
 instead of live per-card blur.
@@ -38,8 +39,9 @@ instead of live per-card blur.
   progress; separate hierarchy from consumer discovery.
 - Founder/private queue and public holding page: scan-friendly information
   and honest access statuses. Admin remains unavailable in the local build.
-- Safety Help retains the established compact, non-elevated geometry and
-  original event handlers because mobile accessibility comes first.
+- Safety Help retains compact, non-elevated language controls and the
+  original event handlers. Its full-row trigger and top-anchored stock screen
+  keep the hit area steady across language restoration and panel expansion.
 
 Visual assets: the editorial carpentry scene was generated for Ordelan,
 not a photo of an actual registered partner. The existing hinge close-up is

@@ -28,15 +28,16 @@ const styles = StyleSheet.create({
   background: {
     backgroundColor: color.canvas,
   },
-  // Keep Safety Help a direct child of the established centered scroll
-  // layout so opening, selecting a language, and closing do not relocate
-  // nested/elevated controls unpredictably.
+  // Anchor the holding screen and Safety Help near the top. Opening the
+  // panel must not recenter the preceding controls or move their origin as
+  // the panel grows, including after restoring the language on launch.
   screen: {
     flexGrow: 1,
     alignItems: "center",
-    justifyContent: "center",
+    justifyContent: "flex-start",
     gap: space.sm,
     padding: space.md,
+    paddingTop: space.section,
   },
   role: {
     fontSize: type.body,
