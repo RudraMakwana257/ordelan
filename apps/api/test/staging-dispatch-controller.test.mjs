@@ -84,6 +84,26 @@ test("the execution overlay rejects progress for a different booking", async () 
   });
 });
 
+test("the execution overlay cannot regress the booking version or change status at the same version", async () => {
+  const customerId = randomUUID();
+  const receipt = { id: randomUUID(), version: 2, status: "REQUESTED" };
+  for (const version of [1, 2]) {
+    const projection = new IsolatedBookingExecutionRead(
+      { read: async () => receipt },
+      {
+        readCustomer: async () => ({
+          bookingId: receipt.id,
+          version,
+          status: "ASSIGNED",
+        }),
+      },
+    );
+    await assert.rejects(projection.read(customerId, receipt.id), {
+      code: "SERVICE_UNAVAILABLE",
+    });
+  }
+});
+
 test("isolated dispatch HTTP passes only verified actors to the dispatch port", async (t) => {
   const base = "https://dispatch-fixture.invalid";
   const { publicKey, privateKey } = await generateKeyPair("ES256");
