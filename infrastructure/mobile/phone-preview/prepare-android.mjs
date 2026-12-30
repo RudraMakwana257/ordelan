@@ -109,8 +109,8 @@ if (role === "customer") {
   );
   source = replaceOnce(
     source,
-    "read: () => AsyncStorage.getItem(sessionKey),\n      consume: () => AsyncStorage.removeItem(sessionKey),",
-    'read: () => readPhoneSession("customer"),\n      consume: async () => {}, // Native handoff already consumed the private input.',
+    "read: () => AsyncStorage.getItem(sessionKey),\n    consume: () => AsyncStorage.removeItem(sessionKey),",
+    'read: () => readPhoneSession("customer"),\n    consume: async () => {}, // Native handoff already consumed the private input.',
   );
   // The physical synthetic fixture must never open a real emergency dialer.
   edit(
