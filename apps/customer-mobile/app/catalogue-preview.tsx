@@ -1,3 +1,16 @@
+import {
+  ambient,
+  color,
+  glass,
+  motion,
+  primaryControl,
+  primaryText,
+  radius,
+  secondaryControl,
+  space,
+  touchTarget,
+  type,
+} from "@ordelan/ui-mobile/design-tokens";
 import { SafetyHelp } from "@ordelan/ui-mobile";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -24,18 +37,6 @@ import type { CatalogueLocale } from "@ordelan/ui-mobile/catalogue-copy";
 import { createCatalogueLocalePreference } from "./catalogue-locale-preference";
 import { IsolatedBookingPreview } from "./isolated-booking-preview";
 import type { IsolatedBookingConnection } from "./isolated-booking-preview";
-
-const colors = {
-  canvas: "#faf6ee",
-  white: "#fffdf7",
-  ink: "#152d22",
-  soft: "#46594c",
-  action: "#174631",
-  border: "#cad5c8",
-  tint: "#e8eee2",
-  label: "#644313",
-  notice: "#f7e8c6",
-} as const;
 
 const numberLocale: Record<CatalogueLocale, string> = {
   en: "en-IN",
@@ -142,7 +143,7 @@ export function CataloguePreview({
           accessibilityRole="button"
           accessibilityLanguage={locale}
           onPress={() => navigate(false)}
-          style={styles.back}
+          style={({ pressed }) => [styles.back, pressed && styles.pressed]}
         >
           <Text style={styles.link}>{t("back")}</Text>
         </Pressable>
@@ -183,9 +184,10 @@ export function CataloguePreview({
                     setLocale(id);
                     void localePreference.save(id);
                   }}
-                  style={[
+                  style={({ pressed }) => [
                     styles.localeButton,
                     id === locale && styles.selected,
+                    pressed && styles.pressed,
                   ]}
                 >
                   <Text style={styles.link}>{label}</Text>
@@ -288,49 +290,52 @@ export function CataloguePreview({
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.canvas },
+  screen: {
+    flex: 1,
+    backgroundColor: color.canvas,
+    experimental_backgroundImage: ambient,
+  },
   content: {
     alignSelf: "center",
     width: "100%",
-    maxWidth: 520,
-    paddingHorizontal: 20,
-    paddingTop: 28,
-    paddingBottom: 36,
-    gap: 18,
+    maxWidth: 560,
+    paddingHorizontal: space.sm,
+    paddingTop: space.md,
+    paddingBottom: space.xl,
+    gap: space.sm,
   },
-  bookingDetailContent: { gap: 10, paddingTop: 12 },
-  bookingDetailHeading: { fontSize: 28 },
+  bookingDetailContent: { gap: space.xs, paddingTop: space.sm },
+  bookingDetailHeading: { fontSize: type.heading },
   header: {
     flexDirection: "row",
     alignItems: "center",
     flexWrap: "wrap",
-    gap: 10,
+    gap: space.xs,
   },
-  brand: { color: colors.ink, fontSize: 26, fontWeight: "800", flexGrow: 1 },
+  brand: {
+    color: color.ink,
+    fontSize: type.section,
+    fontWeight: "800",
+    flexGrow: 1,
+  },
   badge: {
-    color: colors.ink,
-    backgroundColor: colors.tint,
+    color: color.accentDark,
+    backgroundColor: color.tint,
     fontWeight: "700",
-    fontSize: 12,
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 8,
+    fontSize: type.caption,
+    paddingVertical: space.micro,
+    paddingHorizontal: space.xs,
+    borderRadius: radius.small,
     flexShrink: 1,
   },
-  localePanel: { gap: 8 },
+  localePanel: { gap: space.xs },
   languageToggle: {
-    minHeight: 48,
+    ...secondaryControl,
     flexDirection: "row",
     flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    backgroundColor: colors.white,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.border,
+    gap: space.xs,
   },
   languageLabel: { flexShrink: 1 },
   languageValue: {
@@ -338,69 +343,47 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     flexWrap: "wrap",
     alignItems: "center",
-    gap: 8,
+    gap: space.xs,
   },
-  languageIndicator: { color: colors.action, fontSize: 18, fontWeight: "700" },
-  options: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  localeButton: {
-    minHeight: 48,
-    justifyContent: "center",
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.border,
+  languageIndicator: {
+    color: color.accent,
+    fontSize: type.body,
+    fontWeight: "700",
   },
-  selected: { backgroundColor: colors.tint, borderColor: colors.action },
-  back: { minHeight: 48, justifyContent: "center" },
-  link: { color: colors.action, fontWeight: "700", fontSize: 14 },
-  heading: { color: colors.ink, fontSize: 34, fontWeight: "800" },
-  card: {
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 18,
-    overflow: "hidden",
+  options: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
+  localeButton: { ...secondaryControl, borderRadius: radius.small },
+  selected: { backgroundColor: color.tint, borderColor: color.accent },
+  back: { minHeight: touchTarget, justifyContent: "center" },
+  link: { color: color.accent, fontWeight: "700", fontSize: type.body },
+  heading: { color: color.ink, fontSize: type.heading, fontWeight: "800" },
+  card: { ...glass },
+  photo: {
+    width: "100%",
+    height: undefined,
+    aspectRatio: 1.62,
+    borderTopLeftRadius: radius.card,
+    borderTopRightRadius: radius.card,
   },
-  photo: { width: "100%", height: undefined, aspectRatio: 1.62 },
-  cardContent: { padding: 16, gap: 9 },
-  service: { color: colors.ink, fontWeight: "700", fontSize: 20 },
-  caption: { color: colors.soft, fontSize: 14, fontWeight: "600" },
+  cardContent: { padding: space.sm, gap: space.xs },
+  service: { color: color.ink, fontWeight: "700", fontSize: type.section },
+  caption: { color: color.muted, fontSize: type.caption, fontWeight: "600" },
   priceLine: {
     flexDirection: "row",
     flexWrap: "wrap",
     alignItems: "baseline",
-    gap: 10,
+    gap: space.xs,
   },
-  price: { color: colors.ink, fontSize: 29, fontWeight: "800" },
-  description: { color: colors.soft, fontSize: 16 },
-  primary: {
-    backgroundColor: colors.action,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 12,
-    minHeight: 48,
-    marginTop: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-  resume: {
-    backgroundColor: colors.tint,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: 12,
-    justifyContent: "center",
-    minHeight: 48,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-  },
-  pressed: { opacity: 0.85 },
-  primaryLabel: { color: colors.white, fontWeight: "700", fontSize: 16 },
+  price: { color: color.ink, fontSize: type.heading, fontWeight: "800" },
+  description: { color: color.muted, fontSize: type.body },
+  primary: { ...primaryControl, marginTop: space.xs },
+  resume: { ...secondaryControl, backgroundColor: color.tint },
+  pressed: { opacity: motion.pressedOpacity },
+  primaryLabel: primaryText,
   notice: {
-    color: colors.label,
-    backgroundColor: colors.notice,
-    borderRadius: 10,
-    padding: 12,
-    fontSize: 15,
+    color: color.warning,
+    backgroundColor: color.warningSurface,
+    borderRadius: radius.control,
+    padding: space.sm,
+    fontSize: type.body,
   },
 });

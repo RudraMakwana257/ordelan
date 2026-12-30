@@ -1,3 +1,15 @@
+import {
+  ambient,
+  color,
+  glass,
+  motion,
+  primaryControl,
+  primaryText,
+  radius,
+  secondaryControl,
+  space,
+  type,
+} from "@ordelan/ui-mobile/design-tokens";
 import { useEffect, useRef, useState } from "react";
 import { SafetyHelp } from "@ordelan/ui-mobile";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -282,7 +294,7 @@ export function OfferScreen({
           accessibilityRole="button"
           accessibilityLanguage={locale}
           testID={canAccept ? "partner-test-accept" : "partner-test-refresh"}
-          style={styles.primary}
+          style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
           onPress={() => {
             if (canAccept) void flow.current?.submit(state);
             else void flow.current?.refresh();
@@ -305,7 +317,11 @@ export function OfferScreen({
         {languages.map(({ id, label }) => (
           <Pressable
             key={id}
-            style={styles.language}
+            style={({ pressed }) => [
+              styles.language,
+              locale === id && styles.selectedLanguage,
+              pressed && styles.pressed,
+            ]}
             accessibilityRole="button"
             accessibilityState={{ selected: locale === id }}
             accessibilityLanguage={id}
@@ -331,88 +347,87 @@ const testNotice = {
     "Matra test. Koi sachi visit, payment ke sarnamu nathi. Screen bandh karya pachi pahelanu acceptance pachu joi shakata nathi.",
 } as const;
 const styles = StyleSheet.create({
-  surface: { flex: 1, backgroundColor: "#faf8f1" },
+  surface: {
+    flex: 1,
+    backgroundColor: color.canvas,
+    experimental_backgroundImage: ambient,
+  },
   screen: {
     width: "100%",
-    maxWidth: 500,
+    maxWidth: 560,
     alignSelf: "center",
-    gap: 18,
-    padding: 22,
-    paddingTop: 56,
-    paddingBottom: 48,
+    gap: space.sm,
+    padding: space.sm,
+    paddingTop: space.xxl,
+    paddingBottom: space.xxl,
   },
   header: {
     flexDirection: "row",
     flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 8,
-    paddingBottom: 12,
+    gap: space.xs,
+    paddingBottom: space.xs,
     borderBottomWidth: 1,
-    borderColor: "#d5ddd4",
+    borderColor: color.border,
   },
-  brand: { color: "#163328", fontWeight: "700", fontSize: 18 },
+  brand: { color: color.ink, fontWeight: "800", fontSize: type.section },
   badge: {
-    color: "#244435",
-    backgroundColor: "#e2e9db",
-    borderRadius: 14,
+    color: color.accentDark,
+    backgroundColor: color.tint,
+    borderRadius: radius.small,
     overflow: "hidden",
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: space.xs,
+    paddingVertical: space.micro,
     fontWeight: "700",
-    fontSize: 12,
+    fontSize: type.caption,
   },
-  label: { color: "#244435", fontWeight: "700", fontSize: 13 },
+  label: { color: color.accentDark, fontWeight: "700", fontSize: type.caption },
   title: {
-    color: "#163328",
-    fontSize: 29,
+    color: color.ink,
+    fontSize: type.heading,
+    fontWeight: "800",
+    marginVertical: space.micro,
+  },
+  subtle: { color: color.muted, fontSize: type.body, flexShrink: 1 },
+  card: glass,
+  cardHero: {
+    backgroundColor: color.accentDark,
+    padding: space.sm,
+    gap: space.micro,
+    borderTopLeftRadius: radius.card,
+    borderTopRightRadius: radius.card,
+  },
+  cardLabel: {
+    color: color.heroLabel,
     fontWeight: "700",
-    marginVertical: 4,
+    fontSize: type.caption,
   },
-  subtle: { color: "#495c51", fontSize: 15, flexShrink: 1 },
-  card: {
-    backgroundColor: "#fffdf8",
-    borderWidth: 1,
-    borderColor: "#d5ddd4",
-    borderRadius: 18,
-    overflow: "hidden",
+  cardTitle: {
+    color: color.onAccent,
+    fontWeight: "700",
+    fontSize: type.section,
   },
-  cardHero: { backgroundColor: "#183d30", padding: 16, gap: 4 },
-  cardLabel: { color: "#dce9d6", fontWeight: "700", fontSize: 12 },
-  cardTitle: { color: "#fffdf4", fontWeight: "700", fontSize: 20 },
-  details: { padding: 16, gap: 4 },
-  detail: { color: "#163328", fontWeight: "600", fontSize: 15 },
-  divider: { borderBottomWidth: 1, borderColor: "#d5ddd4", marginVertical: 4 },
+  details: { padding: space.sm, gap: space.xs },
+  detail: { color: color.ink, fontWeight: "600", fontSize: type.body },
+  divider: {
+    borderBottomWidth: 1,
+    borderColor: color.border,
+    marginVertical: space.micro,
+  },
   notice: {
-    padding: 13,
-    borderRadius: 12,
-    color: "#4d3913",
-    backgroundColor: "#f4e7cc",
-    fontSize: 15,
+    padding: space.sm,
+    borderRadius: radius.control,
+    color: color.warning,
+    backgroundColor: color.warningSurface,
+    fontSize: type.body,
     overflow: "hidden",
   },
-  success: { color: "#17462b", backgroundColor: "#deecdf" },
-  primary: {
-    minHeight: 48,
-    backgroundColor: "#184132",
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 12,
-  },
-  primaryText: {
-    color: "#fff",
-    fontSize: 17,
-    fontWeight: "700",
-    textAlign: "center",
-  },
-  languages: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  language: {
-    borderWidth: 1,
-    borderRadius: 10,
-    borderColor: "#b7c8bd",
-    minHeight: 48,
-    padding: 10,
-    justifyContent: "center",
-  },
+  success: { color: color.success, backgroundColor: color.successSurface },
+  primary: primaryControl,
+  primaryText,
+  pressed: { opacity: motion.pressedOpacity },
+  languages: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
+  language: { ...secondaryControl, borderRadius: radius.small },
+  selectedLanguage: { backgroundColor: color.tint, borderColor: color.accent },
 });

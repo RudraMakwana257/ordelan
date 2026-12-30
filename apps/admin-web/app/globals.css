@@ -1,0 +1,17 @@
+@import "../../../packages/ui-mobile/src/premium.css";
+
+body {
+  display: grid;
+  place-items: center;
+  padding: var(--space-sm);
+}
+
+main {
+  width: min(100%, 32rem);
+  padding: var(--space-lg);
+}
+
+main p {
+  margin-bottom: 0;
+  color: var(--muted);
+}

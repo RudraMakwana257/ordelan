@@ -17,7 +17,10 @@ export default function PublicPage() {
           <p className="lede">{pilotPublicContent.summary}</p>
         </section>
 
-        <section className="statusPanel" aria-labelledby="status-heading">
+        <section
+          className="statusPanel glass-surface"
+          aria-labelledby="status-heading"
+        >
           <div>
             <p className="sectionLabel">Current status</p>
             <h2 id="status-heading">Clear information before access</h2>

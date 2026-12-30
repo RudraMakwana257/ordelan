@@ -1,3 +1,11 @@
+import {
+  color,
+  glass,
+  motion,
+  secondaryControl,
+  space,
+  type,
+} from "./design-tokens";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
@@ -106,7 +114,7 @@ export function SafetyHelp({
           pendingFocus.current = "heading";
           setIsOpen(true);
         }}
-        style={styles.button}
+        style={({ pressed }) => [styles.button, pressed && styles.pressed]}
       >
         <Text style={styles.buttonText}>{t("title")}</Text>
       </Pressable>
@@ -138,10 +146,11 @@ export function SafetyHelp({
           accessibilityState={{ busy: openingDialer, disabled: openingDialer }}
           disabled={openingDialer}
           onPress={() => void dialer.open()}
-          style={[
+          style={({ pressed }) => [
             styles.button,
             styles.emergencyButton,
             openingDialer && styles.pendingEmergencyButton,
+            pressed && styles.pressed,
           ]}
         >
           <Text style={styles.emergencyButtonText}>
@@ -180,7 +189,11 @@ export function SafetyHelp({
             accessibilityRole="radio"
             accessibilityState={{ checked: id === locale }}
             onPress={() => void localePreference.select(storage, id)}
-            style={[styles.button, id === locale && styles.selectedLanguage]}
+            style={({ pressed }) => [
+              styles.button,
+              id === locale && styles.selectedLanguage,
+              pressed && styles.pressed,
+            ]}
           >
             <Text style={styles.buttonText}>{label}</Text>
           </Pressable>
@@ -201,7 +214,7 @@ export function SafetyHelp({
         accessibilityLanguage={locale}
         accessibilityRole="button"
         onPress={closePanel}
-        style={styles.button}
+        style={({ pressed }) => [styles.button, pressed && styles.pressed]}
       >
         <Text style={styles.buttonText}>{t("back")}</Text>
       </Pressable>
@@ -211,34 +224,33 @@ export function SafetyHelp({
 
 const styles = StyleSheet.create({
   panel: {
+    ...glass,
     width: "100%",
     maxWidth: 480,
-    padding: 16,
-    gap: 12,
-    backgroundColor: "#fff2d7",
-    borderRadius: 12,
+    padding: space.sm,
+    gap: space.sm,
+    backgroundColor: color.warningSurface,
   },
-  heading: { color: "#202923", fontSize: 24, fontWeight: "700" },
-  body: { color: "#202923", fontSize: 16 },
+  heading: { color: color.ink, fontSize: type.section, fontWeight: "700" },
+  body: { color: color.ink, fontSize: type.body },
   button: {
+    ...secondaryControl,
     alignSelf: "flex-start",
-    justifyContent: "center",
-    minHeight: 48,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    backgroundColor: "#fffefa",
-    borderColor: "#52655a",
-    borderWidth: 1,
-    borderRadius: 8,
+    borderColor: color.muted,
   },
-  buttonText: { color: "#184d3d", fontSize: 16, fontWeight: "600" },
-  emergencyButton: { backgroundColor: "#184d3d", borderColor: "#184d3d" },
+  buttonText: { color: color.accent, fontSize: type.body, fontWeight: "600" },
+  emergencyButton: { backgroundColor: color.accent, borderColor: color.accent },
   pendingEmergencyButton: { opacity: 0.7 },
-  emergencyButtonText: { color: "#fffefa", fontSize: 16, fontWeight: "700" },
-  languages: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  pressed: { opacity: motion.pressedOpacity },
+  emergencyButtonText: {
+    color: color.onAccent,
+    fontSize: type.body,
+    fontWeight: "700",
+  },
+  languages: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
   selectedLanguage: {
-    backgroundColor: "#e5f0e8",
-    borderColor: "#184d3d",
+    backgroundColor: color.tint,
+    borderColor: color.accent,
     borderWidth: 2,
   },
 });
