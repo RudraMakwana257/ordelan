@@ -1,9 +1,14 @@
 # Sourced only by the disposable runner. Never signal a PID that isn't
 # an active child job of this shell.
 fixture_host_active() {
-  local active
-  active=$(jobs -pr; jobs -ps)
-  grep -Fxq -- "$1" <<< "$active"
+  local snapshot
+  # A stopped child can resume between separate running and stopped lists.
+  snapshot=$(LC_ALL=C jobs -l)
+  awk -v pid="$1" '
+    $1 ~ /^\[[0-9]+\][+-]?$/ && $2 == pid &&
+      ($3 == "Running" || $3 == "Stopped") { active = 1 }
+    END { exit !active }
+  ' <<< "$snapshot"
 }
 
 stop_fixture_host() {
