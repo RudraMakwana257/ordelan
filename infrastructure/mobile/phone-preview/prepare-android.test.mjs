@@ -17,7 +17,7 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 
-test("Android preparation promptly rejects a CA pipe without modifying the checkout", async () => {
+async function assertRejectedCa(prepare, stderr) {
   const root = await mkdtemp(join(tmpdir(), "ordelan-android-ca-"));
   try {
     const preview = join(root, "infrastructure/mobile/phone-preview");
@@ -32,7 +32,7 @@ test("Android preparation promptly rejects a CA pipe without modifying the check
     await writeFile(join(app, "app.json"), config);
     await writeFile(join(app, "package.json"), manifest);
     const ca = join(root, "ca.pem");
-    await run("mkfifo", ["-m", "600", ca]);
+    await prepare(ca);
 
     await assert.rejects(
       run(
@@ -42,11 +42,32 @@ test("Android preparation promptly rejects a CA pipe without modifying the check
           timeout: 2_000,
         },
       ),
-      { code: 1, killed: false, stderr: /Expected a regular public CA file/ },
+      { code: 1, killed: false, stderr },
     );
     assert.equal(await readFile(join(app, "app.json"), "utf8"), config);
     assert.equal(await readFile(join(app, "package.json"), "utf8"), manifest);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+}
+
+test("Android preparation promptly rejects a CA pipe without modifying the checkout", async () => {
+  await assertRejectedCa(
+    (ca) => run("mkfifo", ["-m", "600", ca]),
+    /Expected a regular public CA file/,
+  );
+});
+
+test("Android preparation rejects an oversized CA file without modifying the checkout", async () => {
+  await assertRejectedCa(
+    (ca) => writeFile(ca, "a".repeat(64 * 1024 + 1)),
+    /Public CA file exceeds 64 KiB/,
+  );
+});
+
+test("a CA file at the read limit still reaches PEM validation", async () => {
+  await assertRejectedCa(
+    (ca) => writeFile(ca, "a".repeat(64 * 1024)),
+    /Expected one public PEM certificate/,
+  );
 });
