@@ -1,11 +1,4 @@
-import {
-  color,
-  glass,
-  motion,
-  secondaryControl,
-  space,
-  type,
-} from "./design-tokens";
+import { color, radius, space, touchTarget, type } from "./design-tokens";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
@@ -114,7 +107,7 @@ export function SafetyHelp({
           pendingFocus.current = "heading";
           setIsOpen(true);
         }}
-        style={({ pressed }) => [styles.button, pressed && styles.pressed]}
+        style={styles.button}
       >
         <Text style={styles.buttonText}>{t("title")}</Text>
       </Pressable>
@@ -146,11 +139,10 @@ export function SafetyHelp({
           accessibilityState={{ busy: openingDialer, disabled: openingDialer }}
           disabled={openingDialer}
           onPress={() => void dialer.open()}
-          style={({ pressed }) => [
+          style={[
             styles.button,
             styles.emergencyButton,
             openingDialer && styles.pendingEmergencyButton,
-            pressed && styles.pressed,
           ]}
         >
           <Text style={styles.emergencyButtonText}>
@@ -189,11 +181,7 @@ export function SafetyHelp({
             accessibilityRole="radio"
             accessibilityState={{ checked: id === locale }}
             onPress={() => void localePreference.select(storage, id)}
-            style={({ pressed }) => [
-              styles.button,
-              id === locale && styles.selectedLanguage,
-              pressed && styles.pressed,
-            ]}
+            style={[styles.button, id === locale && styles.selectedLanguage]}
           >
             <Text style={styles.buttonText}>{label}</Text>
           </Pressable>
@@ -214,7 +202,7 @@ export function SafetyHelp({
         accessibilityLanguage={locale}
         accessibilityRole="button"
         onPress={closePanel}
-        style={({ pressed }) => [styles.button, pressed && styles.pressed]}
+        style={styles.button}
       >
         <Text style={styles.buttonText}>{t("back")}</Text>
       </Pressable>
@@ -224,24 +212,31 @@ export function SafetyHelp({
 
 const styles = StyleSheet.create({
   panel: {
-    ...glass,
+    // Safety guidance is a distinct, opaque alert surface. Preserve the
+    // established compact geometry and avoid elevated touch targets here.
     width: "100%",
     maxWidth: 480,
     padding: space.sm,
-    gap: space.sm,
+    gap: space.xs + space.micro,
     backgroundColor: color.warningSurface,
+    borderRadius: space.xs + space.micro,
   },
   heading: { color: color.ink, fontSize: type.section, fontWeight: "700" },
   body: { color: color.ink, fontSize: type.body },
   button: {
-    ...secondaryControl,
     alignSelf: "flex-start",
+    justifyContent: "center",
+    minHeight: touchTarget,
+    paddingHorizontal: space.xs + space.micro,
+    paddingVertical: space.xs,
+    backgroundColor: color.glassStrong,
     borderColor: color.muted,
+    borderWidth: 1,
+    borderRadius: radius.small,
   },
   buttonText: { color: color.accent, fontSize: type.body, fontWeight: "600" },
   emergencyButton: { backgroundColor: color.accent, borderColor: color.accent },
   pendingEmergencyButton: { opacity: 0.7 },
-  pressed: { opacity: motion.pressedOpacity },
   emergencyButtonText: {
     color: color.onAccent,
     fontSize: type.body,

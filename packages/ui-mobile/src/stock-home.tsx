@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
-import { ambient, color, glass, space, type } from "./design-tokens";
+import { ScrollView, StyleSheet, Text } from "react-native";
+import { ambient, color, space, type } from "./design-tokens";
 
 // Stock entry stays a truthful holding screen. No test-only or live booking
 // feature is imported by this shared presentation component.
@@ -14,20 +14,12 @@ export function StockHome({
   children: ReactNode;
 }) {
   return (
-    <ScrollView
-      style={styles.background}
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={styles.screen}
-    >
-      <View style={styles.content}>
-        <View style={styles.intro}>
-          <Text style={styles.role}>{role}</Text>
-          <Text accessibilityRole="header" style={styles.heading}>
-            {title}
-          </Text>
-        </View>
-        {children}
-      </View>
+    <ScrollView style={styles.background} contentContainerStyle={styles.screen}>
+      <Text accessibilityRole="header" style={styles.heading}>
+        {title}
+      </Text>
+      <Text style={styles.role}>{role}</Text>
+      {children}
     </ScrollView>
   );
 }
@@ -37,31 +29,25 @@ const styles = StyleSheet.create({
     backgroundColor: color.canvas,
     experimental_backgroundImage: ambient,
   },
+  // Keep Safety Help a direct child of the established centered scroll
+  // layout so opening, selecting a language, and closing do not relocate
+  // nested/elevated controls unpredictably.
   screen: {
     flexGrow: 1,
-    paddingHorizontal: space.sm,
-    paddingTop: space.xxl,
-    paddingBottom: space.xl,
-  },
-  content: {
-    width: "100%",
-    maxWidth: 480,
-    alignSelf: "center",
-    gap: space.md,
-  },
-  intro: {
-    ...glass,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: space.sm,
     padding: space.md,
-    gap: space.xs,
   },
   role: {
-    fontSize: type.caption,
-    color: color.accent,
+    fontSize: type.body,
+    color: color.muted,
     fontWeight: "700",
   },
   heading: {
     color: color.ink,
     fontSize: type.heading,
     fontWeight: "800",
+    textAlign: "center",
   },
 });
