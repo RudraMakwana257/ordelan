@@ -10,6 +10,46 @@ import { startApiProcess } from "./start-api-process.mjs";
 
 const entry = fileURLToPath(new URL("../dist/main.js", import.meta.url));
 
+test("a health OpenAPI bootstrap failure reaches the caller without exiting", () => {
+  // Run separately because Nest's default bootstrap handling exits the process.
+  const result = spawnSync(process.execPath, ["--input-type=module"], {
+    cwd: fileURLToPath(new URL(".", import.meta.url)),
+    encoding: "utf8",
+    timeout: 10_000,
+    input: `
+      import assert from "node:assert/strict";
+      import console from "node:console";
+      import { AppModule } from "../dist/app.js";
+      import { createOpenApiDocument } from "../dist/openapi.js";
+
+      const failure = new Error("Synthetic health documentation bootstrap failure");
+      const providers = Reflect.getMetadata("providers", AppModule);
+      Reflect.defineMetadata("providers", [
+        ...providers,
+        { provide: "synthetic-failed-provider", useFactory() { throw failure; } },
+      ], AppModule);
+
+      try {
+        await assert.rejects(createOpenApiDocument(), (error) => error === failure);
+      } finally {
+        Reflect.defineMetadata("providers", providers, AppModule);
+      }
+
+      const document = await createOpenApiDocument();
+      assert.deepEqual(Object.keys(document.paths).sort(), ["/health/live", "/health/ready"]);
+      console.info("Health OpenAPI generation recovered");
+    `,
+  });
+
+  assert.ifError(result.error);
+  assert.equal(
+    result.status,
+    0,
+    result.stderr || "OpenAPI subprocess exited early",
+  );
+  assert.match(result.stdout, /Health OpenAPI generation recovered/);
+});
+
 test(
   "two local API processes can listen on separate ephemeral loopback ports",
   { timeout: 15_000 },
