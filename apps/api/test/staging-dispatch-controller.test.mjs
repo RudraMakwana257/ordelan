@@ -61,6 +61,29 @@ test("the optional execution overlay preserves receipts for other booking owners
   assert.deepEqual(executionReads, [[fixtureReceipt.id, scope]]);
 });
 
+test("the execution overlay rejects progress for a different booking", async () => {
+  const scope = {
+    customerId: randomUUID(),
+    partnerId: randomUUID(),
+    slotId: randomUUID(),
+  };
+  const receipt = { id: randomUUID(), version: 1, status: "REQUESTED" };
+  const projection = new IsolatedBookingExecutionRead(
+    { read: async () => receipt },
+    new IsolatedStagingExecution(
+      {
+        async read() {
+          return { bookingId: randomUUID(), version: 2, status: "ASSIGNED" };
+        },
+      },
+      scope,
+    ),
+  );
+  await assert.rejects(projection.read(scope.customerId, receipt.id), {
+    code: "SERVICE_UNAVAILABLE",
+  });
+});
+
 test("isolated dispatch HTTP passes only verified actors to the dispatch port", async (t) => {
   const base = "https://dispatch-fixture.invalid";
   const { publicKey, privateKey } = await generateKeyPair("ES256");

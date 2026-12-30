@@ -1,5 +1,6 @@
 """Prepare app-private storage only inside a disposable Ordelan simulator."""
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -38,17 +39,26 @@ def provision(fixture_path: Path, container: Path, partner: bool = False) -> Non
               (PARTNER_TEST_BUNDLE if partner else BOOKING_TEST_BUNDLE) / PERSISTENCE_FOLDER)
     folder.mkdir(parents=True, exist_ok=True)
     manifest = folder / "manifest.json"
-    values = json.loads(manifest.read_text()) if manifest.exists() else {}
-    if not isinstance(values, dict):
-        raise ValueError("Existing test storage is not an AsyncStorage manifest")
-    values[PARTNER_SESSION_KEY if partner else SESSION_KEY] = seed
-    fd, pending = tempfile.mkstemp(dir=folder, prefix=".booking-fixture.")
-    try:
-        with os.fdopen(fd, "w") as output:
-            json.dump(values, output, separators=(",", ":"))
-        os.replace(pending, manifest)
-    finally:
-        Path(pending).unlink(missing_ok=True)
+    session_key = PARTNER_SESSION_KEY if partner else SESSION_KEY
+    # Lock a stable file since replacing the manifest changes its inode.
+    # The runner provisions before launch, so this lock coordinates provisioners.
+    with (folder / ".booking-fixture.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        values = json.loads(manifest.read_text()) if manifest.exists() else {}
+        if not isinstance(values, dict):
+            raise ValueError("Existing test storage is not an AsyncStorage manifest")
+        if session_key in values:
+            if values[session_key] != seed:
+                raise ValueError("Unconsumed test session belongs to another fixture")
+            return
+        values[session_key] = seed
+        fd, pending = tempfile.mkstemp(dir=folder, prefix=".booking-fixture.")
+        try:
+            with os.fdopen(fd, "w") as output:
+                json.dump(values, output, separators=(",", ":"))
+            os.replace(pending, manifest)
+        finally:
+            Path(pending).unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
