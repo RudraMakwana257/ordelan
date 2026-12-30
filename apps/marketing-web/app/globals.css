@@ -41,6 +41,21 @@ a:focus-visible {
   outline-offset: 4px;
 }
 
+.skipLink {
+  position: fixed;
+  z-index: 1;
+  inset-block-start: 0.75rem;
+  inset-inline-start: 1rem;
+  padding: 0.75rem 1rem;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.skipLink:not(:focus) {
+  clip-path: inset(50%);
+}
+
 .siteHeader,
 main,
 footer {
@@ -60,7 +75,6 @@ footer {
   font-size: 1.25rem;
   font-weight: 750;
   letter-spacing: -0.02em;
-  text-decoration: none;
 }
 
 .workingBrand,

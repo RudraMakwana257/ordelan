@@ -3,7 +3,16 @@ import { spawnSync } from "node:child_process";
 import console from "node:console";
 import process from "node:process";
 import { X509Certificate } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath, URL } from "node:url";
@@ -60,7 +69,19 @@ if (
 
 // Only accept one short-lived self-signed public CA certificate, not a key or
 // a trust bundle. The operator retains its private key outside the checkout.
-const pem = readFileSync(resolve(caPath), "utf8").trim();
+function readPublicCa(path) {
+  // A FIFO must not block before we can check the opened file type.
+  const file = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(file).isFile())
+      throw new Error("Expected a regular public CA file");
+    return readFileSync(file, "utf8").trim();
+  } finally {
+    closeSync(file);
+  }
+}
+
+const pem = readPublicCa(resolve(caPath));
 if (
   !/^-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----$/.test(
     pem,
@@ -109,8 +130,8 @@ if (role === "customer") {
   );
   source = replaceOnce(
     source,
-    "read: () => AsyncStorage.getItem(sessionKey),\n      consume: () => AsyncStorage.removeItem(sessionKey),",
-    'read: () => readPhoneSession("customer"),\n      consume: async () => {}, // Native handoff already consumed the private input.',
+    "read: () => AsyncStorage.getItem(sessionKey),\n    consume: () => AsyncStorage.removeItem(sessionKey),",
+    'read: () => readPhoneSession("customer"),\n    consume: async () => {}, // Native handoff already consumed the private input.',
   );
   // The physical synthetic fixture must never open a real emergency dialer.
   edit(
