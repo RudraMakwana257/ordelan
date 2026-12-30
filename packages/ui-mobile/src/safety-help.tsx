@@ -179,7 +179,9 @@ export function SafetyHelp({
             accessibilityLanguage={id}
             accessibilityLabel={
               Platform.OS === "ios"
-                ? `${getSafetyTranslation(id)("language")}: ${label}`
+                ? getSafetyTranslation(id)("languageOption", {
+                    languageName: label,
+                  })
                 : undefined
             }
             accessibilityRole="radio"
