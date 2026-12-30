@@ -7,6 +7,7 @@ import { AppModule } from "./app.js";
 export async function createOpenApiDocument() {
   const app = await NestFactory.create(AppModule, new FastifyAdapter(), {
     logger: false,
+    abortOnError: false,
   });
   try {
     await app.init();
