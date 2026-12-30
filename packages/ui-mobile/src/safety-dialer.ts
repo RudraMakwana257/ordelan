@@ -11,7 +11,12 @@ export function createSafetyDialer(
       if (active !== undefined) return;
       const attempt = Symbol();
       active = attempt;
-      report("opening");
+      try {
+        report("opening");
+      } catch (error) {
+        if (active === attempt) active = undefined;
+        throw error;
+      }
 
       let result: SafetyDialerState = "idle";
       try {

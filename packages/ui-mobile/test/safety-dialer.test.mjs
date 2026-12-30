@@ -2,6 +2,27 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createSafetyDialer } from "../src/safety-dialer.ts";
 
+test("a failed opening notification leaves the next dialer attempt available", async () => {
+  const failure = new Error("Synthetic opening notification failure");
+  const states = [];
+  let calls = 0;
+  const dialer = createSafetyDialer(
+    async () => {
+      calls++;
+    },
+    (state) => {
+      states.push(state);
+      if (states.length === 1) throw failure;
+    },
+  );
+
+  await assert.rejects(dialer.open(), (error) => error === failure);
+  assert.equal(calls, 0);
+  await dialer.open();
+  assert.equal(calls, 1);
+  assert.deepEqual(states, ["opening", "opening", "idle"]);
+});
+
 test("rapid taps request the native dialer once and a failure allows retry", async () => {
   const native = Promise.withResolvers();
   const calls = [];
