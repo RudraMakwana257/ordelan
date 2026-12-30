@@ -1,4 +1,4 @@
-import { StagingBookingPort } from "./staging-booking.port.js";
+import { BookingFailure, StagingBookingPort } from "./staging-booking.port.js";
 import type { BookingInput, QuoteInput } from "./staging-booking.port.js";
 import type { IsolatedStagingExecution } from "./isolated-staging-execution.js";
 
@@ -18,9 +18,10 @@ export class IsolatedBookingExecutionRead extends StagingBookingPort {
   }
   async read(customerId: string, bookingId: string) {
     const original = await this.booking.read(customerId, bookingId);
-    const job = await this.execution.readCustomer(customerId, bookingId);
-    return job
-      ? { ...original, status: job.status, version: job.version }
-      : original;
+    const job = await this.execution.readCustomer(customerId, original.id);
+    if (!job) return original;
+    if (job.bookingId !== original.id)
+      throw new BookingFailure("SERVICE_UNAVAILABLE");
+    return { ...original, status: job.status, version: job.version };
   }
 }
