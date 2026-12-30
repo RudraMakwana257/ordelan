@@ -34,8 +34,11 @@ footer {
 }
 
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
   font-size: var(--type-section);
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: -0.025em;
 }
 
@@ -46,7 +49,6 @@ footer {
   font-size: var(--type-caption);
   font-weight: 750;
   letter-spacing: 0.05em;
-  text-transform: uppercase;
 }
 
 .workingBrand {
@@ -63,7 +65,22 @@ main {
 }
 
 .hero {
-  max-width: 48rem;
+  display: grid;
+  gap: var(--space-md);
+  align-items: center;
+}
+
+.heroCopy {
+  max-width: 42rem;
+}
+
+.heroImage {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 16rem;
+  object-fit: cover;
+  border-radius: var(--radius-card);
 }
 
 .hero h1 {
@@ -152,6 +169,15 @@ footer p {
   main {
     gap: var(--space-section);
     padding-block: var(--space-section);
+  }
+
+  .hero {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr);
+    gap: var(--space-lg);
+  }
+
+  .heroImage {
+    max-height: 20rem;
   }
 
   .statusPanel {

@@ -13,42 +13,42 @@
   --type-section: 1.5rem;
   --type-body: 1rem;
   --type-caption: 0.75rem;
-  --canvas: #f5f4ec;
-  --ink: #172d24;
-  --muted: #46594e;
-  --accent: #174b37;
-  --accent-dark: #123b2c;
+  --canvas: #f3f6fa;
+  --ink: #17283d;
+  --muted: #46586f;
+  --accent: #204cb5;
+  --accent-dark: #183d91;
   --on-accent: #ffffff;
-  --border: #bfcfc4;
-  --glass: rgba(255, 255, 250, 0.88);
-  --glass-strong: #fffdf7;
-  --inset: rgba(223, 235, 224, 0.72);
-  --tint: #e0ece2;
-  --warning: #634313;
-  --warning-surface: #faecd0;
-  --success: #17472d;
-  --success-surface: #dfede1;
-  --track: #d1ddd3;
-  --reached: #73977c;
-  --highlight: #f8ebce;
-  --hero-label: #e1eee3;
+  --border: #cbd6e4;
+  --glass: rgba(255, 255, 255, 0.94);
+  --glass-strong: #ffffff;
+  --inset: rgba(230, 237, 252, 0.75);
+  --tint: #e7efff;
+  --warning: #754715;
+  --warning-surface: #fff1db;
+  --success: #1c5b43;
+  --success-surface: #e4f3eb;
+  --track: #d7e1ee;
+  --reached: #7293d8;
+  --highlight: #edf3ff;
+  --hero-label: #e6edff;
   --focus: #8a4b08;
   --radius-small: 0.5rem;
-  --radius-control: 1rem;
-  --radius-card: 1.5rem;
+  --radius-control: 0.75rem;
+  --radius-card: 1rem;
   --touch-target: 3rem;
-  --shadow: 0 8px 32px rgba(23, 45, 36, 0.09);
+  --shadow: 0 4px 16px rgba(23, 40, 61, 0.06);
   --duration: 160ms;
   --ambient:
     radial-gradient(
       ellipse at top right,
-      rgba(181, 210, 188, 0.55),
-      transparent 64%
+      rgba(205, 220, 255, 0.3),
+      transparent 48%
     ),
     radial-gradient(
       ellipse at top left,
-      rgba(248, 235, 206, 0.8),
-      transparent 64%
+      rgba(255, 255, 255, 0.8),
+      transparent 56%
     );
   font-family:
     ui-sans-serif,
@@ -71,8 +71,6 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
-  background-image: var(--ambient);
-  background-repeat: no-repeat;
   font-size: var(--type-body);
   line-height: 1.6;
 }
@@ -118,7 +116,7 @@ button {
 
 button:not(:disabled):hover {
   background: var(--accent-dark);
-  box-shadow: 0 4px 16px rgba(23, 75, 55, 0.18);
+  box-shadow: 0 4px 16px rgba(32, 76, 181, 0.14);
 }
 
 button:disabled {

@@ -19,32 +19,32 @@ export const type = {
 } as const;
 
 export const color = {
-  canvas: "#f5f4ec",
-  ink: "#172d24",
-  muted: "#46594e",
-  accent: "#174b37",
-  accentDark: "#123b2c",
+  canvas: "#f3f6fa",
+  ink: "#17283d",
+  muted: "#46586f",
+  accent: "#204cb5",
+  accentDark: "#183d91",
   onAccent: "#ffffff",
-  border: "#bfcfc4",
-  glass: "rgba(255, 255, 250, 0.88)",
-  glassStrong: "#fffdf7",
-  inset: "rgba(223, 235, 224, 0.72)",
-  tint: "#e0ece2",
-  warning: "#634313",
-  warningSurface: "#faecd0",
-  success: "#17472d",
-  successSurface: "#dfede1",
-  track: "#d1ddd3",
-  reached: "#73977c",
-  highlight: "#f8ebce",
-  heroLabel: "#e1eee3",
+  border: "#cbd6e4",
+  glass: "rgba(255, 255, 255, 0.94)",
+  glassStrong: "#ffffff",
+  inset: "rgba(230, 237, 252, 0.75)",
+  tint: "#e7efff",
+  warning: "#754715",
+  warningSurface: "#fff1db",
+  success: "#1c5b43",
+  successSurface: "#e4f3eb",
+  track: "#d7e1ee",
+  reached: "#7293d8",
+  highlight: "#edf3ff",
+  heroLabel: "#e6edff",
   focus: "#8a4b08",
 } as const;
 
 export const radius = {
   small: 8,
-  control: 16,
-  card: 24,
+  control: 12,
+  card: 16,
 } as const;
 
 export const motion = { pressedOpacity: 0.84, duration: 160 } as const;
@@ -54,14 +54,14 @@ export const touchTarget = 48;
 // Native gradients use the renderer's static background, rather than a blur
 // view on every card, to keep scrolling and text rendering inexpensive.
 export const ambient =
-  "radial-gradient(ellipse at top right, rgba(181, 210, 188, 0.55), transparent 64%), radial-gradient(ellipse at top left, rgba(248, 235, 206, 0.8), transparent 64%)";
+  "radial-gradient(ellipse at top right, rgba(205, 220, 255, 0.3), transparent 48%), radial-gradient(ellipse at top left, rgba(255, 255, 255, 0.8), transparent 56%)";
 
 export const shadow = {
   shadowColor: color.ink,
-  shadowOpacity: 0.08,
-  shadowRadius: space.sm,
-  shadowOffset: { width: 0, height: space.xs },
-  elevation: 2,
+  shadowOpacity: 0.055,
+  shadowRadius: space.xs,
+  shadowOffset: { width: 0, height: space.micro },
+  elevation: 1,
 } as const;
 
 export const glass = {

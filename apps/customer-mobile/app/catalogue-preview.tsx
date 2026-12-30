@@ -3,8 +3,6 @@ import {
   color,
   glass,
   motion,
-  primaryControl,
-  primaryText,
   radius,
   secondaryControl,
   space,
@@ -12,6 +10,8 @@ import {
   type,
 } from "@ordelan/ui-mobile/design-tokens";
 import { SafetyHelp } from "@ordelan/ui-mobile";
+import { VisualIcon } from "@ordelan/ui-mobile/visual-icon";
+import carpentryIllustration from "../assets/carpentry-illustration.jpg";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ComponentRef } from "react";
@@ -21,6 +21,7 @@ import {
   Image,
   Pressable,
   ScrollView,
+  SafeAreaView,
   StyleSheet,
   Text,
   View,
@@ -106,201 +107,363 @@ export function CataloguePreview({
     setDetail(next);
   }
 
-  return (
-    <ScrollView
-      ref={scroll}
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={[
-        styles.content,
-        bookingDetail && styles.bookingDetailContent,
-      ]}
-      style={styles.screen}
+  const pageHeading = (
+    <Text
+      key={detail ? "detail" : "catalogue"}
+      ref={heading}
+      testID={detail ? "catalogue-service-heading" : "catalogue-heading"}
+      accessible
+      accessibilityRole="header"
+      accessibilityLanguage={locale}
+      onLayout={() => {
+        if (!moveFocus.current || !heading.current) return;
+        moveFocus.current = false;
+        scroll.current?.scrollTo({ y: 0, animated: false });
+        AccessibilityInfo.sendAccessibilityEvent(heading.current, "focus");
+      }}
+      style={[styles.heading, bookingDetail && styles.bookingDetailHeading]}
     >
-      <View style={styles.header}>
-        <Text style={styles.brand}>Ordelan</Text>
-        <Text accessibilityLanguage={locale} style={styles.badge}>
-          {t("preview")}
-        </Text>
-      </View>
-      {!detail &&
-        __DEV__ &&
-        bookingConnection &&
-        resumeScope === bookingConnection.scope && (
-          <Pressable
-            testID="catalogue-resume-request"
-            accessibilityRole="button"
-            accessibilityLabel={t("resumeTestRequest")}
-            accessibilityLanguage={locale}
-            onPress={() => navigate(true)}
-            style={({ pressed }) => [styles.resume, pressed && styles.pressed]}
-          >
-            <Text style={styles.link}>{t("resumeTestRequest")}</Text>
-          </Pressable>
-        )}
-      {detail ? (
-        <Pressable
-          testID="catalogue-back"
-          accessibilityRole="button"
-          accessibilityLanguage={locale}
-          onPress={() => navigate(false)}
-          style={({ pressed }) => [styles.back, pressed && styles.pressed]}
-        >
-          <Text style={styles.link}>{t("back")}</Text>
-        </Pressable>
-      ) : (
-        <View style={styles.localePanel}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${t("language")}: ${currentLanguage}`}
-            accessibilityLanguage={locale}
-            accessibilityState={{ expanded: showLanguages }}
-            onPress={() => setShowLanguages((expanded) => !expanded)}
-            style={({ pressed }) => [
-              styles.languageToggle,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={[styles.caption, styles.languageLabel]}>
-              {t("language")}
-            </Text>
-            <View style={styles.languageValue}>
-              <Text style={[styles.link, styles.languageLabel]}>
-                {currentLanguage}
-              </Text>
-              <Text style={styles.languageIndicator}>
-                {showLanguages ? "−" : "+"}
-              </Text>
-            </View>
-          </Pressable>
-          {showLanguages && (
-            <View style={styles.options}>
-              {languages.map(({ id, label }) => (
-                <Pressable
-                  key={id}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: id === locale }}
-                  accessibilityLanguage={id}
-                  onPress={() => {
-                    setLocale(id);
-                    void localePreference.save(id);
-                  }}
-                  style={({ pressed }) => [
-                    styles.localeButton,
-                    id === locale && styles.selected,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Text style={styles.link}>{label}</Text>
-                </Pressable>
-              ))}
-            </View>
-          )}
-        </View>
-      )}
-      <Text
-        key={detail ? "detail" : "catalogue"}
-        ref={heading}
-        testID={detail ? "catalogue-service-heading" : "catalogue-heading"}
-        accessible
-        accessibilityRole="header"
-        accessibilityLanguage={locale}
-        onLayout={() => {
-          if (!moveFocus.current || !heading.current) return;
-          moveFocus.current = false;
-          scroll.current?.scrollTo({ y: 0, animated: false });
-          AccessibilityInfo.sendAccessibilityEvent(heading.current, "focus");
-        }}
-        style={[styles.heading, bookingDetail && styles.bookingDetailHeading]}
+      {detail ? t("service") : t("heading")}
+    </Text>
+  );
+
+  return (
+    <View style={styles.shell}>
+      <ScrollView
+        ref={scroll}
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={[
+          styles.content,
+          bookingDetail && styles.bookingDetailContent,
+        ]}
+        style={styles.screen}
       >
-        {detail ? t("service") : t("heading")}
-      </Text>
-      <View style={styles.card}>
-        {!bookingDetail && (
-          <Image accessible={false} source={hingePhoto} style={styles.photo} />
-        )}
-        <View style={styles.cardContent}>
-          {!detail && (
-            <Text accessibilityLanguage={locale} style={styles.service}>
-              {t("service")}
-            </Text>
-          )}
-          {!bookingDetail && (
-            <Text accessibilityLanguage={locale} style={styles.caption}>
-              {t("estimate")}
-            </Text>
-          )}
-          <View style={styles.priceLine}>
-            {!bookingDetail && (
-              <Text accessibilityLanguage={locale} style={styles.price}>
-                {price}
-              </Text>
-            )}
-            <Text accessibilityLanguage={locale} style={styles.description}>
-              {t("duration")}
-            </Text>
+        <View style={styles.header}>
+          <View style={styles.brandLockup}>
+            <VisualIcon name="brand" size={32} />
+            <Text style={styles.brand}>Ordelan</Text>
           </View>
-          {detail ? (
-            <>
-              <Text
-                accessibilityRole="header"
-                accessibilityLanguage={locale}
-                style={styles.service}
-              >
-                {t("included")}
-              </Text>
-              <Text accessibilityLanguage={locale} style={styles.description}>
-                {t("scope")}
-              </Text>
-              <Text accessibilityLanguage={locale} style={styles.description}>
-                {t("parts")}
-              </Text>
-            </>
-          ) : (
+          <Text accessibilityLanguage={locale} style={styles.badge}>
+            {t("preview")}
+          </Text>
+        </View>
+        {!detail &&
+          __DEV__ &&
+          bookingConnection &&
+          resumeScope === bookingConnection.scope && (
             <Pressable
-              testID="catalogue-view-service"
+              testID="catalogue-resume-request"
               accessibilityRole="button"
+              accessibilityLabel={t("resumeTestRequest")}
               accessibilityLanguage={locale}
               onPress={() => navigate(true)}
               style={({ pressed }) => [
-                styles.primary,
+                styles.resume,
                 pressed && styles.pressed,
               ]}
             >
-              <Text style={styles.primaryLabel}>{t("view")}</Text>
+              <VisualIcon name="receipt" />
+              <Text style={styles.link}>{t("resumeTestRequest")}</Text>
+              <VisualIcon name="arrow" />
             </Pressable>
           )}
-        </View>
-      </View>
+        {detail ? (
+          <Pressable
+            testID="catalogue-back"
+            accessibilityRole="button"
+            accessibilityLanguage={locale}
+            onPress={() => navigate(false)}
+            style={({ pressed }) => [styles.back, pressed && styles.pressed]}
+          >
+            <VisualIcon name="back" />
+            <Text style={styles.link}>{t("back")}</Text>
+          </Pressable>
+        ) : (
+          <View style={styles.localePanel}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${t("language")}: ${currentLanguage}`}
+              accessibilityLanguage={locale}
+              accessibilityState={{ expanded: showLanguages }}
+              onPress={() => setShowLanguages((expanded) => !expanded)}
+              style={({ pressed }) => [
+                styles.languageToggle,
+                pressed && styles.pressed,
+              ]}
+            >
+              <View style={styles.languageValue}>
+                <VisualIcon name="globe" size={24} />
+                <Text style={[styles.caption, styles.languageLabel]}>
+                  {t("language")}
+                </Text>
+              </View>
+              <View style={styles.languageValue}>
+                <Text style={[styles.link, styles.languageLabel]}>
+                  {currentLanguage}
+                </Text>
+                <Text style={styles.languageIndicator}>
+                  {showLanguages ? "−" : "+"}
+                </Text>
+              </View>
+            </Pressable>
+            {showLanguages && (
+              <View style={styles.options}>
+                {languages.map(({ id, label }) => (
+                  <Pressable
+                    key={id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: id === locale }}
+                    accessibilityLanguage={id}
+                    onPress={() => {
+                      setLocale(id);
+                      void localePreference.save(id);
+                    }}
+                    style={({ pressed }) => [
+                      styles.localeButton,
+                      id === locale && styles.selected,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.link}>{label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
+        {detail ? (
+          <View>{pageHeading}</View>
+        ) : (
+          <View style={styles.discoveryHero}>
+            <View style={styles.heroCopy}>
+              {pageHeading}
+              <Text accessibilityLanguage={locale} style={styles.description}>
+                {t("browsePrompt")}
+              </Text>
+            </View>
+            <Image
+              accessible={false}
+              source={carpentryIllustration}
+              style={styles.heroArt}
+              resizeMode="cover"
+            />
+          </View>
+        )}
+        {detail ? (
+          <View style={styles.detailSurface}>
+            <View style={styles.summaryRow}>
+              {!bookingDetail ? (
+                <Image
+                  accessible={false}
+                  source={hingePhoto}
+                  style={styles.detailPhoto}
+                />
+              ) : (
+                <VisualIcon name="tools" size={32} />
+              )}
+              <View style={styles.summaryCopy}>
+                <View style={styles.inlineFacts}>
+                  <VisualIcon name="clock" />
+                  <Text accessibilityLanguage={locale} style={styles.duration}>
+                    {t("duration")}
+                  </Text>
+                </View>
+                {!bookingDetail && (
+                  <View style={styles.inlineFacts}>
+                    <Text style={styles.caption}>{t("estimate")}</Text>
+                    <Text style={styles.price}>{price}</Text>
+                  </View>
+                )}
+              </View>
+            </View>
+            <View style={styles.scopeSection}>
+              <Text
+                accessibilityRole="header"
+                accessibilityLanguage={locale}
+                style={styles.sectionHeading}
+              >
+                {t("included")}
+              </Text>
+              <View style={styles.scopeRow}>
+                <VisualIcon name="status" />
+                <Text accessibilityLanguage={locale} style={styles.scopeText}>
+                  {t("scope")}
+                </Text>
+              </View>
+              <View style={styles.scopeRow}>
+                <VisualIcon name="info" />
+                <Text accessibilityLanguage={locale} style={styles.scopeText}>
+                  {t("parts")}
+                </Text>
+              </View>
+            </View>
+          </View>
+        ) : (
+          <View style={styles.listSection}>
+            <Text
+              accessibilityRole="header"
+              accessibilityLanguage={locale}
+              style={styles.sectionHeading}
+            >
+              {t("servicesLabel")}
+            </Text>
+            <View style={styles.card}>
+              <View style={styles.serviceRow}>
+                <Image
+                  accessible={false}
+                  source={hingePhoto}
+                  style={styles.photo}
+                  resizeMode="cover"
+                />
+                <View style={styles.serviceCopy}>
+                  <Text accessibilityLanguage={locale} style={styles.service}>
+                    {t("service")}
+                  </Text>
+                  <View style={styles.inlineFacts}>
+                    <VisualIcon name="clock" size={16} />
+                    <Text accessibilityLanguage={locale} style={styles.caption}>
+                      {t("duration")}
+                    </Text>
+                  </View>
+                  <Text accessibilityLanguage={locale} style={styles.caption}>
+                    {t("estimate")}
+                  </Text>
+                  <Text accessibilityLanguage={locale} style={styles.price}>
+                    {price}
+                  </Text>
+                </View>
+              </View>
+              <Pressable
+                testID="catalogue-view-service"
+                accessibilityRole="button"
+                accessibilityLabel={t("view")}
+                accessibilityLanguage={locale}
+                onPress={() => navigate(true)}
+                style={({ pressed }) => [
+                  styles.serviceAction,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.link}>{t("view")}</Text>
+                <VisualIcon name="arrow" />
+              </Pressable>
+            </View>
+          </View>
+        )}
+        {__DEV__ && bookingConnection ? (
+          <IsolatedBookingPreview
+            key={bookingConnection.scope}
+            connection={bookingConnection}
+            locale={locale}
+            visible={detail}
+            onResumeAvailable={setResumeAvailable}
+          />
+        ) : (
+          <Text accessibilityLanguage={locale} style={styles.notice}>
+            {t("unavailable")}
+          </Text>
+        )}
+        <SafetyHelp storage={AsyncStorage} />
+      </ScrollView>
       {__DEV__ && bookingConnection ? (
-        <IsolatedBookingPreview
-          key={bookingConnection.scope}
-          connection={bookingConnection}
-          locale={locale}
-          visible={detail}
-          onResumeAvailable={setResumeAvailable}
-        />
-      ) : (
-        <Text accessibilityLanguage={locale} style={styles.notice}>
-          {t("unavailable")}
-        </Text>
-      )}
-      <SafetyHelp storage={AsyncStorage} />
-    </ScrollView>
+        <SafeAreaView style={styles.dock}>
+          <View accessibilityRole="tablist" style={styles.dockRow}>
+            <Pressable
+              accessibilityRole="tab"
+              accessibilityState={{ selected: !detail }}
+              accessibilityLabel={t("servicesTab")}
+              accessibilityLanguage={locale}
+              testID="catalogue-nav-services"
+              onPress={() => {
+                if (detail) navigate(false);
+              }}
+              style={({ pressed }) => [
+                styles.dockTab,
+                !detail && styles.dockSelected,
+                pressed && styles.pressed,
+              ]}
+            >
+              <VisualIcon name="tools" />
+              <Text
+                style={[styles.dockLabel, !detail && styles.dockActiveLabel]}
+              >
+                {t("servicesTab")}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="tab"
+              accessibilityState={{ selected: detail }}
+              accessibilityLabel={t("requestTab")}
+              accessibilityLanguage={locale}
+              testID="catalogue-nav-request"
+              onPress={() => {
+                if (!detail) navigate(true);
+              }}
+              style={({ pressed }) => [
+                styles.dockTab,
+                detail && styles.dockSelected,
+                pressed && styles.pressed,
+              ]}
+            >
+              <VisualIcon name="receipt" />
+              <Text
+                style={[styles.dockLabel, detail && styles.dockActiveLabel]}
+              >
+                {t("requestTab")}
+              </Text>
+            </Pressable>
+          </View>
+        </SafeAreaView>
+      ) : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  shell: { flex: 1, backgroundColor: color.canvas },
+  dock: {
+    backgroundColor: color.glassStrong,
+    borderTopColor: color.border,
+    borderTopWidth: 1,
+  },
+  dockRow: {
+    flexDirection: "row",
+    alignSelf: "center",
+    width: "100%",
+    maxWidth: 560,
+    gap: space.sm,
+    paddingHorizontal: space.sm,
+    paddingVertical: space.xs,
+  },
+  dockTab: {
+    flex: 1,
+    minHeight: touchTarget,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: space.micro,
+    padding: space.micro,
+    borderTopWidth: 2,
+    borderTopColor: "transparent",
+  },
+  dockSelected: { borderTopColor: color.accent },
+  dockLabel: {
+    color: color.muted,
+    fontSize: type.caption,
+    fontWeight: "600",
+    textAlign: "center",
+  },
+  dockActiveLabel: { color: color.accentDark, fontWeight: "700" },
+
   screen: {
     flex: 1,
     backgroundColor: color.canvas,
-    experimental_backgroundImage: ambient,
   },
   content: {
     alignSelf: "center",
     width: "100%",
     maxWidth: 560,
     paddingHorizontal: space.sm,
-    paddingTop: space.md,
+    paddingTop: space.sm,
     paddingBottom: space.xl,
     gap: space.sm,
   },
@@ -310,16 +473,26 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     flexWrap: "wrap",
+    justifyContent: "space-between",
     gap: space.xs,
+    paddingBottom: space.xs,
+    borderBottomColor: color.border,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  brandLockup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.xs,
+    flexShrink: 1,
   },
   brand: {
     color: color.ink,
     fontSize: type.section,
-    fontWeight: "800",
-    flexGrow: 1,
+    fontWeight: "700",
+    flexShrink: 1,
   },
   badge: {
-    color: color.accentDark,
+    color: color.muted,
     backgroundColor: color.tint,
     fontWeight: "700",
     fontSize: type.caption,
@@ -331,6 +504,11 @@ const styles = StyleSheet.create({
   localePanel: { gap: space.xs },
   languageToggle: {
     ...secondaryControl,
+    backgroundColor: "transparent",
+    borderWidth: 0,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderRadius: 0,
+    paddingHorizontal: space.micro,
     flexDirection: "row",
     flexWrap: "wrap",
     alignItems: "center",
@@ -353,32 +531,105 @@ const styles = StyleSheet.create({
   options: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
   localeButton: { ...secondaryControl, borderRadius: radius.small },
   selected: { backgroundColor: color.tint, borderColor: color.accent },
-  back: { minHeight: touchTarget, justifyContent: "center" },
-  link: { color: color.accent, fontWeight: "700", fontSize: type.body },
-  heading: { color: color.ink, fontSize: type.heading, fontWeight: "800" },
-  card: { ...glass },
-  photo: {
-    width: "100%",
-    height: undefined,
-    aspectRatio: 1.62,
-    borderTopLeftRadius: radius.card,
-    borderTopRightRadius: radius.card,
-  },
-  cardContent: { padding: space.sm, gap: space.xs },
-  service: { color: color.ink, fontWeight: "700", fontSize: type.section },
-  caption: { color: color.muted, fontSize: type.caption, fontWeight: "600" },
-  priceLine: {
+  back: {
+    minHeight: touchTarget,
     flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "baseline",
+    alignItems: "center",
     gap: space.xs,
   },
-  price: { color: color.ink, fontSize: type.heading, fontWeight: "800" },
+  link: {
+    color: color.accent,
+    fontWeight: "700",
+    fontSize: type.body,
+    flexShrink: 1,
+  },
+  heading: { color: color.ink, fontSize: type.heading, fontWeight: "700" },
+  discoveryHero: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: space.sm,
+    padding: space.sm,
+    borderRadius: radius.card,
+    backgroundColor: color.tint,
+    experimental_backgroundImage: ambient,
+  },
+  heroCopy: { flexBasis: 144, flexGrow: 1, gap: space.xs },
+  heroArt: {
+    width: 120,
+    height: 128,
+    borderRadius: radius.small,
+    flexShrink: 0,
+  },
+  listSection: { gap: space.xs },
+  sectionHeading: {
+    color: color.ink,
+    fontWeight: "700",
+    fontSize: type.section,
+  },
+  card: { ...glass },
+  serviceRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    padding: space.sm,
+    gap: space.sm,
+  },
+  photo: { width: 96, height: 104, borderRadius: radius.small, flexShrink: 0 },
+  serviceCopy: { flexBasis: 144, flexGrow: 1, gap: space.micro },
+  service: { color: color.ink, fontWeight: "700", fontSize: type.body },
+  caption: { color: color.muted, fontSize: type.caption, fontWeight: "600" },
+  inlineFacts: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: space.xs,
+  },
+  duration: { color: color.ink, fontSize: type.body, fontWeight: "600" },
+  price: { color: color.ink, fontSize: type.section, fontWeight: "700" },
   description: { color: color.muted, fontSize: type.body },
-  primary: { ...primaryControl, marginTop: space.xs },
-  resume: { ...secondaryControl, backgroundColor: color.tint },
+  serviceAction: {
+    minHeight: touchTarget,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderTopColor: color.border,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: space.xs,
+    paddingHorizontal: space.sm,
+    paddingVertical: space.xs,
+  },
+  detailSurface: {
+    backgroundColor: color.glassStrong,
+    borderColor: color.border,
+    borderWidth: 1,
+    borderRadius: radius.card,
+  },
+  summaryRow: {
+    paddingHorizontal: space.sm,
+    paddingVertical: space.xs,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: space.sm,
+    borderBottomColor: color.border,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  summaryCopy: { flexGrow: 1, flexBasis: 120, gap: space.micro },
+  detailPhoto: { width: 64, height: 64, borderRadius: radius.small },
+  scopeSection: { padding: space.sm, gap: space.xs },
+  scopeRow: { flexDirection: "row", alignItems: "flex-start", gap: space.xs },
+  scopeText: { flex: 1, color: color.muted, fontSize: type.body },
+  resume: {
+    ...secondaryControl,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: space.xs,
+    backgroundColor: color.tint,
+  },
   pressed: { opacity: motion.pressedOpacity },
-  primaryLabel: primaryText,
   notice: {
     color: color.warning,
     backgroundColor: color.warningSurface,

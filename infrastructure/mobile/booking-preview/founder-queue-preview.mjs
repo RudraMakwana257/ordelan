@@ -35,7 +35,7 @@ function render(rows, nonce, message, pending, queueUnavailable = false) {
     .map(
       (row) => `
       <article class="glass-surface">
-        <h2>Cabinet hinge repair</h2>
+        <div class="serviceTitle"><span class="serviceIcon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 32 32" fill="none"><path d="M20 4a7 7 0 0 0-8 9l-7 7a3 3 0 0 0 4 4l8-8a7 7 0 0 0 9-8l-4 4-4-4z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span><h2>Cabinet hinge repair</h2></div>
         <p>Booking reference <code>${html(row.bookingId)}</code></p>
         <dl>
           <div><dt>Visit starts</dt><dd>${html(time(row.startAt))}</dd></div>
@@ -73,6 +73,10 @@ function previewPage(title, content) {
   h2, p { margin-bottom: var(--space-sm); }
   .tag { display: inline-block; border-radius: var(--radius-small); padding: var(--space-micro) var(--space-xs); background: var(--tint); color: var(--accent-dark); font-weight: 700; font-size: var(--type-caption); }
   article { padding: var(--space-md); margin-block: var(--space-md); }
+  .serviceTitle { display: flex; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-sm); }
+  .serviceTitle h2 { margin: 0; }
+  .serviceIcon { display: grid; place-items: center; min-width: var(--space-xl); height: var(--space-xl); color: var(--accent); background: var(--tint); border-radius: var(--radius-small); }
+  form { display: flex; justify-content: flex-end; padding-top: var(--space-xs); border-top: 1px solid var(--border); }
   dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: var(--space-sm); padding-block: var(--space-sm); }
   dt { font-weight: 700; font-size: var(--type-caption); color: var(--muted); }
   dd { margin: 0; }

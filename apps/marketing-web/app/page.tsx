@@ -7,14 +7,26 @@ export default function PublicPage() {
         Skip to main content
       </a>
       <header className="siteHeader">
-        <span className="brand">{pilotPublicContent.brand}</span>
+        <span className="brand">
+          <img src="/ordelan-mark.svg" alt="" width="32" height="32" />
+          {pilotPublicContent.brand}
+        </span>
         <span className="workingBrand">Working brand</span>
       </header>
       <main id="main-content" tabIndex={-1}>
         <section className="hero" aria-labelledby="pilot-heading">
-          <p className="eyebrow">{pilotPublicContent.statusLabel}</p>
-          <h1 id="pilot-heading">{pilotPublicContent.heading}</h1>
-          <p className="lede">{pilotPublicContent.summary}</p>
+          <div className="heroCopy">
+            <p className="eyebrow">{pilotPublicContent.statusLabel}</p>
+            <h1 id="pilot-heading">{pilotPublicContent.heading}</h1>
+            <p className="lede">{pilotPublicContent.summary}</p>
+          </div>
+          <img
+            className="heroImage"
+            src="/repair-illustration.jpg"
+            alt=""
+            width="768"
+            height="512"
+          />
         </section>
 
         <section

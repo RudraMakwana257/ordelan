@@ -1,3 +1,5 @@
+import { VisualIcon } from "@ordelan/ui-mobile/visual-icon";
+import type { VisualIconName } from "@ordelan/ui-mobile/visual-icon";
 import {
   color,
   glass,
@@ -163,20 +165,27 @@ export function StagingBookingPanel({
   const detail = (
     label: string,
     value: string,
-    options: { selectable?: boolean; testID?: string } = {},
+    options: {
+      selectable?: boolean;
+      testID?: string;
+      icon?: VisualIconName;
+    } = {},
   ) => (
     <View style={styles.detail}>
-      <Text style={styles.detailLabel} accessibilityLanguage={locale}>
-        {label}
-      </Text>
-      <Text
-        style={styles.detailValue}
-        accessibilityLanguage={locale}
-        selectable={options.selectable ?? false}
-        testID={options.testID}
-      >
-        {value}
-      </Text>
+      <VisualIcon name={options.icon ?? "info"} />
+      <View style={styles.detailCopy}>
+        <Text style={styles.detailLabel} accessibilityLanguage={locale}>
+          {label}
+        </Text>
+        <Text
+          style={styles.detailValue}
+          accessibilityLanguage={locale}
+          selectable={options.selectable ?? false}
+          testID={options.testID}
+        >
+          {value}
+        </Text>
+      </View>
     </View>
   );
 
@@ -184,23 +193,47 @@ export function StagingBookingPanel({
     <View
       style={[styles.card, flow.phase === "confirmed" && styles.confirmedCard]}
     >
-      <Text
-        style={styles.heading}
-        accessibilityRole="header"
-        accessibilityLanguage={locale}
-      >
-        {title}
-      </Text>
-      <Text
-        accessibilityLiveRegion="polite"
-        accessibilityLanguage={locale}
+      <View style={styles.headingRow}>
+        <View style={styles.headingIcon}>
+          <VisualIcon
+            name={
+              flow.phase === "confirmed" && flow.booking.status === "COMPLETED"
+                ? "status"
+                : flow.phase === "requested" || flow.phase === "send-uncertain"
+                  ? "pending"
+                  : flow.phase === "review"
+                    ? "receipt"
+                    : "calendar"
+            }
+            size={32}
+          />
+        </View>
+        <Text
+          style={styles.heading}
+          accessibilityRole="header"
+          accessibilityLanguage={locale}
+        >
+          {title}
+        </Text>
+      </View>
+      <View
         style={[
           styles.notice,
           flow.phase === "confirmed" && styles.confirmedNotice,
         ]}
       >
-        {notice}
-      </Text>
+        <VisualIcon name={flow.phase === "confirmed" ? "info" : "pending"} />
+        <Text
+          accessibilityLiveRegion="polite"
+          accessibilityLanguage={locale}
+          style={[
+            styles.noticeText,
+            flow.phase === "confirmed" && styles.confirmedNoticeText,
+          ]}
+        >
+          {notice}
+        </Text>
+      </View>
       {stage ? (
         <View style={styles.progress}>
           <View style={styles.progressHeading}>
@@ -247,12 +280,14 @@ export function StagingBookingPanel({
                   visit.startAt,
                   visit.endAt,
                 ),
+                { icon: "calendar" },
               )}
-              {detail(t("totalPrice"), price)}
+              {detail(t("totalPrice"), price, { icon: "rupee" })}
               {flow.phase === "review" &&
                 detail(
                   t("validUntil"),
                   formatStagingVisitTime(formatLocale, flow.quote.expiresAt),
+                  { icon: "clock" },
                 )}
             </>
           )}
@@ -260,6 +295,7 @@ export function StagingBookingPanel({
             detail(t("bookingId"), bookingId, {
               selectable: true,
               testID: "isolated-booking-id",
+              icon: "receipt",
             })}
           {lastVerified &&
             lastVerified.status !== "REQUESTED" &&
@@ -296,21 +332,32 @@ export function StagingBookingPanel({
 const styles = StyleSheet.create({
   card: { ...glass, padding: space.sm, gap: space.sm },
   confirmedCard: { borderColor: color.reached },
-  heading: { color: color.ink, fontSize: type.section, fontWeight: "700" },
+  headingRow: { flexDirection: "row", alignItems: "flex-start", gap: space.sm },
+  headingIcon: {
+    backgroundColor: color.tint,
+    padding: space.xs,
+    borderRadius: radius.small,
+  },
+  heading: {
+    color: color.ink,
+    fontSize: type.section,
+    fontWeight: "700",
+    flex: 1,
+  },
   notice: {
-    color: color.warning,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: space.xs,
     backgroundColor: color.warningSurface,
-    borderRadius: radius.control,
-    padding: space.sm,
-    fontSize: type.body,
+    borderRadius: radius.small,
+    padding: space.xs,
   },
-  confirmedNotice: {
-    color: color.success,
-    backgroundColor: color.successSurface,
-  },
+  noticeText: { color: color.warning, fontSize: type.body, flex: 1 },
+  confirmedNotice: { backgroundColor: color.successSurface },
+  confirmedNoticeText: { color: color.success },
   progress: {
     padding: space.sm,
-    borderRadius: radius.control,
+    borderRadius: radius.small,
     backgroundColor: color.inset,
     gap: space.xs,
   },
@@ -339,11 +386,14 @@ const styles = StyleSheet.create({
   details: { gap: space.micro, paddingBottom: space.micro },
   timeNote: { color: color.muted, fontSize: type.caption },
   detail: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: space.xs,
     borderBottomColor: color.border,
     borderBottomWidth: StyleSheet.hairlineWidth,
     paddingVertical: space.xs,
-    gap: space.micro,
   },
+  detailCopy: { flex: 1, gap: space.micro },
   detailLabel: {
     color: color.muted,
     fontSize: type.caption,

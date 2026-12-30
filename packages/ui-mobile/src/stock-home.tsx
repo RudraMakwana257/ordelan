@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { ScrollView, StyleSheet, Text } from "react-native";
-import { ambient, color, space, type } from "./design-tokens";
+import { color, space, type } from "./design-tokens";
 
 // Stock entry stays a truthful holding screen. No test-only or live booking
 // feature is imported by this shared presentation component.
@@ -27,7 +27,6 @@ export function StockHome({
 const styles = StyleSheet.create({
   background: {
     backgroundColor: color.canvas,
-    experimental_backgroundImage: ambient,
   },
   // Keep Safety Help a direct child of the established centered scroll
   // layout so opening, selecting a language, and closing do not relocate

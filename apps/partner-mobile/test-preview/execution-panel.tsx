@@ -1,3 +1,4 @@
+import { VisualIcon } from "@ordelan/ui-mobile/visual-icon";
 import {
   color,
   glass,
@@ -60,13 +61,18 @@ export function ExecutionPartnerPanel({
   const t = getCatalogueTranslation(locale);
   return (
     <View style={styles.card}>
-      <Text
-        accessibilityRole="header"
-        accessibilityLanguage={locale}
-        style={styles.heading}
-      >
-        {copy.title}
-      </Text>
+      <View style={styles.headerRow}>
+        <View style={styles.headingIcon}>
+          <VisualIcon name="calendar" size={32} />
+        </View>
+        <Text
+          accessibilityRole="header"
+          accessibilityLanguage={locale}
+          style={styles.heading}
+        >
+          {copy.title}
+        </Text>
+      </View>
       <Text
         accessibilityLanguage={locale}
         accessibilityLiveRegion="polite"
@@ -113,13 +119,16 @@ export function ExecutionPartnerPanel({
           ) : null}
           {!expectedBookingId && visit ? (
             <View style={styles.visitDetails}>
-              <Text
-                accessibilityLanguage={locale}
-                style={styles.service}
-                testID="partner-test-execution-service"
-              >
-                {visit.service}
-              </Text>
+              <View style={styles.headerRow}>
+                <VisualIcon name="tools" size={32} />
+                <Text
+                  accessibilityLanguage={locale}
+                  style={styles.service}
+                  testID="partner-test-execution-service"
+                >
+                  {visit.service}
+                </Text>
+              </View>
               <Text accessibilityLanguage={locale} style={styles.note}>
                 {visit.visitLabel}
               </Text>
@@ -184,11 +193,22 @@ export function ExecutionPartnerPanel({
 }
 const styles = StyleSheet.create({
   card: { ...glass, padding: space.sm, gap: space.sm },
-  heading: { color: color.ink, fontSize: type.section, fontWeight: "700" },
+  headerRow: { flexDirection: "row", alignItems: "center", gap: space.sm },
+  headingIcon: {
+    backgroundColor: color.tint,
+    borderRadius: radius.small,
+    padding: space.xs,
+  },
+  heading: {
+    color: color.ink,
+    fontSize: type.section,
+    fontWeight: "700",
+    flex: 1,
+  },
   status: { color: color.ink, fontSize: type.body, fontWeight: "600" },
   progress: {
     padding: space.sm,
-    borderRadius: radius.control,
+    borderRadius: radius.small,
     backgroundColor: color.inset,
     gap: space.xs,
   },
@@ -213,7 +233,12 @@ const styles = StyleSheet.create({
     padding: space.sm,
     gap: space.xs,
   },
-  service: { color: color.ink, fontSize: type.section, fontWeight: "700" },
+  service: {
+    color: color.ink,
+    fontSize: type.body,
+    fontWeight: "700",
+    flex: 1,
+  },
   detail: { color: color.ink, fontSize: type.body, fontWeight: "600" },
   primary: primaryControl,
   button: primaryText,
