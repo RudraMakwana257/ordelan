@@ -53,9 +53,9 @@ async function readConnection(
   const { origin, bearer, scope, key } = payload;
   const shouldLoseFirstPostResponse =
     "loseFirstResponse" in payload && payload.loseFirstResponse === true;
-  let droppedRequestKey: string | undefined;
   let loseStatusForBooking: string | undefined;
   const lostKey = `ordelan:ci:lost-response:${encodeURIComponent(scope)}`;
+  const pendingReplay = "pending:";
 
   // Reserve a generation before display; re-injection preserves this counter.
   // The booking recovery record, not this allocator, owns any retry key.
@@ -101,8 +101,7 @@ async function readConnection(
       ) {
         const requestKey = new Headers(init?.headers).get("Idempotency-Key");
         if (requestKey) {
-          await AsyncStorage.setItem(lostKey, "1");
-          droppedRequestKey = requestKey;
+          await AsyncStorage.setItem(lostKey, pendingReplay + requestKey);
           reportReplay("response-dropped");
           throw new Error("Isolated fixture dropped the committed response");
         }
@@ -121,10 +120,13 @@ async function readConnection(
       ...api,
       async send(input, key) {
         const booking = await api.send(input, key);
-        // Exercise one status outage after replaying the response this process
-        // dropped. A fresh send or a later launch reads the status normally.
-        if (key === droppedRequestKey) {
-          droppedRequestKey = undefined;
+        // The simulator relaunches before replaying the dropped request.
+        if (
+          shouldLoseFirstPostResponse &&
+          (await AsyncStorage.getItem(lostKey)) === pendingReplay + key
+        ) {
+          // Keep the marker so a subsequent send cannot drop another response.
+          await AsyncStorage.setItem(lostKey, "1");
           loseStatusForBooking = booking.id;
         }
         return booking;
