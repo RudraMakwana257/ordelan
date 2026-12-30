@@ -12,6 +12,30 @@ const helper = fileURLToPath(
   new URL("./fixture-host-shutdown.sh", import.meta.url),
 );
 
+test("one job snapshot retains a resumed host and excludes completed jobs", async () => {
+  await run("bash", [
+    "-c",
+    `set -euo pipefail
+     source "$1"
+     jobs() {
+       case "$1" in
+         -pr|-ps) ;; # The host resumed between the separate queries.
+         -l)
+           printf '%s\\n' '[1]- 123 Running node fixture' '[2]  456 Stopped node fixture' '[3]+ 789 Done node fixture'
+           ;;
+         *) return 1 ;;
+       esac
+     }
+     fixture_host_active 123
+     fixture_host_active 456
+     if fixture_host_active 789 || fixture_host_active 999; then
+       exit 1
+     fi`,
+    "test",
+    helper,
+  ]);
+});
+
 for (const [name, signalHandler, expected, stopFirst = false] of [
   ["graceful", "() => process.exit(0)", "0"],
   ["stalled", "() => {}", "1"],
