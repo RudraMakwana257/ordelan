@@ -19,6 +19,7 @@ import {
   AccessibilityInfo,
   BackHandler,
   Image,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -27,6 +28,7 @@ import {
 } from "react-native";
 import type { HostInstance } from "react-native";
 import {
+  SafeAreaListener,
   SafeAreaProvider,
   SafeAreaView,
   initialWindowMetrics,
@@ -55,11 +57,21 @@ type CataloguePreviewProps = {
   bookingConnection?: IsolatedBookingConnection;
 };
 
+// Native SafeAreaView applies its insets directly from its nearest native
+// provider. This screen does not consume the JS safe-area context. Mount the
+// native provider without gating the catalogue on the first asynchronous inset
+// event (initialWindowMetrics can be null during a cold start). The web view,
+// by contrast, reads the JS context, so retain the web SafeAreaProvider.
+const ignoreInsets = () => undefined;
+
 export function CataloguePreview(props: CataloguePreviewProps) {
-  return (
+  const content = <CataloguePreviewContent {...props} />;
+  return Platform.OS === "web" ? (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-      <CataloguePreviewContent {...props} />
+      {content}
     </SafeAreaProvider>
+  ) : (
+    <SafeAreaListener onChange={ignoreInsets}>{content}</SafeAreaListener>
   );
 }
 
