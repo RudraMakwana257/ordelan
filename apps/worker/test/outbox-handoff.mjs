@@ -53,6 +53,13 @@ export async function assertTransactionalOutboxHandoff({
   }
 
   async function handoff(client, eventId, rollback = false) {
+    async function finish(expected) {
+      const result = await client.query(expected);
+      if (result.command !== expected) {
+        throw new Error(`Outbox handoff did not acknowledge ${expected}`);
+      }
+    }
+
     await client.query("BEGIN");
     try {
       const claim = await client.query(
@@ -62,7 +69,7 @@ export async function assertTransactionalOutboxHandoff({
         [eventId],
       );
       if (!claim.rowCount) {
-        await client.query("ROLLBACK");
+        await finish("ROLLBACK");
         return false;
       }
       const jobId = await producer.send(
@@ -72,11 +79,7 @@ export async function assertTransactionalOutboxHandoff({
       );
       assert.ok(jobId);
       assert.deepEqual(await counts(eventId), { receipts: 0, jobs: 0 });
-      const expected = rollback ? "ROLLBACK" : "COMMIT";
-      const result = await client.query(expected);
-      if (result.command !== expected) {
-        throw new Error(`Outbox handoff did not acknowledge ${expected}`);
-      }
+      await finish(rollback ? "ROLLBACK" : "COMMIT");
       return true;
     } catch (error) {
       await client.query("ROLLBACK");
@@ -93,6 +96,22 @@ export async function assertTransactionalOutboxHandoff({
     await runtime.query("ROLLBACK");
   }
   assert.equal(await handoff(publisher, uncommitted), false);
+  let substituteRollback = true;
+  await assert.rejects(
+    handoff(
+      {
+        async query(sql, values) {
+          if (sql === "ROLLBACK" && substituteRollback) {
+            substituteRollback = false;
+            return publisher.query("SELECT 1");
+          }
+          return publisher.query(sql, values);
+        },
+      },
+      uncommitted,
+    ),
+    { message: "Outbox handoff did not acknowledge ROLLBACK" },
+  );
   assert.deepEqual(await counts(uncommitted), { receipts: 0, jobs: 0 });
 
   const eventId = randomUUID();
