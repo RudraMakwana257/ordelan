@@ -181,7 +181,8 @@ final class SafetyHelpUITests: XCTestCase {
         XCTAssertTrue(isWithinViewport(choice, in: app), "The exact \(id) control must be fully visible")
         XCTAssertTrue(choice.isHittable, "The exact \(id) control must be reachable")
         XCTAssertEqual(choice.identifier, identifier)
-        XCTAssertEqual(choice.label, label)
+        let expectedLabel = "\(expectedHeading): \(label)"
+        XCTAssertEqual(choice.label, expectedLabel)
         // XCTest exposes the React Native radio control as Other. Tap the
         // center of the verified control instead of its inferred hit point.
         let center = choice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -190,7 +191,7 @@ final class SafetyHelpUITests: XCTestCase {
         if !waitForLabel(expectedHeading, on: heading, timeout: 4),
            let previous, heading.exists, heading.label == previous,
            isWithinViewport(choice, in: app), choice.isHittable,
-           choice.identifier == identifier, choice.label == label {
+           choice.identifier == identifier, choice.label == expectedLabel {
             XCTContext.runActivity(named: "Retry the unchanged \(id) language selection at its native hit point") { _ in
                 // A second tap at the same frame center can miss the same radio.
                 self.lastLanguageTap = "\(id):native,frame=\(choice.frame),selected=\(choice.isSelected)"
