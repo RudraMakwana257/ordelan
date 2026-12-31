@@ -13,13 +13,16 @@ for (const [command, operation, args] of [
   ["INSERT", recordStagingAdmission, [bookingId, guardId, deadline]],
   ["DELETE", releaseStagingAdmission, [bookingId, guardId]],
 ]) {
-  test(`staging admission requires a matching ${command} acknowledgement for one row`, async () => {
-    const query = async (sql, params) => {
-      assert.ok(sql.trimStart().startsWith(command + " "));
-      assert.deepEqual(params, args);
-      return { command, rowCount: 1 };
-    };
-    await operation({ query }, ...args);
+  test(`staging admission requires a matching ${command} acknowledgement for one row`, async (t) => {
+    await t.test("matching acknowledgement succeeds", async (subtest) => {
+      const query = subtest.mock.fn(async (sql, params) => {
+        assert.ok(sql.trimStart().startsWith(command + " "));
+        assert.deepEqual(params, args);
+        return { command, rowCount: 1 };
+      });
+      await operation({ query }, ...args);
+      assert.equal(query.mock.callCount(), 1);
+    });
 
     for (const result of [
       { command: "SELECT", rowCount: 1 },
@@ -28,8 +31,12 @@ for (const [command, operation, args] of [
       { command, rowCount: 2 },
       { command, rowCount: null },
     ]) {
-      await assert.rejects(operation({ query: async () => result }, ...args), {
-        code: "SERVICE_UNAVAILABLE",
+      await t.test(JSON.stringify(result), async (subtest) => {
+        const query = subtest.mock.fn(async () => result);
+        await assert.rejects(operation({ query }, ...args), {
+          code: "SERVICE_UNAVAILABLE",
+        });
+        assert.equal(query.mock.callCount(), 1);
       });
     }
   });

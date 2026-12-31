@@ -1,7 +1,22 @@
+import { VisualIcon } from "@ordelan/ui-mobile/visual-icon";
+import {
+  color,
+  glass,
+  motion,
+  primaryControl,
+  primaryText,
+  radius,
+  secondaryControl,
+  space,
+  type,
+} from "@ordelan/ui-mobile/design-tokens";
 import { useEffect, useRef, useState } from "react";
 import { SafetyHelp } from "@ordelan/ui-mobile";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { getCatalogueTranslation } from "@ordelan/ui-mobile/catalogue-copy";
+import {
+  getCatalogueTranslation,
+  languages,
+} from "@ordelan/ui-mobile/catalogue-copy";
 import {
   ActivityIndicator,
   Pressable,
@@ -17,15 +32,15 @@ import type { PartnerExecutionClient } from "./offer-client";
 import type { OfferClient } from "./offer-client";
 import { createOfferFlow } from "./offer-flow";
 import type { OfferState } from "./offer-flow";
+import { createOfferLocalePreference } from "./offer-locale-preference";
 import { formatTestVisitTime, getOfferTiming } from "./offer-timing";
 
-const languages = {
-  en: "English",
-  hi: "हिन्दी",
-  gu: "ગુજરાતી",
-  "hi-Latn": "Hinglish",
-  "gu-Latn": "Gujlish",
-} as const;
+const localePreference = createOfferLocalePreference(
+  AsyncStorage,
+  (operation) => {
+    console.warn(`Could not ${operation} the test offer language preference.`);
+  },
+);
 
 const supportCopy = {
   en: [
@@ -95,6 +110,7 @@ export function OfferScreen({
   const [state, setState] = useState<OfferState>({ kind: "loading" });
   const [locale, setLocale] = useState<OfferLocale>("en");
   const flow = useRef<ReturnType<typeof createOfferFlow> | null>(null);
+  useEffect(() => localePreference.restore(setLocale).cancel, []);
   useEffect(() => {
     let active = true;
     async function initialize() {
@@ -172,9 +188,16 @@ export function OfferScreen({
     ) : null;
 
   return (
-    <ScrollView style={styles.surface} contentContainerStyle={styles.screen}>
+    <ScrollView
+      style={styles.surface}
+      contentContainerStyle={styles.screen}
+      contentInsetAdjustmentBehavior="automatic"
+    >
       <View style={styles.header}>
-        <Text style={styles.brand}>Ordelan Partner</Text>
+        <View style={styles.brandLockup}>
+          <VisualIcon name="brand" size={32} />
+          <Text style={styles.brand}>Ordelan Partner</Text>
+        </View>
         <Text accessibilityLanguage={locale} style={styles.badge}>
           {labels[0]}
         </Text>
@@ -203,82 +226,118 @@ export function OfferScreen({
       {details ? (
         <View style={styles.card}>
           <View style={styles.cardHero}>
-            <Text accessibilityLanguage={locale} style={styles.cardLabel}>
-              {labels[2]}
-            </Text>
-            <Text
-              accessibilityRole="header"
-              accessibilityLanguage={locale}
-              style={styles.cardTitle}
-            >
-              {labels[3]}
-            </Text>
+            <VisualIcon name="tools" size={32} />
+            <View style={styles.metaCopy}>
+              <Text accessibilityLanguage={locale} style={styles.cardLabel}>
+                {labels[2]}
+              </Text>
+              <Text
+                accessibilityRole="header"
+                accessibilityLanguage={locale}
+                style={styles.cardTitle}
+              >
+                {labels[3]}
+              </Text>
+            </View>
           </View>
           <View style={styles.details}>
-            <Text accessibilityLanguage={locale} style={styles.subtle}>
-              {labels[4]}
-            </Text>
-            <Text accessibilityLanguage={locale} style={styles.detail}>
-              {formatTestVisitTime(details.offer.startAt, locale)}
-              {"\n"}
-              {formatTestVisitTime(details.offer.endAt, locale)}
-            </Text>
+            <View style={styles.metaRow}>
+              <VisualIcon name="calendar" />
+              <View style={styles.metaCopy}>
+                <Text accessibilityLanguage={locale} style={styles.metaLabel}>
+                  {labels[4]}
+                </Text>
+                <Text accessibilityLanguage={locale} style={styles.detail}>
+                  {formatTestVisitTime(details.offer.startAt, locale)}
+                  {"\n"}
+                  {formatTestVisitTime(details.offer.endAt, locale)}
+                </Text>
+              </View>
+            </View>
             <View style={styles.divider} />
-            <Text
-              accessibilityLanguage={locale}
-              style={styles.subtle}
-              testID="partner-test-offer-timing-label"
-            >
-              {details.timing.label}
-            </Text>
-            <Text
-              accessibilityLanguage={locale}
-              style={styles.detail}
-              testID="partner-test-offer-timing-value"
-            >
-              {formatTestVisitTime(details.timing.timestamp, locale)}
-            </Text>
-            {state.kind === "accepted" ? (
-              <>
-                <View style={styles.divider} />
-                <Text accessibilityLanguage={locale} style={styles.subtle}>
-                  {getCatalogueTranslation(locale)("bookingId")}
+            <View style={styles.metaRow}>
+              <VisualIcon
+                name={state.kind === "accepted" ? "status" : "clock"}
+              />
+              <View style={styles.metaCopy}>
+                <Text
+                  accessibilityLanguage={locale}
+                  style={styles.metaLabel}
+                  testID="partner-test-offer-timing-label"
+                >
+                  {details.timing.label}
                 </Text>
                 <Text
                   accessibilityLanguage={locale}
-                  selectable
                   style={styles.detail}
-                  testID="partner-test-accepted-booking-id"
+                  testID="partner-test-offer-timing-value"
                 >
-                  {state.receipt.bookingId}
+                  {formatTestVisitTime(details.timing.timestamp, locale)}
                 </Text>
+              </View>
+            </View>
+            {state.kind === "accepted" ? (
+              <>
+                <View style={styles.divider} />
+                <View style={styles.metaRow}>
+                  <VisualIcon name="receipt" />
+                  <View style={styles.metaCopy}>
+                    <Text
+                      accessibilityLanguage={locale}
+                      style={styles.metaLabel}
+                    >
+                      {getCatalogueTranslation(locale)("bookingId")}
+                    </Text>
+                    <Text
+                      accessibilityLanguage={locale}
+                      selectable
+                      style={styles.detail}
+                      testID="partner-test-accepted-booking-id"
+                    >
+                      {state.receipt.bookingId}
+                    </Text>
+                  </View>
+                </View>
               </>
             ) : null}
             <View style={styles.divider} />
-            <Text accessibilityLanguage={locale} style={styles.subtle}>
-              {labels[6]}
-            </Text>
-            <Text accessibilityLanguage={locale} style={styles.detail}>
-              {labels[7]}
-            </Text>
+            <View style={styles.metaRow}>
+              <VisualIcon name="info" />
+              <View style={styles.metaCopy}>
+                <Text accessibilityLanguage={locale} style={styles.metaLabel}>
+                  {labels[6]}
+                </Text>
+                <Text accessibilityLanguage={locale} style={styles.detail}>
+                  {labels[7]}
+                </Text>
+              </View>
+            </View>
           </View>
         </View>
       ) : null}
       {notice ? (
-        <Text
-          accessibilityLanguage={locale}
+        <View
           style={[styles.notice, state.kind === "accepted" && styles.success]}
         >
-          {notice}
-        </Text>
+          <VisualIcon name={state.kind === "accepted" ? "status" : "pending"} />
+          <Text
+            accessibilityLanguage={locale}
+            style={[
+              styles.noticeText,
+              state.kind === "accepted" && styles.successText,
+            ]}
+          >
+            {notice}
+          </Text>
+        </View>
       ) : null}
-      {working ? <ActivityIndicator color="#184132" /> : null}
+      {working ? <ActivityIndicator color={color.accent} /> : null}
       {canAccept || canRefresh ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLanguage={locale}
           testID={canAccept ? "partner-test-accept" : "partner-test-refresh"}
-          style={styles.primary}
+          style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
           onPress={() => {
             if (canAccept) void flow.current?.submit(state);
             else void flow.current?.refresh();
@@ -297,28 +356,35 @@ export function OfferScreen({
       <Text accessibilityLanguage={locale} style={styles.subtle}>
         {testNotice[locale]}
       </Text>
+      <View style={styles.localeHeading}>
+        <VisualIcon name="globe" />
+        <Text accessibilityLanguage={locale} style={styles.label}>
+          {getCatalogueTranslation(locale)("language")}
+        </Text>
+      </View>
       <View style={styles.languages}>
-        {Object.entries(languages).map(([id, name]) => {
-          if (!isOfferLocale(id)) return null;
-          return (
-            <Pressable
-              key={id}
-              style={styles.language}
-              accessibilityRole="button"
-              accessibilityState={{ selected: locale === id }}
-              accessibilityLanguage={id}
-              onPress={() => setLocale(id)}
-            >
-              <Text style={styles.detail}>{name}</Text>
-            </Pressable>
-          );
-        })}
+        {languages.map(({ id, label }) => (
+          <Pressable
+            key={id}
+            style={({ pressed }) => [
+              styles.language,
+              locale === id && styles.selectedLanguage,
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityState={{ selected: locale === id }}
+            accessibilityLanguage={id}
+            onPress={() => {
+              setLocale(id);
+              void localePreference.save(id);
+            }}
+          >
+            <Text style={styles.detail}>{label}</Text>
+          </Pressable>
+        ))}
       </View>
     </ScrollView>
   );
-}
-function isOfferLocale(value: string): value is OfferLocale {
-  return Object.prototype.hasOwnProperty.call(languages, value);
 }
 const testNotice = {
   en: "Test only. No real visit, payment, or customer address. Closing this preview does not recover a previous acceptance.",
@@ -330,88 +396,105 @@ const testNotice = {
     "Matra test. Koi sachi visit, payment ke sarnamu nathi. Screen bandh karya pachi pahelanu acceptance pachu joi shakata nathi.",
 } as const;
 const styles = StyleSheet.create({
-  surface: { flex: 1, backgroundColor: "#faf8f1" },
+  surface: {
+    flex: 1,
+    backgroundColor: color.canvas,
+  },
   screen: {
     width: "100%",
-    maxWidth: 500,
+    maxWidth: 560,
     alignSelf: "center",
-    gap: 18,
-    padding: 22,
-    paddingTop: 56,
-    paddingBottom: 48,
+    gap: space.sm,
+    padding: space.sm,
+    paddingTop: space.lg,
+    paddingBottom: space.xxl,
   },
   header: {
     flexDirection: "row",
     flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 8,
-    paddingBottom: 12,
+    gap: space.xs,
+    paddingBottom: space.xs,
     borderBottomWidth: 1,
-    borderColor: "#d5ddd4",
+    borderColor: color.border,
   },
-  brand: { color: "#163328", fontWeight: "700", fontSize: 18 },
-  badge: {
-    color: "#244435",
-    backgroundColor: "#e2e9db",
-    borderRadius: 14,
-    overflow: "hidden",
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    fontWeight: "700",
-    fontSize: 12,
-  },
-  label: { color: "#244435", fontWeight: "700", fontSize: 13 },
-  title: {
-    color: "#163328",
-    fontSize: 29,
-    fontWeight: "700",
-    marginVertical: 4,
-  },
-  subtle: { color: "#495c51", fontSize: 15, flexShrink: 1 },
-  card: {
-    backgroundColor: "#fffdf8",
-    borderWidth: 1,
-    borderColor: "#d5ddd4",
-    borderRadius: 18,
-    overflow: "hidden",
-  },
-  cardHero: { backgroundColor: "#183d30", padding: 16, gap: 4 },
-  cardLabel: { color: "#dce9d6", fontWeight: "700", fontSize: 12 },
-  cardTitle: { color: "#fffdf4", fontWeight: "700", fontSize: 20 },
-  details: { padding: 16, gap: 4 },
-  detail: { color: "#163328", fontWeight: "600", fontSize: 15 },
-  divider: { borderBottomWidth: 1, borderColor: "#d5ddd4", marginVertical: 4 },
-  notice: {
-    padding: 13,
-    borderRadius: 12,
-    color: "#4d3913",
-    backgroundColor: "#f4e7cc",
-    fontSize: 15,
-    overflow: "hidden",
-  },
-  success: { color: "#17462b", backgroundColor: "#deecdf" },
-  primary: {
-    minHeight: 48,
-    backgroundColor: "#184132",
-    borderRadius: 12,
+  brandLockup: {
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    padding: 12,
+    gap: space.xs,
+    flexShrink: 1,
   },
-  primaryText: {
-    color: "#fff",
-    fontSize: 17,
+  brand: {
+    color: color.ink,
     fontWeight: "700",
-    textAlign: "center",
+    fontSize: type.section,
+    flexShrink: 1,
   },
-  languages: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  language: {
-    borderWidth: 1,
-    borderRadius: 10,
-    borderColor: "#b7c8bd",
-    minHeight: 48,
-    padding: 10,
-    justifyContent: "center",
+  badge: {
+    color: color.accentDark,
+    backgroundColor: color.tint,
+    borderRadius: radius.small,
+    overflow: "hidden",
+    paddingHorizontal: space.xs,
+    paddingVertical: space.micro,
+    fontWeight: "700",
+    fontSize: type.caption,
   },
+  label: { color: color.accentDark, fontWeight: "700", fontSize: type.caption },
+  title: {
+    color: color.ink,
+    fontSize: type.heading,
+    fontWeight: "700",
+    marginVertical: space.micro,
+  },
+  subtle: { color: color.muted, fontSize: type.body, flexShrink: 1 },
+  card: glass,
+  cardHero: {
+    backgroundColor: color.tint,
+    padding: space.sm,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.sm,
+    borderTopLeftRadius: radius.card,
+    borderTopRightRadius: radius.card,
+  },
+  cardLabel: {
+    color: color.accentDark,
+    fontWeight: "700",
+    fontSize: type.caption,
+  },
+  cardTitle: {
+    color: color.ink,
+    fontWeight: "700",
+    fontSize: type.section,
+  },
+  details: { padding: space.sm, gap: space.xs },
+  metaRow: { flexDirection: "row", alignItems: "flex-start", gap: space.sm },
+  metaCopy: { flex: 1, gap: space.micro },
+  metaLabel: { color: color.muted, fontSize: type.caption, fontWeight: "600" },
+  detail: { color: color.ink, fontWeight: "600", fontSize: type.body },
+  divider: {
+    borderBottomWidth: 1,
+    borderColor: color.border,
+    marginVertical: space.micro,
+  },
+  notice: {
+    padding: space.sm,
+    borderRadius: radius.small,
+    backgroundColor: color.warningSurface,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: space.xs,
+  },
+  noticeText: { color: color.warning, fontSize: type.body, flex: 1 },
+  success: { backgroundColor: color.successSurface },
+  successText: { color: color.success },
+  localeHeading: { flexDirection: "row", alignItems: "center", gap: space.xs },
+  primary: primaryControl,
+  primaryText,
+  pressed: { opacity: motion.pressedOpacity },
+  languages: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
+  language: { ...secondaryControl, borderRadius: radius.small },
+  selectedLanguage: { backgroundColor: color.tint, borderColor: color.accent },
 });

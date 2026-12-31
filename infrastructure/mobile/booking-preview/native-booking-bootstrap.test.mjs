@@ -5,6 +5,7 @@ import {
   bootstrapNativeBooking,
   NativeBookingBootstrapError,
   reserveNativeBookingGeneration,
+  shareNativeBookingBootstrap,
 } from "./native-booking-bootstrap.ts";
 
 test("the disposable Customer session is consumed before configuration", async () => {
@@ -26,6 +27,131 @@ test("the disposable Customer session is consumed before configuration", async (
   });
   assert.deepEqual(result, { ready: true });
   assert.deepEqual(calls, ["read", "consume", "configure"]);
+});
+
+test("an overlapping bootstrap cannot configure the same one-time session", async () => {
+  const enteredConsume = Promise.withResolvers();
+  const finishConsume = Promise.withResolvers();
+  const configured = [];
+  let raw = "synthetic-session";
+  let reads = 0;
+  let removals = 0;
+  const bootstrap = () =>
+    bootstrapNativeBooking({
+      async read() {
+        reads++;
+        return raw;
+      },
+      async consume() {
+        removals++;
+        enteredConsume.resolve();
+        await finishConsume.promise;
+        raw = null;
+      },
+      async configure(value) {
+        configured.push(value);
+        return value;
+      },
+    });
+
+  const first = bootstrap();
+  await enteredConsume.promise;
+  const second = bootstrap();
+  const outcomes = Promise.allSettled([first, second]);
+  await setImmediate();
+  finishConsume.resolve();
+  const [original, competing] = await outcomes;
+
+  assert.deepEqual(original, {
+    status: "fulfilled",
+    value: "synthetic-session",
+  });
+  assert.equal(competing.status, "rejected");
+  assert.equal(competing.reason.stage, "read-session");
+  assert.deepEqual(configured, ["synthetic-session"]);
+  assert.equal(reads, 1);
+  assert.equal(removals, 1);
+  await assert.rejects(bootstrap(), { stage: "read-session" });
+  assert.equal(reads, 2);
+});
+
+test("a late read cannot release a newer bootstrap's session claim", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const staleRead = Promise.withResolvers();
+  const newerRead = Promise.withResolvers();
+  const stale = bootstrapNativeBooking({
+    read: () => staleRead.promise,
+    consume: () => assert.fail("expired read consumed the session"),
+    configure: () => assert.fail("expired read configured the session"),
+  });
+  const expired = assert.rejects(stale, { stage: "read-session" });
+  t.mock.timers.tick(15_000);
+  await expired;
+
+  const newer = bootstrapNativeBooking({
+    read: () => newerRead.promise,
+    consume: async () => {},
+    configure: async (value) => value,
+  });
+  staleRead.resolve("stale-synthetic-session");
+  await setImmediate();
+  let competingReads = 0;
+  await assert.rejects(
+    bootstrapNativeBooking({
+      async read() {
+        competingReads++;
+        return null;
+      },
+      consume: async () => {},
+      configure: async (value) => value,
+    }),
+    { stage: "read-session" },
+  );
+  assert.equal(competingReads, 0);
+  newerRead.resolve("fresh-synthetic-session");
+  assert.equal(await newer, "fresh-synthetic-session");
+});
+
+test("a remount joins startup and receives updates from the same connection", async () => {
+  const entered = Promise.withResolvers();
+  const finishConsume = Promise.withResolvers();
+  const originalUpdates = [];
+  const remountUpdates = [];
+  let reads = 0;
+  let removals = 0;
+  let configurations = 0;
+  const join = shareNativeBookingBootstrap((notify) =>
+    bootstrapNativeBooking({
+      async read() {
+        reads++;
+        return "synthetic-session";
+      },
+      async consume() {
+        removals++;
+        entered.resolve();
+        await finishConsume.promise;
+      },
+      async configure() {
+        configurations++;
+        return { status: (value) => notify(value) };
+      },
+    }),
+  );
+  const original = join((update) => originalUpdates.push(update));
+  await entered.promise;
+  original.cancel();
+  const remount = join((update) => remountUpdates.push(update));
+  finishConsume.resolve();
+
+  const connection = await remount.ready;
+  assert.equal(await original.ready, connection);
+  connection.status("transport");
+  connection.status("replay");
+  remount.cancel();
+  connection.status("after unmount");
+  assert.deepEqual(originalUpdates, []);
+  assert.deepEqual(remountUpdates, ["transport", "replay"]);
+  assert.deepEqual([reads, removals, configurations], [1, 1, 1]);
 });
 
 test("overlapping native bootstraps reserve different generations in one scope", async () => {
@@ -271,6 +397,21 @@ test("a stalled bootstrap identifies its stage and ignores late resolution", asy
       await enter.promise;
       t.mock.timers.tick(15_000);
       await rejected;
+      if (stage === "consume-session") {
+        let competingReads = 0;
+        await assert.rejects(
+          bootstrapNativeBooking({
+            async read() {
+              competingReads++;
+              return null;
+            },
+            consume: async () => {},
+            configure: async () => {},
+          }),
+          { stage: "read-session" },
+        );
+        assert.equal(competingReads, 0);
+      }
       stalled.resolve();
       await new Promise((resolve) => globalThis.queueMicrotask(resolve));
       assert.equal(calls.at(-1), stage);
