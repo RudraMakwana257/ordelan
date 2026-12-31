@@ -95,7 +95,15 @@ export class IsolatedStagingDispatch extends StagingDispatchPort {
         input.bookingVersion,
       ]);
       const previous = await tx.claimOffer(claim);
-      if (previous) return previous;
+      if (previous) {
+        if (
+          previous.bookingId !== input.bookingId ||
+          previous.partnerId !== input.partnerId ||
+          previous.partnerId !== this.scope.partnerId
+        )
+          throw new DispatchFailure("SERVICE_UNAVAILABLE");
+        return previous;
+      }
       if (input.partnerId !== this.scope.partnerId)
         throw new DispatchFailure("PARTNER_UNAVAILABLE");
       const booking = await tx.lockBooking(input.bookingId, this.scope.slotId);
@@ -129,7 +137,14 @@ export class IsolatedStagingDispatch extends StagingDispatchPort {
         input.offerVersion,
       ]);
       const previous = await tx.claimAccept(claim);
-      if (previous) return previous;
+      if (previous) {
+        if (
+          previous.id !== input.offerId ||
+          previous.version !== input.offerVersion + 1
+        )
+          throw new DispatchFailure("SERVICE_UNAVAILABLE");
+        return previous;
+      }
       const match = await tx.lockOffer(
         input.offerId,
         partnerId,

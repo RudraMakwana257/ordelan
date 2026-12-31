@@ -23,24 +23,9 @@ function fail(error) {
 
 boss.on("error", fail);
 await boss.start();
-if (mode === "recover") {
-  const command = once(process, "message");
-  process.send("ready");
-  const [message] = await command;
-  assert.equal(message, "supervise");
-  await boss.supervise(queue);
-}
-await boss.work(queue, async ([job]) => {
-  const applied = await applyEffect(config, schema, job.data.eventId);
-  process.send({ jobId: job.id, applied });
-  if (mode === "interrupt") {
-    // Hold the handler open after COMMIT so the parent can kill it before acknowledgement.
-    await new Promise(() => {});
-  }
-  return { applied };
-});
-
+const shutdown = new globalThis.AbortController();
 process.once("SIGTERM", async () => {
+  shutdown.abort();
   try {
     await boss.stop({ graceful: true, timeout: 5000 });
     process.disconnect();
@@ -48,4 +33,30 @@ process.once("SIGTERM", async () => {
     fail(error);
   }
 });
-if (mode === "interrupt") process.send("ready");
+
+async function registerWorker() {
+  if (mode === "recover") {
+    const command = once(process, "message", { signal: shutdown.signal });
+    process.send("ready");
+    const [message] = await command;
+    assert.equal(message, "supervise");
+    await boss.supervise(queue);
+  }
+  if (shutdown.signal.aborted) return;
+  await boss.work(queue, async ([job]) => {
+    const applied = await applyEffect(config, schema, job.data.eventId);
+    process.send({ jobId: job.id, applied });
+    if (mode === "interrupt") {
+      // Hold the handler open after COMMIT so the parent can kill it before acknowledgement.
+      await new Promise(() => {});
+    }
+    return { applied };
+  });
+  if (mode === "interrupt" && !shutdown.signal.aborted) process.send("ready");
+}
+
+try {
+  await registerWorker();
+} catch (error) {
+  if (!shutdown.signal.aborted || error?.code !== "ABORT_ERR") throw error;
+}
