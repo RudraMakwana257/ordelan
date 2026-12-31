@@ -14,7 +14,7 @@ const migrationsFolder = fileURLToPath(
   new URL("../migrations", import.meta.url),
 );
 
-test("the real journal rejects altered applied migration content", async () => {
+test("the real journal rejects altered applied migration content", async (t) => {
   const connectionString = process.env.DATABASE_MIGRATION_URL;
   assert.ok(connectionString, "Set DATABASE_MIGRATION_URL");
   const databaseUrl = parseLocalMigrationUrl(connectionString);
@@ -22,13 +22,14 @@ test("the real journal rejects altered applied migration content", async () => {
     connectionString: databaseUrl.href,
     connectionTimeoutMillis: 1000,
   });
+  t.after(() => client.end());
   await client.connect();
-  try {
-    await assertLocalMigrationIdentity(client);
-    const migrations = readMigrationFiles({ migrationsFolder });
-    await assertAppliedMigrationsMatch(client, migrations);
+  await assertLocalMigrationIdentity(client);
+  const migrations = readMigrationFiles({ migrationsFolder });
+  await assertAppliedMigrationsMatch(client, migrations);
 
-    await client.query("BEGIN");
+  await client.query("BEGIN");
+  try {
     await client.query(`
       UPDATE ordelan_meta.migration_journal
       SET hash = repeat('0', 64)
@@ -40,6 +41,5 @@ test("the real journal rejects altered applied migration content", async () => {
     );
   } finally {
     await client.query("ROLLBACK");
-    await client.end();
   }
 });
