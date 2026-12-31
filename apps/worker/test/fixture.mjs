@@ -78,7 +78,7 @@ export async function applyEffect(config, schema, eventId) {
       throw new AggregateError(
         [error, closeError],
         "Worker fixture effect and client cleanup failed",
-        { cause: error },
+        { cause: closeError },
       );
     }
     throw error;
