@@ -1,0 +1,28 @@
+@import "../../../packages/ui-mobile/src/premium.css";
+
+body {
+  display: grid;
+  place-items: center;
+  padding: var(--space-sm);
+}
+
+main {
+  width: min(100%, 32rem);
+  padding: var(--space-lg);
+}
+
+main p {
+  margin-bottom: 0;
+  color: var(--muted);
+}
+
+.accessIcon {
+  display: inline-grid;
+  place-items: center;
+  width: var(--space-xxl);
+  height: var(--space-xxl);
+  margin-bottom: var(--space-sm);
+  border-radius: var(--radius-control);
+  color: var(--accent);
+  background: var(--tint);
+}
