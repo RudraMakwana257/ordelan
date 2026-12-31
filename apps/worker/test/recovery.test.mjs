@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFile, fork } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { on, once } from "node:events";
+import { EventEmitter, on, once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { performance } from "node:perf_hooks";
 import process from "node:process";
 import { test } from "node:test";
+import { setImmediate } from "node:timers";
 import { setTimeout as delay } from "node:timers/promises";
 import { URL } from "node:url";
 import { promisify } from "node:util";
@@ -36,6 +37,10 @@ function startWorker(port, schema, mode, workerPassword) {
       stdio: ["ignore", "inherit", "inherit", "ipc"],
     },
   );
+  return observeWorker(child, mode);
+}
+
+function observeWorker(child, mode) {
   const exited = once(child, "exit");
   const unexpectedExit = exited.then(([code, signal]) => {
     throw new Error(`Worker ${mode} exited early (${code ?? signal})`);
@@ -65,6 +70,24 @@ function startWorker(port, schema, mode, workerPassword) {
   }
   return { child, exited, ready, delivery, unexpectedExit };
 }
+
+test("worker IPC retains a delivery sent in the same turn as ready", async () => {
+  const child = new EventEmitter();
+  const { delivery, exited } = observeWorker(child, "interrupt");
+  const expected = { jobId: "synthetic-job", applied: true };
+  child.emit("message", "ready");
+  child.emit("message", expected);
+  // On a listener regression, exit rejects the orphaned delivery promptly.
+  setImmediate(() => {
+    child.emit("exit", 0, null);
+    child.emit("close", 0, null);
+  });
+  try {
+    assert.deepEqual(await delivery, expected);
+  } finally {
+    await exited;
+  }
+});
 
 async function availableLocalPort() {
   const server = createServer();
