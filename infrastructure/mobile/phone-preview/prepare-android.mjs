@@ -192,8 +192,17 @@ const result = spawnSync(
     env: { ...process.env, EXPO_NO_TELEMETRY: "1", EXPO_OFFLINE: "1" },
   },
 );
-if (result.status !== 0)
-  throw new Error("Expo Android generation failed; discard this checkout");
+if (result.error)
+  throw new Error(
+    "Could not launch Expo Android generation; discard this checkout",
+    { cause: result.error },
+  );
+if (result.status !== 0) {
+  const outcome = result.signal ?? `exit code ${result.status}`;
+  throw new Error(
+    `Expo Android generation failed (${outcome}); discard this checkout`,
+  );
+}
 
 const androidApp = join(android, "app");
 const kotlinDir = join(androidApp, "src/main/java", ...appId.split("."));
