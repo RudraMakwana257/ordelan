@@ -101,13 +101,18 @@ export type FixtureSession = {
   execution?: PartnerExecutionClient;
 };
 
-export function OfferScreen({
-  readFixture,
-}: {
-  readFixture: () => Promise<FixtureSession>;
-}) {
-  const [execution, setExecution] = useState<PartnerExecutionClient>();
-  const [state, setState] = useState<OfferState>({ kind: "loading" });
+type ReadFixture = () => Promise<FixtureSession>;
+
+export function OfferScreen({ readFixture }: { readFixture: ReadFixture }) {
+  const [snapshot, setSnapshot] = useState<{
+    source: ReadFixture;
+    state: OfferState;
+    execution?: PartnerExecutionClient;
+    actions?: ReturnType<typeof createOfferFlow>;
+  }>({ source: readFixture, state: { kind: "loading" } });
+  if (snapshot.source !== readFixture) {
+    setSnapshot({ source: readFixture, state: { kind: "loading" } });
+  }
   const [locale, setLocale] = useState<OfferLocale>("en");
   const flow = useRef<ReturnType<typeof createOfferFlow> | null>(null);
   useEffect(() => localePreference.restore(setLocale).cancel, []);
@@ -117,11 +122,19 @@ export function OfferScreen({
       try {
         const session = await readFixture();
         if (!active) return;
-        setExecution(session.execution);
-        flow.current = createOfferFlow(session.client, session.key, setState);
-        await flow.current.refresh();
+        const actions = createOfferFlow(session.client, session.key, (state) =>
+          setSnapshot({
+            source: readFixture,
+            state,
+            execution: session.execution,
+            actions,
+          }),
+        );
+        flow.current = actions;
+        await actions.refresh();
       } catch {
-        if (active) setState({ kind: "denied" });
+        if (active)
+          setSnapshot({ source: readFixture, state: { kind: "denied" } });
       }
     }
     void initialize();
@@ -131,6 +144,10 @@ export function OfferScreen({
       flow.current = null;
     };
   }, [readFixture]);
+
+  const current = snapshot.source === readFixture ? snapshot : undefined;
+  const state: OfferState = current?.state ?? { kind: "loading" };
+  const execution = current?.execution;
 
   const [labels, open, uncertain, accepted, empty] = offerCopy[locale];
   const [
@@ -339,8 +356,10 @@ export function OfferScreen({
           testID={canAccept ? "partner-test-accept" : "partner-test-refresh"}
           style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
           onPress={() => {
-            if (canAccept) void flow.current?.submit(state);
-            else void flow.current?.refresh();
+            const actions = current?.actions;
+            if (!actions || flow.current !== actions) return;
+            if (canAccept) void actions.submit(state);
+            else void actions.refresh();
           }}
         >
           <Text style={styles.primaryText}>
