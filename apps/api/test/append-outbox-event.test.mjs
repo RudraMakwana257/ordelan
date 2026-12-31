@@ -21,12 +21,15 @@ test("outbox requires PostgreSQL to acknowledge exactly one inserted event", asy
     { command: "INSERT", rowCount: 2 },
     { command: "INSERT", rowCount: null },
     { command: "UPDATE", rowCount: 1 },
+    { rowCount: 1 },
   ]) {
-    const query = t.mock.fn(async () => result);
-    await assert.rejects(appendOutboxEvent({ query }, fixture), {
-      message: "PostgreSQL did not confirm one inserted outbox event",
+    await t.test(`${result.command} ${result.rowCount}`, async (caseTest) => {
+      const query = caseTest.mock.fn(async () => result);
+      await assert.rejects(appendOutboxEvent({ query }, fixture), {
+        message: "PostgreSQL did not confirm one inserted outbox event",
+      });
+      assert.equal(query.mock.callCount(), 1);
     });
-    assert.equal(query.mock.callCount(), 1);
   }
 });
 

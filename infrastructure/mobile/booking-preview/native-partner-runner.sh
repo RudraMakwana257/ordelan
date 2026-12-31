@@ -36,7 +36,8 @@ run_native_partner() {
   stop_preview_metro
   start_preview_metro "$partner_app_dir"
   (cd "$partner_app_dir/ios"
-    xcodebuild -workspace OrdelanPartner.xcworkspace -scheme SafetyHelpUITests -configuration Debug \
+    TEST_RUNNER_ORDELAN_EXPECTED_BOOKING_ID="$booking_id" \
+      xcodebuild -workspace OrdelanPartner.xcworkspace -scheme SafetyHelpUITests -configuration Debug \
       -sdk iphonesimulator -destination "id=$device" -derivedDataPath "$d/partner-build" -jobs 2 \
       -parallel-testing-enabled NO -only-testing:SafetyHelpUITests/PartnerOfferUITests/testAcceptsOneSyntheticOffer \
       CODE_SIGNING_ALLOWED=NO test-without-building | tee "$d/partner-offer.log"
