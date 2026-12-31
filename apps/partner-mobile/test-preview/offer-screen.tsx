@@ -107,7 +107,7 @@ export function OfferScreen({ readFixture }: { readFixture: ReadFixture }) {
   const [snapshot, setSnapshot] = useState<{
     source: ReadFixture;
     state: OfferState;
-    execution?: PartnerExecutionClient;
+    execution?: PartnerExecutionClient | undefined;
     actions?: ReturnType<typeof createOfferFlow>;
   }>({ source: readFixture, state: { kind: "loading" } });
   if (snapshot.source !== readFixture) {
