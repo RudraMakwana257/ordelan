@@ -177,11 +177,17 @@ export function createBookingRecovery(storage: Storage, scope: string) {
 
 export async function sendRecoverableBooking<Booking extends { id: string }>(
   recovery: ReturnType<typeof createBookingRecovery>,
-  attempt: RecoverableAttempt,
+  requestedAttempt: RecoverableAttempt,
   mode: "fresh" | "retry",
   send: (attempt: RecoverableAttempt) => Promise<Booking>,
   isDefinitivelyRejected: (cause: unknown) => boolean,
 ): Promise<Booking> {
+  // Storage and the POST must use the same intent even if the caller updates it.
+  const {
+    key,
+    quote: { id, version },
+  } = requestedAttempt;
+  const attempt: RecoverableAttempt = { key, quote: { id, version } };
   return recovery.exclusive(async () => {
     let current: BookingRecovery | null;
     try {

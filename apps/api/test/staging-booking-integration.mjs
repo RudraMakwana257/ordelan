@@ -249,6 +249,8 @@ export async function assertStagingBooking(t, setup, runtimeUrl) {
     ["INSERT", 2],
     ["UPDATE", 0],
     ["UPDATE", 1],
+    [undefined, 0],
+    [undefined, 1],
   ]) {
     const afterClaim = [];
     let claimed = false;
