@@ -86,6 +86,27 @@ export function createOfferClient(
   const serviceId = options.serviceId.toLowerCase();
   const bearer = options.bearer;
 
+  function isOpenOffer(row: unknown): row is Offer {
+    return (
+      record(row) &&
+      typeof row.id === "string" &&
+      uuid.test(row.id) &&
+      typeof row.bookingId === "string" &&
+      uuid.test(row.bookingId) &&
+      typeof row.version === "number" &&
+      Number.isSafeInteger(row.version) &&
+      row.version >= 1 &&
+      row.version < 2_147_483_647 &&
+      row.status === "OPEN" &&
+      row.serviceId === serviceId &&
+      instant(row.expiresAt) &&
+      instant(row.startAt) &&
+      instant(row.endAt) &&
+      !precedes(row.startAt, row.expiresAt) &&
+      precedes(row.startAt, row.endAt)
+    );
+  }
+
   async function request(
     path: string,
     write?: { input: AcceptInput | { bookingVersion: number }; key: string },
@@ -235,25 +256,7 @@ export function createOfferClient(
         throw new Error("Invalid test inbox");
       if (data.offers.length === 0) return null;
       const row: unknown = data.offers[0];
-      if (
-        !record(row) ||
-        typeof row.id !== "string" ||
-        !uuid.test(row.id) ||
-        typeof row.bookingId !== "string" ||
-        !uuid.test(row.bookingId) ||
-        typeof row.version !== "number" ||
-        !Number.isSafeInteger(row.version) ||
-        row.version < 1 ||
-        row.version >= 2_147_483_647 ||
-        row.status !== "OPEN" ||
-        row.serviceId !== serviceId ||
-        !instant(row.expiresAt) ||
-        !instant(row.startAt) ||
-        !instant(row.endAt) ||
-        precedes(row.startAt, row.expiresAt) ||
-        !precedes(row.startAt, row.endAt)
-      )
-        throw new Error("Invalid synthetic test offer");
+      if (!isOpenOffer(row)) throw new Error("Invalid synthetic test offer");
       return {
         id: row.id.toLowerCase(),
         bookingId: row.bookingId.toLowerCase(),
@@ -266,11 +269,7 @@ export function createOfferClient(
       };
     },
     async accept(offer, key) {
-      if (
-        !uuid.test(offer.id) ||
-        !keyPattern.test(key) ||
-        !instant(offer.expiresAt)
-      )
+      if (!isOpenOffer(offer) || !keyPattern.test(key))
         throw new Error("Invalid test acceptance intent");
       const data = await request("/v1/offers/" + offer.id + "/accept", {
         key,

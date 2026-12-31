@@ -149,6 +149,58 @@ test("a saved acceptance receipt is returned without any further assignment work
   assert.deepEqual(trace, ["replay"]);
 });
 
+test("a matching historical offer receipt is returned without creating another offer", async () => {
+  const { dispatch, trace } = fixture({
+    async claimOffer() {
+      trace.push("replay");
+      return created;
+    },
+  });
+  assert.deepEqual(await dispatch.offer("admin", offerInput), created);
+  assert.deepEqual(trace, ["replay"]);
+});
+
+for (const [name, input, receipt] of [
+  ["a different booking", offerInput, { ...created, bookingId: "other" }],
+  ["a different partner", offerInput, { ...created, partnerId: "other" }],
+  [
+    "a matching partner outside the synthetic scope",
+    { ...offerInput, partnerId: "other" },
+    { ...created, partnerId: "other" },
+  ],
+]) {
+  test(`a saved offer for ${name} is not replayed`, async () => {
+    const { dispatch, trace } = fixture({
+      async claimOffer() {
+        trace.push("replay");
+        return receipt;
+      },
+    });
+    await assert.rejects(dispatch.offer("admin", input), {
+      code: "SERVICE_UNAVAILABLE",
+    });
+    assert.deepEqual(trace, ["replay"]);
+  });
+}
+
+for (const [name, receipt] of [
+  ["different offer", { ...accepted, id: "other" }],
+  ["incorrect version", { ...accepted, version: 3 }],
+]) {
+  test(`a saved acceptance with ${name} is not replayed`, async () => {
+    const { dispatch, trace } = fixture({
+      async claimAccept() {
+        trace.push("replay");
+        return receipt;
+      },
+    });
+    await assert.rejects(dispatch.accept("partner", acceptInput), {
+      code: "SERVICE_UNAVAILABLE",
+    });
+    assert.deepEqual(trace, ["replay"]);
+  });
+}
+
 test("the dispatch transaction returns a receipt only after PostgreSQL confirms COMMIT", async (t) => {
   for (const command of ["COMMIT", "ROLLBACK"]) {
     await t.test(command, async () => {
@@ -268,6 +320,8 @@ test("dispatch requires a confirmed insert before claiming or replaying a comman
       ["INSERT", 2],
       ["UPDATE", 0],
       ["UPDATE", 1],
+      [undefined, 0],
+      [undefined, 1],
     ]) {
       await t.test(`${action} with ${command} ${rowCount}`, async () => {
         const queries = [];
