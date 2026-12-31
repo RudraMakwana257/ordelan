@@ -8,6 +8,7 @@ type QuotePointer = { readonly id: string; readonly version: number };
 type BookingPointer = {
   readonly id: string;
   readonly status: "REQUESTED" | ExecutionStatus;
+  readonly version: number;
 };
 type Attempt = { readonly quote: QuotePointer; readonly key: string };
 
@@ -172,14 +173,20 @@ export function reduceBookingFlow<
           ? state.phase === "sending" && event.booking.status === "REQUESTED"
           : state.phase === "reopening" &&
             state.bookingId === event.booking.id.toLowerCase();
-      return expected
-        ? {
-            phase:
-              event.booking.status === "REQUESTED" ? "requested" : "confirmed",
-            operation: state.operation,
-            booking: event.booking,
-          }
-        : state;
+      if (!expected) return state;
+      if (
+        state.phase === "reopening" &&
+        state.lastVerified &&
+        event.booking.version < state.lastVerified.version
+      ) {
+        // Keep the verified snapshot visible with a retryable status read.
+        return { ...state, phase: "read-unavailable" };
+      }
+      return {
+        phase: event.booking.status === "REQUESTED" ? "requested" : "confirmed",
+        operation: state.operation,
+        booking: event.booking,
+      };
     }
     case "read-unavailable":
       return state.phase === "reopening"
