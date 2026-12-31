@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  catalogueNavigationState,
+  nextCatalogueRadioLocale,
+} from "../app/catalogue-navigation.ts";
+
+const order = ["en", "hi", "gu", "hi-Latn", "gu-Latn"];
+
+test("radio navigation selects the next language and wraps", () => {
+  for (let i = 0; i < order.length; i++) {
+    for (const key of ["ArrowRight", "ArrowDown"])
+      assert.equal(nextCatalogueRadioLocale(order[i], key), order[(i + 1) % 5]);
+    for (const key of ["ArrowLeft", "ArrowUp"])
+      assert.equal(nextCatalogueRadioLocale(order[i], key), order[(i + 4) % 5]);
+    assert.equal(nextCatalogueRadioLocale(order[i], "Home"), "en");
+    assert.equal(nextCatalogueRadioLocale(order[i], "End"), "gu-Latn");
+    for (const key of ["Enter", " ", "Tab", "Escape"])
+      assert.equal(nextCatalogueRadioLocale(order[i], key), undefined);
+  }
+});
+
+test("screen navigation indicates current page without tab selection semantics on web", () => {
+  assert.deepEqual(catalogueNavigationState(true, true), {
+    "aria-current": "page",
+  });
+  assert.deepEqual(catalogueNavigationState(false, true), {
+    "aria-current": undefined,
+  });
+  assert.deepEqual(catalogueNavigationState(true, false), {
+    accessibilityState: { selected: true },
+  });
+  assert.deepEqual(catalogueNavigationState(false, false), {
+    accessibilityState: { selected: false },
+  });
+});
