@@ -72,7 +72,11 @@ export async function assertTransactionalOutboxHandoff({
       );
       assert.ok(jobId);
       assert.deepEqual(await counts(eventId), { receipts: 0, jobs: 0 });
-      await client.query(rollback ? "ROLLBACK" : "COMMIT");
+      const expected = rollback ? "ROLLBACK" : "COMMIT";
+      const result = await client.query(expected);
+      if (result.command !== expected) {
+        throw new Error(`Outbox handoff did not acknowledge ${expected}`);
+      }
       return true;
     } catch (error) {
       await client.query("ROLLBACK");
@@ -94,6 +98,24 @@ export async function assertTransactionalOutboxHandoff({
   const eventId = randomUUID();
   await append(eventId);
   assert.equal(await handoff(publisher, eventId, true), true);
+  assert.deepEqual(await counts(eventId), { receipts: 0, jobs: 0 });
+  await assert.rejects(
+    handoff(
+      {
+        async query(sql, values) {
+          if (sql === "COMMIT") {
+            // PostgreSQL accepts COMMIT on an aborted transaction but rolls it back.
+            await assert.rejects(publisher.query("SELECT 1 / 0"), {
+              code: "22012",
+            });
+          }
+          return publisher.query(sql, values);
+        },
+      },
+      eventId,
+    ),
+    { message: "Outbox handoff did not acknowledge COMMIT" },
+  );
   assert.deepEqual(await counts(eventId), { receipts: 0, jobs: 0 });
   assert.equal(await handoff(publisher, eventId), true);
   // Replay from a different session after commit, without relying on an in-memory marker.
