@@ -51,10 +51,12 @@ function observeWorker(child, mode) {
   // delivery in the same turn is available to the second read.
   const messages = on(child, "message", { close: ["close"] });
   const ready = waitForMessage();
-  const delivery = ready.then((message) => {
-    assert.equal(message, "ready");
-    return waitForMessage();
-  });
+  const delivery = ready
+    .then((message) => {
+      assert.equal(message, "ready");
+      return waitForMessage();
+    })
+    .finally(() => messages.return());
   delivery.catch(() => {});
   function waitForMessage() {
     const message = messages
@@ -84,8 +86,22 @@ test("worker IPC retains a delivery sent in the same turn as ready", async () =>
   });
   try {
     assert.deepEqual(await delivery, expected);
+    assert.equal(child.listenerCount("message"), 0);
   } finally {
     await exited;
+  }
+});
+
+test("worker IPC removes its message listener after invalid readiness", async () => {
+  const child = new EventEmitter();
+  const { delivery } = observeWorker(child, "interrupt");
+  child.emit("message", "unexpected");
+  try {
+    await assert.rejects(delivery, { code: "ERR_ASSERTION" });
+    assert.equal(child.listenerCount("message"), 0);
+  } finally {
+    child.emit("exit", 0, null);
+    child.emit("close", 0, null);
   }
 });
 
