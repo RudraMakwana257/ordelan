@@ -25,7 +25,10 @@ export async function consumeOutboxEvent(
        VALUES ($1, $2) ON CONFLICT DO NOTHING`,
       [receipt.consumer, receipt.eventId],
     );
-    if (result.rowCount !== 0 && result.rowCount !== 1) {
+    if (
+      result.command !== "INSERT" ||
+      (result.rowCount !== 0 && result.rowCount !== 1)
+    ) {
       throw new Error("Unexpected outbox receipt insert result");
     }
     const applied = result.rowCount === 1;
