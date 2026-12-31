@@ -102,6 +102,8 @@ for (const [command, rowCount] of [
   ["INSERT", 2],
   ["UPDATE", 0],
   ["UPDATE", 1],
+  [undefined, 0],
+  [undefined, 1],
 ]) {
   test(`execution rejects a claim acknowledged as ${command} ${rowCount}`, async () => {
     const { store, commands, releases } = executionConnection({
