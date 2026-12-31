@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import {
+  access,
   copyFile,
   mkdir,
   mkdtemp,
@@ -72,7 +73,7 @@ test("a CA file at the read limit still reaches PEM validation", async () => {
   );
 });
 
-async function assertPrebuildFailure(t, cliSource, stderr) {
+async function assertPrebuildFailure(t, cliSource, stderr, templateMissing = false) {
   const root = await mkdtemp(join(tmpdir(), "ordelan-android-prebuild-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const preview = join(root, "infrastructure/mobile/phone-preview");
@@ -121,13 +122,39 @@ async function assertPrebuildFailure(t, cliSource, stderr) {
       ca,
     ]),
   ]);
+  if (templateMissing) {
+    await rm(join(preview, "phone-session.ts.template"));
+  } else {
+    await copyFile(
+      new URL("./PhoneFixturePackage.kt.template", import.meta.url),
+      join(preview, "PhoneFixturePackage.kt.template"),
+    );
+  }
   await assert.rejects(
     run(process.execPath, [launcher, "partner", ca, "--disposable-checkout"], {
       timeout: 5_000,
     }),
     { code: 1, killed: false, stderr },
   );
+  if (templateMissing) {
+    await assert.rejects(access(join(entry, "phone-fixture.local.tsx")), {
+      code: "ENOENT",
+    });
+    assert.equal(
+      await readFile(join(app, "package.json"), "utf8"),
+      '{"main":"app/index.tsx"}',
+    );
+  }
 }
+
+test("a missing session template leaves the checkout ready to retry", async (t) => {
+  await assertPrebuildFailure(
+    t,
+    "process.exit(17);",
+    /ENOENT.*phone-session\.ts\.template/,
+    true,
+  );
+});
 
 test("Android preparation reports Expo's nonzero exit", async (t) => {
   await assertPrebuildFailure(
