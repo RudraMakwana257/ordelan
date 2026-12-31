@@ -1,6 +1,14 @@
+import { Buffer } from "node:buffer";
+import { URL, URLSearchParams } from "node:url";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
 import { FounderOfferUnavailable } from "./founder-queue-client.mjs";
+
+const premiumCss = readFileSync(
+  new URL("../../../packages/ui-mobile/src/premium.css", import.meta.url),
+  "utf8",
+);
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const indiaTime = new Intl.DateTimeFormat("en-IN", {
@@ -26,8 +34,8 @@ function render(rows, nonce, message, pending, queueUnavailable = false) {
   const cards = rows
     .map(
       (row) => `
-      <article>
-        <h2>Cabinet hinge repair</h2>
+      <article class="glass-surface">
+        <div class="serviceTitle"><span class="serviceIcon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 32 32" fill="none"><path d="M20 4a7 7 0 0 0-8 9l-7 7a3 3 0 0 0 4 4l8-8a7 7 0 0 0 9-8l-4 4-4-4z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span><h2>Cabinet hinge repair</h2></div>
         <p>Booking reference <code>${html(row.bookingId)}</code></p>
         <dl>
           <div><dt>Visit starts</dt><dd>${html(time(row.startAt))}</dd></div>
@@ -45,24 +53,38 @@ function render(rows, nonce, message, pending, queueUnavailable = false) {
       </article>`,
     )
     .join("");
-  return `<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pending requests · Ordelan</title>
-<style>
-  *{box-sizing:border-box}body{margin:0;background:#f7f5ed;color:#193328;font:16px/1.55 system-ui,sans-serif}
-  main{max-width:54rem;margin:auto;padding:clamp(1rem,5vw,3rem)}h1,h2,p{margin:.2em 0 .55em}
-  .tag{display:inline-block;border-radius:2rem;padding:.3rem .8rem;background:#e2eadf;font-weight:700}
-  article{background:#fffdf7;border:1px solid #d3ded4;border-radius:1rem;padding:1.2rem;margin:1rem 0}
-  dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(12rem,100%),1fr));gap:1rem}
-  dt{font-weight:700}dd{margin:0}code{overflow-wrap:anywhere}a{color:#184a37}
-  button{min-height:44px;background:#184a37;border:0;color:#fff;border-radius:.6rem;font:inherit;font-weight:700;padding:.55rem 1rem}
-  button:disabled{opacity:.55}button:focus-visible,a:focus-visible{outline:3px solid #9b5b1d;outline-offset:3px}
-  .status{background:#f9eed9;padding:.65rem .8rem;border-radius:.5rem}
-</style><main><span class="tag">Ordelan founder · Test only</span><h1>Pending requests</h1>
-<p>Send an offer to the intended test Partner. An offer does not confirm the visit.</p>
+  return previewPage(
+    "Pending requests",
+    `<p>Send an offer to the intended test Partner. An offer does not confirm the visit.</p>
 ${message ? `<p class="status" role="status">${html(message)}</p>` : ""}
 ${cards || (queueUnavailable ? "" : "<p>No pending synthetic requests to show.</p>")}
-${pending ? "" : '<a href="/">Refresh queue</a>'}</main></html>`;
+${pending ? "" : '<a href="/">Refresh queue</a>'}`,
+  );
+}
+
+function previewPage(title, content) {
+  return `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title} · Ordelan</title>
+<style>
+  ${premiumCss}
+  main { max-width: 54rem; margin: auto; padding: var(--space-sm); }
+  h1 { margin-block: var(--space-md) var(--space-sm); }
+  h2, p { margin-bottom: var(--space-sm); }
+  .tag { display: inline-block; border-radius: var(--radius-small); padding: var(--space-micro) var(--space-xs); background: var(--tint); color: var(--accent-dark); font-weight: 700; font-size: var(--type-caption); }
+  article { padding: var(--space-md); margin-block: var(--space-md); }
+  .serviceTitle { display: flex; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-sm); }
+  .serviceTitle h2 { margin: 0; }
+  .serviceIcon { display: grid; place-items: center; min-width: var(--space-xl); height: var(--space-xl); color: var(--accent); background: var(--tint); border-radius: var(--radius-small); }
+  form { display: flex; justify-content: flex-end; padding-top: var(--space-xs); border-top: 1px solid var(--border); }
+  dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: var(--space-sm); padding-block: var(--space-sm); }
+  dt { font-weight: 700; font-size: var(--type-caption); color: var(--muted); }
+  dd { margin: 0; }
+  code { overflow-wrap: anywhere; font-size: var(--type-body); }
+  .status { color: var(--warning); background: var(--warning-surface); padding: var(--space-sm); border-radius: var(--radius-control); }
+  @media (min-width: 48rem) { main { padding: var(--space-xxl); } }
+</style><main><span class="tag">Ordelan founder · Test only</span><h1>${title}</h1>
+${content}</main></html>`;
 }
 
 async function readForm(request) {
@@ -124,12 +146,11 @@ async function startPreview(client, journal, release) {
     return true;
   }
   const sentPage = () =>
-    render(
-      [],
-      nonce,
-      "Test offer sent. Visit not confirmed. Request: " +
-        receipt.bookingId +
-        (receipt.offerId ? ". Offer reference: " + receipt.offerId : ""),
+    previewPage(
+      "Test offer receipt",
+      `<p class="status" role="status">Test offer sent. Visit not confirmed. Request: ${html(receipt.bookingId)}${
+        receipt.offerId ? ". Offer reference: " + html(receipt.offerId) : ""
+      }</p>`,
     );
   const cleanupPage = () =>
     render(

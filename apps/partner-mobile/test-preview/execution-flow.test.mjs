@@ -163,3 +163,30 @@ test("an older read keeps the newer visit read-only until a current read arrives
   assert.deepEqual(writes, [onWay]);
   assert.deepEqual(latest(), { kind: "ready", job: arrived });
 });
+
+test("clearing a displayed visit does not make an older version actionable", async () => {
+  const responses = [onWay, new Error("invalid read"), assigned, arrived];
+  let state;
+  const flow = createExecutionFlow(
+    {
+      async listJobs() {
+        const next = responses.shift();
+        if (next instanceof Error) throw next;
+        return next;
+      },
+      async advanceJob() {
+        assert.fail("A refresh must not send a write");
+      },
+    },
+    assigned.bookingId,
+    (next) => (state = next),
+  );
+  await flow.refresh();
+  assert.deepEqual(state, { kind: "ready", job: onWay });
+  await flow.refresh();
+  assert.deepEqual(state, { kind: "unavailable" });
+  await flow.refresh();
+  assert.deepEqual(state, { kind: "unavailable" });
+  await flow.refresh();
+  assert.deepEqual(state, { kind: "ready", job: arrived });
+});

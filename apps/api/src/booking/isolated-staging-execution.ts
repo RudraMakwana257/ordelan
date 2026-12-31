@@ -63,8 +63,9 @@ export class IsolatedStagingExecution extends StagingExecutionPort {
   }
 
   async readCustomer(customerId: string, bookingId: string) {
-    if (customerId !== this.scope.customerId)
-      throw new ExecutionFailure("NOT_FOUND");
+    // The booking read already authorized the owner. Other customers have no
+    // execution overlay in this fixture and must not query its job store.
+    if (customerId !== this.scope.customerId) return null;
     return this.store.read(bookingId, this.scope);
   }
 
@@ -94,7 +95,14 @@ export class IsolatedStagingExecution extends StagingExecutionPort {
       // returned to a different actor, booking or fixture.
       if (!current) throw new ExecutionFailure("NOT_FOUND");
       if (previous) {
-        if (previous.bookingId !== current.bookingId)
+        // The saved receipt describes this command's transition, even if the
+        // booking has advanced since the transition was committed.
+        if (
+          previous.bookingId !== current.bookingId ||
+          previous.version !== input.bookingVersion + 1 ||
+          previous.status !== nextStatus ||
+          previous.version > current.version
+        )
           throw new ExecutionFailure("SERVICE_UNAVAILABLE");
         return previous;
       }

@@ -79,6 +79,11 @@ function origin(value) {
     url.hash
   )
     throw new Error("Expected explicit private HTTPS loopback origin");
+  // Port zero cannot be dialed, and the two Metro ports are reserved.
+  if (["0", "8081", "8082"].includes(url.port))
+    throw new Error(
+      "Expected an explicit private HTTPS fixture port distinct from Metro",
+    );
   return url.origin;
 }
 const fixture = parsePrivateJson(
@@ -121,14 +126,17 @@ if (kind === "probe") {
   const claims = parsePrivateJson(
     Buffer.from(pieces[1], "base64url").toString("utf8"),
   );
+  if (typeof claims?.exp !== "number")
+    throw new Error("Invalid or expired private fixture bearer");
   const expiry = claims.exp * 1000;
+  const now = Date.now();
   if (
     claims.iss !== "https://ordelan-simulator-fixture.invalid/auth/v1" ||
     claims.aud !== "authenticated" ||
     claims.aal !== "aal1" ||
     !Number.isSafeInteger(expiry) ||
-    expiry <= Date.now() ||
-    expiry - Date.now() > 20 * 60 * 1000
+    expiry <= now ||
+    expiry - now > 20 * 60 * 1000
   )
     throw new Error("Invalid or expired private fixture bearer");
   payload = {

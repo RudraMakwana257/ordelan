@@ -3,20 +3,36 @@ import { pilotPublicContent } from "./pilot-public-content";
 export default function PublicPage() {
   return (
     <>
+      <a className="skipLink" href="#main-content">
+        Skip to main content
+      </a>
       <header className="siteHeader">
-        <a className="brand" href="#main-content" aria-label="Ordelan home">
+        <span className="brand">
+          <img src="/ordelan-mark.svg" alt="" width="32" height="32" />
           {pilotPublicContent.brand}
-        </a>
+        </span>
         <span className="workingBrand">Working brand</span>
       </header>
-      <main id="main-content">
+      <main id="main-content" tabIndex={-1}>
         <section className="hero" aria-labelledby="pilot-heading">
-          <p className="eyebrow">{pilotPublicContent.statusLabel}</p>
-          <h1 id="pilot-heading">{pilotPublicContent.heading}</h1>
-          <p className="lede">{pilotPublicContent.summary}</p>
+          <div className="heroCopy">
+            <p className="eyebrow">{pilotPublicContent.statusLabel}</p>
+            <h1 id="pilot-heading">{pilotPublicContent.heading}</h1>
+            <p className="lede">{pilotPublicContent.summary}</p>
+          </div>
+          <img
+            className="heroImage"
+            src="/repair-illustration.jpg"
+            alt=""
+            width="768"
+            height="512"
+          />
         </section>
 
-        <section className="statusPanel" aria-labelledby="status-heading">
+        <section
+          className="statusPanel glass-surface"
+          aria-labelledby="status-heading"
+        >
           <div>
             <p className="sectionLabel">Current status</p>
             <h2 id="status-heading">Clear information before access</h2>

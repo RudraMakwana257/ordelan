@@ -503,7 +503,7 @@ test("every verified execution snapshot survives a temporary read failure but no
   }
 });
 
-test("delayed Send and Retry taps cannot use a replacement quote or attempt", () => {
+test("delayed Send cannot use a replacement quote", () => {
   const oldReview = review();
   const newReview = review({ ...quote, id: "replacement-quote" });
   // A restored flow can reuse the operation number after resetting.
@@ -522,13 +522,20 @@ test("delayed Send and Retry taps cannot use a replacement quote or attempt", ()
     displayed: newReview,
   });
   assert.equal(newSend.attempt.quote.id, "replacement-quote");
+});
+
+test("delayed Retry cannot use a replacement attempt", () => {
+  const replacement = {
+    key: "replacement-key",
+    quote: { id: "replacement-quote", version: quote.version },
+  };
   const olderAttempt = reduceBookingFlow(initialBookingFlow, {
     type: "restore-attempt",
     attempt: { key: "original-key", quote },
   });
   const currentAttempt = reduceBookingFlow(initialBookingFlow, {
     type: "restore-attempt",
-    attempt: newSend.attempt,
+    attempt: replacement,
   });
   assert.equal(
     reduceBookingFlow(currentAttempt, {
@@ -542,5 +549,5 @@ test("delayed Send and Retry taps cannot use a replacement quote or attempt", ()
     displayed: currentAttempt,
   });
   assert.equal(retry.phase, "sending");
-  assert.deepEqual(retry.attempt, newSend.attempt);
+  assert.deepEqual(retry.attempt, replacement);
 });

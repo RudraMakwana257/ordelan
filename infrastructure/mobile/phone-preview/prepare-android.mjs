@@ -1,9 +1,20 @@
 // Prepares a disposable checkout, never the normal release application.
+import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import console from "node:console";
 import process from "node:process";
 import { X509Certificate } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath, URL } from "node:url";
@@ -60,7 +71,28 @@ if (
 
 // Only accept one short-lived self-signed public CA certificate, not a key or
 // a trust bundle. The operator retains its private key outside the checkout.
-const pem = readFileSync(resolve(caPath), "utf8").trim();
+function readPublicCa(path) {
+  // A FIFO must not block before we can check the opened file type.
+  const file = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(file).isFile())
+      throw new Error("Expected a regular public CA file");
+    // A single public certificate needs little space. Bound the read even if
+    // the regular file grows after it was opened.
+    const bytes = Buffer.alloc(64 * 1024 + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const count = readSync(file, bytes, length, bytes.length - length, null);
+      if (count === 0) return bytes.toString("utf8", 0, length).trim();
+      length += count;
+    }
+    throw new Error("Public CA file exceeds 64 KiB");
+  } finally {
+    closeSync(file);
+  }
+}
+
+const pem = readPublicCa(resolve(caPath));
 if (
   !/^-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----$/.test(
     pem,
@@ -69,13 +101,14 @@ if (
   throw new Error("Expected one public PEM certificate");
 const ca = new X509Certificate(pem);
 const now = Date.now();
+const validFrom = Date.parse(ca.validFrom);
+const validTo = Date.parse(ca.validTo);
 if (
   !ca.ca ||
   !ca.checkIssued(ca) ||
   !ca.verify(ca.publicKey) ||
-  Date.parse(ca.validFrom) > now ||
-  Date.parse(ca.validTo) <= now ||
-  Date.parse(ca.validTo) - now > 26 * 60 * 60 * 1000
+  !(validFrom <= now && now < validTo) ||
+  validTo - validFrom > 26 * 60 * 60 * 1000
 )
   throw new Error("Expected an active short-lived self-signed private test CA");
 
@@ -108,8 +141,8 @@ if (role === "customer") {
   );
   source = replaceOnce(
     source,
-    "read: () => AsyncStorage.getItem(sessionKey),\n      consume: () => AsyncStorage.removeItem(sessionKey),",
-    'read: () => readPhoneSession("customer"),\n      consume: async () => {}, // Native handoff already consumed the private input.',
+    "read: () => AsyncStorage.getItem(sessionKey),\n    consume: () => AsyncStorage.removeItem(sessionKey),",
+    'read: () => readPhoneSession("customer"),\n    consume: async () => {}, // Native handoff already consumed the private input.',
   );
   // The physical synthetic fixture must never open a real emergency dialer.
   edit(
@@ -159,8 +192,17 @@ const result = spawnSync(
     env: { ...process.env, EXPO_NO_TELEMETRY: "1", EXPO_OFFLINE: "1" },
   },
 );
-if (result.status !== 0)
-  throw new Error("Expo Android generation failed; discard this checkout");
+if (result.error)
+  throw new Error(
+    "Could not launch Expo Android generation; discard this checkout",
+    { cause: result.error },
+  );
+if (result.status !== 0) {
+  const outcome = result.signal ?? `exit code ${result.status}`;
+  throw new Error(
+    `Expo Android generation failed (${outcome}); discard this checkout`,
+  );
+}
 
 const androidApp = join(android, "app");
 const kotlinDir = join(androidApp, "src/main/java", ...appId.split("."));
