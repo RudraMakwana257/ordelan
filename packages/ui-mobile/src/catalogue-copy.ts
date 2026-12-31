@@ -15,6 +15,10 @@ interface CatalogueCopy {
   readonly language: string;
   readonly preview: string;
   readonly heading: string;
+  readonly browsePrompt: string;
+  readonly servicesLabel: string;
+  readonly servicesTab: string;
+  readonly requestTab: string;
   readonly service: string;
   readonly view: string;
   readonly back: string;
@@ -91,8 +95,12 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     readUnavailable: "We couldn’t check the request. Try again.",
     lastKnownRequest: "Last known test request details",
     language: "Preview language",
-    preview: "DEVELOPMENT PREVIEW",
-    heading: "Carpentry, made simple.",
+    preview: "Development preview",
+    heading: "Carpentry services",
+    browsePrompt: "Choose a repair to see what is included.",
+    servicesLabel: "Service options",
+    servicesTab: "Services",
+    requestTab: "Request",
     service: "Cabinet hinge repair",
     view: "View service",
     back: "Back to catalogue",
@@ -137,7 +145,11 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     lastKnownRequest: "टेस्ट अनुरोध की पिछली जानकारी",
     language: "प्रीव्यू की भाषा",
     preview: "ऐप का प्रीव्यू",
-    heading: "बढ़ई का काम, आसान तरीके से।",
+    heading: "बढ़ई की सेवाएँ",
+    browsePrompt: "क्या शामिल है, देखने के लिए मरम्मत चुनें।",
+    servicesLabel: "सेवा विकल्प",
+    servicesTab: "सेवाएँ",
+    requestTab: "अनुरोध",
     service: "कैबिनेट के कब्ज़े की मरम्मत",
     view: "सेवा देखें",
     back: "सेवाओं पर लौटें",
@@ -182,7 +194,11 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     lastKnownRequest: "ટેસ્ટ વિનંતીની છેલ્લી જાણીતી વિગતો",
     language: "પૂર્વદર્શનની ભાષા",
     preview: "ઍપનું પૂર્વદર્શન",
-    heading: "સુથારનું કામ, સરળ રીતે.",
+    heading: "સુથારની સેવાઓ",
+    browsePrompt: "શું સામેલ છે તે જોવા માટે સમારકામ પસંદ કરો.",
+    servicesLabel: "સેવાના વિકલ્પો",
+    servicesTab: "સેવાઓ",
+    requestTab: "વિનંતી",
     service: "કબાટના મિજાગરાની મરામત",
     view: "સેવા જુઓ",
     back: "સેવાઓ પર પાછા જાઓ",
@@ -226,8 +242,12 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     readUnavailable: "Request ka status nahi mila. Phir try karein.",
     lastKnownRequest: "Test request ki pichhli details",
     language: "Preview ki bhasha",
-    preview: "APP PREVIEW",
-    heading: "Carpentry ka kaam, ab aasaan.",
+    preview: "App preview",
+    heading: "Carpentry services",
+    browsePrompt: "Kya shamil hai, dekhne ke liye repair chunein.",
+    servicesLabel: "Service options",
+    servicesTab: "Services",
+    requestTab: "Request",
     service: "Cabinet ka hinge theek karna",
     view: "Service dekhein",
     back: "Services par wapas jaayein",
@@ -271,8 +291,12 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     readUnavailable: "Vinanti no status malyo nathi. Fari try karo.",
     lastKnownRequest: "Test vinanti ni chhelli jaaneli vigato",
     language: "Preview ni bhasha",
-    preview: "APP PREVIEW",
-    heading: "Suthaar nu kaam, saral rite.",
+    preview: "App preview",
+    heading: "Suthaar ni sevao",
+    browsePrompt: "Shu samel chhe te jova mate repair pasand karo.",
+    servicesLabel: "Sevana vikalpo",
+    servicesTab: "Sevao",
+    requestTab: "Vinanti",
     service: "Cabinet nu hinge repair",
     view: "Service juo",
     back: "Services par pachha jao",
