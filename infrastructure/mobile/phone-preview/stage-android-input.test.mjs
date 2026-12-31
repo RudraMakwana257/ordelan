@@ -39,21 +39,21 @@ test(
       aal: "aal1",
       exp: Math.floor(Date.now() / 1000) + 300,
     };
-    function sessionWithClaims(input) {
+    function sessionWithClaims(input, origin = "https://127.0.0.1:18443") {
       const encoded = Buffer.from(JSON.stringify(input)).toString("base64url");
       return JSON.stringify({
-        origin: "https://127.0.0.1:18443",
+        origin,
         bearer: `synthetic.${encoded}.placeholder`,
         key: "synthetic-test-key",
         serviceId: "10000000-0000-4000-8000-000000000001",
       });
     }
     const session = sessionWithClaims(claims);
-    function stage(path, nodeArgs = []) {
+    function stage(path, nodeArgs = [], kind = "session") {
       writeFileSync(calls, "");
       return spawnSync(
         process.execPath,
-        [...nodeArgs, script, "partner", "synthetic-serial", "session", path],
+        [...nodeArgs, script, "partner", "synthetic-serial", kind, path],
         {
           encoding: "utf8",
           env: {
@@ -79,6 +79,23 @@ test(
     assert.equal(accepted.status, 0, accepted.stderr);
     assert.match(accepted.stdout, /Staged private partner session input/);
     assert.equal(readFileSync(calls, "utf8"), "called\n".repeat(4));
+
+    const validProbe = stage("https://127.0.0.1:18443", [], "probe");
+    assert.equal(validProbe.status, 0, validProbe.stderr);
+    assert.equal(readFileSync(calls, "utf8"), "called\n".repeat(4));
+
+    for (const port of [0, 8081, 8082]) {
+      const address = `https://127.0.0.1:${port}`;
+      assertRejected(
+        stage(address, [], "probe"),
+        /Expected an explicit private HTTPS fixture port/,
+      );
+      writeFileSync(source, sessionWithClaims(claims, address));
+      assertRejected(
+        stage(source),
+        /Expected an explicit private HTTPS fixture port/,
+      );
+    }
 
     for (const invalid of [
       { ...claims, exp: String(claims.exp) },
