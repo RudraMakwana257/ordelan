@@ -9,6 +9,7 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { AuthModule } from "../dist/auth/auth.module.js";
 import { IsolatedBookingExecutionRead } from "../dist/booking/isolated-booking-execution-read.js";
 import { FounderQueuePort } from "../dist/booking/isolated-founder-queue.js";
+import { IsolatedStagingDispatch } from "../dist/booking/isolated-staging-dispatch.js";
 import { IsolatedStagingExecution } from "../dist/booking/isolated-staging-execution.js";
 import { BookingFailure } from "../dist/booking/staging-booking.port.js";
 import { StagingFounderQueueController } from "../dist/booking/staging-founder-queue.controller.js";
@@ -128,6 +129,68 @@ test("the execution overlay preserves an equal snapshot and accepts an advanced 
       version,
       status,
     });
+  }
+});
+
+test("synthetic acceptance checks the locked identity and receipt before commit", async () => {
+  const scope = { adminId: "founder", partnerId: "partner", slotId: "slot" };
+  const input = { offerId: "offer", offerVersion: 1, key: "synthetic" };
+  const now = new Date("2030-01-02T09:00:00Z");
+  const cutoff = new Date("2030-01-02T10:00:00Z");
+  const booking = {
+    bookingId: "booking",
+    slotId: scope.slotId,
+    version: 1,
+    status: "REQUESTED",
+    cutoff,
+  };
+  const offer = {
+    id: input.offerId,
+    partnerId: scope.partnerId,
+    bookingId: booking.bookingId,
+    version: input.offerVersion,
+    status: "OPEN",
+    expiresAt: cutoff,
+  };
+  const receipt = {
+    id: offer.id,
+    bookingId: booking.bookingId,
+    version: 2,
+    status: "ACCEPTED",
+    acceptedAt: now.toISOString(),
+  };
+
+  for (const [locked, returned, traceExpected] of [
+    [{ ...offer, partnerId: "other" }, receipt, []],
+    [{ ...offer, bookingId: "other" }, receipt, []],
+    [offer, { ...receipt, bookingId: "other" }, ["append"]],
+    [offer, { ...receipt, version: 3 }, ["append"]],
+    [offer, receipt, ["append", "commit"]],
+  ]) {
+    const trace = [];
+    const dispatch = new IsolatedStagingDispatch(
+      {
+        async transaction(work) {
+          const result = await work({
+            claimAccept: async () => null,
+            lockOffer: async () => ({ offer: locked, booking }),
+            now: async () => now,
+            async acceptOffer() {
+              trace.push("append");
+              return returned;
+            },
+          });
+          trace.push("commit");
+          return result;
+        },
+      },
+      scope,
+    );
+    const acceptance = dispatch.accept(scope.partnerId, input);
+    if (traceExpected.includes("commit"))
+      assert.deepEqual(await acceptance, receipt);
+    else await assert.rejects(acceptance, { code: "SERVICE_UNAVAILABLE" });
+    assert.deepEqual(trace, traceExpected);
   }
 });
 
