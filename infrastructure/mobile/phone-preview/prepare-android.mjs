@@ -1,9 +1,20 @@
 // Prepares a disposable checkout, never the normal release application.
+import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import console from "node:console";
 import process from "node:process";
 import { X509Certificate } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath, URL } from "node:url";
@@ -60,7 +71,28 @@ if (
 
 // Only accept one short-lived self-signed public CA certificate, not a key or
 // a trust bundle. The operator retains its private key outside the checkout.
-const pem = readFileSync(resolve(caPath), "utf8").trim();
+function readPublicCa(path) {
+  // A FIFO must not block before we can check the opened file type.
+  const file = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(file).isFile())
+      throw new Error("Expected a regular public CA file");
+    // A single public certificate needs little space. Bound the read even if
+    // the regular file grows after it was opened.
+    const bytes = Buffer.alloc(64 * 1024 + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const count = readSync(file, bytes, length, bytes.length - length, null);
+      if (count === 0) return bytes.toString("utf8", 0, length).trim();
+      length += count;
+    }
+    throw new Error("Public CA file exceeds 64 KiB");
+  } finally {
+    closeSync(file);
+  }
+}
+
+const pem = readPublicCa(resolve(caPath));
 if (
   !/^-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----$/.test(
     pem,
@@ -160,8 +192,17 @@ const result = spawnSync(
     env: { ...process.env, EXPO_NO_TELEMETRY: "1", EXPO_OFFLINE: "1" },
   },
 );
-if (result.status !== 0)
-  throw new Error("Expo Android generation failed; discard this checkout");
+if (result.error)
+  throw new Error(
+    "Could not launch Expo Android generation; discard this checkout",
+    { cause: result.error },
+  );
+if (result.status !== 0) {
+  const outcome = result.signal ?? `exit code ${result.status}`;
+  throw new Error(
+    `Expo Android generation failed (${outcome}); discard this checkout`,
+  );
+}
 
 const androidApp = join(android, "app");
 const kotlinDir = join(androidApp, "src/main/java", ...appId.split("."));
