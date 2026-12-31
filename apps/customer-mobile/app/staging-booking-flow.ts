@@ -54,12 +54,19 @@ export type BookingEvent<
       readonly quote: Quote;
     }
   | { readonly type: "quote-unavailable"; readonly operation: number }
-  | { readonly type: "send"; readonly key: string }
+  | {
+      readonly type: "send";
+      readonly key: string;
+      readonly displayed: BookingFlow<Quote, Booking>;
+    }
   | {
       readonly type: "send-uncertain" | "send-rejected" | "quote-stale";
       readonly operation: number;
     }
-  | { readonly type: "retry-send" }
+  | {
+      readonly type: "retry-send";
+      readonly displayed: BookingFlow<Quote, Booking>;
+    }
   | { readonly type: "reopen"; readonly bookingId: string }
   | {
       readonly type: "confirm-completion";
@@ -89,6 +96,8 @@ export function reduceBookingFlow<
 ): BookingFlow<Quote, Booking> {
   // Ignore responses and completion gestures from superseded operations.
   if ("operation" in event && event.operation !== state.operation) return state;
+  // Compare the displayed state itself because a restored flow can reuse operation numbers.
+  if ("displayed" in event && event.displayed !== state) return state;
   const next = state.operation + 1;
   switch (event.type) {
     case "restore-attempt":
