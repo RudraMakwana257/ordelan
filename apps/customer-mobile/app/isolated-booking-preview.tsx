@@ -1,3 +1,9 @@
+import {
+  color,
+  motion,
+  secondaryControl,
+  type,
+} from "@ordelan/ui-mobile/design-tokens";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, Text } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -247,11 +253,21 @@ export function IsolatedBookingPreview({
   if (!visible) return null;
   if (restore === "loading")
     return (
-      <Text accessibilityLiveRegion="polite">{t("reopeningRequest")}</Text>
+      <Text
+        accessibilityLiveRegion="polite"
+        style={{ color: color.ink, fontSize: type.body }}
+      >
+        {t("reopeningRequest")}
+      </Text>
     );
   if (restore === "unresolved")
     return (
-      <Text accessibilityLiveRegion="polite">{t("requestNeedsCheck")}</Text>
+      <Text
+        accessibilityLiveRegion="polite"
+        style={{ color: color.ink, fontSize: type.body }}
+      >
+        {t("requestNeedsCheck")}
+      </Text>
     );
   if (restore === "blocked")
     return (
@@ -261,8 +277,20 @@ export function IsolatedBookingPreview({
           setRestore("loading");
           setReload(reload + 1);
         }}
+        style={({ pressed }) => [
+          secondaryControl,
+          pressed && { opacity: motion.pressedOpacity },
+        ]}
       >
-        <Text>{t("readUnavailable")}</Text>
+        <Text
+          style={{
+            color: color.accent,
+            fontSize: type.body,
+            fontWeight: "700",
+          }}
+        >
+          {t("readUnavailable")}
+        </Text>
       </Pressable>
     );
 
