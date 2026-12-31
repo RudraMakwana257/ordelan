@@ -8,7 +8,6 @@ type QuotePointer = { readonly id: string; readonly version: number };
 type BookingPointer = {
   readonly id: string;
   readonly status: "REQUESTED" | ExecutionStatus;
-  readonly version: number;
 };
 type Attempt = { readonly quote: QuotePointer; readonly key: string };
 
@@ -90,7 +89,7 @@ export const initialBookingFlow = { phase: "idle", operation: 0 } as const;
 
 export function reduceBookingFlow<
   Quote extends QuotePointer,
-  Booking extends BookingPointer,
+  Booking extends BookingPointer & { readonly version: number },
 >(
   state: BookingFlow<Quote, Booking>,
   event: BookingEvent<Quote, Booking>,
