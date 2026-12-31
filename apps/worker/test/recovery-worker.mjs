@@ -23,7 +23,7 @@ function fail(error) {
 
 boss.on("error", fail);
 await boss.start();
-const shutdown = new AbortController();
+const shutdown = new globalThis.AbortController();
 process.once("SIGTERM", async () => {
   shutdown.abort();
   try {
