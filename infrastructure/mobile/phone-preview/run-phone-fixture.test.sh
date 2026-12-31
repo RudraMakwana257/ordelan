@@ -87,3 +87,4 @@ if "$ORDELAN_TEST_REAL_OPENSSL" verify -no-CApath -no-CAstore -CAfile "$fixture/
   exit 1
 fi
 printf '%s\n' 'Private phone fixture preparation verified without a device.'
+node --test "$here/prepare-android.test.mjs"
