@@ -16,6 +16,17 @@ main p {
   color: var(--muted);
 }
 
+.adminHomeLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-target);
+  margin-top: var(--space-sm);
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  font-weight: 700;
+}
+
 .accessIcon {
   display: inline-grid;
   place-items: center;
