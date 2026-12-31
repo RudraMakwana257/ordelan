@@ -43,6 +43,8 @@ import type { CatalogueLocale } from "@ordelan/ui-mobile/catalogue-copy";
 
 import { createCatalogueLocalePreference } from "./catalogue-locale-preference";
 import {
+  catalogueLanguageRadioState,
+  catalogueLanguageToggleState,
   catalogueNavigationState,
   nextCatalogueRadioLocale,
 } from "./catalogue-navigation";
@@ -236,7 +238,10 @@ function CataloguePreviewContent({ bookingConnection }: CataloguePreviewProps) {
               accessibilityRole="button"
               accessibilityLabel={`${t("language")}: ${currentLanguage}`}
               accessibilityLanguage={locale}
-              accessibilityState={{ expanded: showLanguages }}
+              {...catalogueLanguageToggleState(
+                showLanguages,
+                Platform.OS === "web",
+              )}
               onPress={() => setShowLanguages((expanded) => !expanded)}
               style={({ pressed }) => [
                 styles.languageToggle,
@@ -270,7 +275,10 @@ function CataloguePreviewContent({ bookingConnection }: CataloguePreviewProps) {
                     key={id}
                     accessibilityRole="radio"
                     accessibilityLabel={`${getCatalogueTranslation(id)("language")}: ${label}`}
-                    accessibilityState={{ checked: id === locale }}
+                    {...catalogueLanguageRadioState(
+                      id === locale,
+                      Platform.OS === "web",
+                    )}
                     accessibilityLanguage={id}
                     ref={(node) => {
                       if (node) languageOptions.current[id] = node;

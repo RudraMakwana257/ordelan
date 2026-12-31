@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  catalogueLanguageRadioState,
+  catalogueLanguageToggleState,
   catalogueNavigationState,
   nextCatalogueRadioLocale,
 } from "../app/catalogue-navigation.ts";
@@ -33,4 +35,23 @@ test("screen navigation indicates current page without tab selection semantics o
   assert.deepEqual(catalogueNavigationState(false, false), {
     accessibilityState: { selected: false },
   });
+});
+
+test("language controls expose explicit web state and preserve native state", () => {
+  for (const value of [true, false]) {
+    assert.deepEqual(catalogueLanguageRadioState(value, true), {
+      accessibilityState: { checked: value },
+      "aria-checked": value,
+    });
+    assert.deepEqual(catalogueLanguageRadioState(value, false), {
+      accessibilityState: { checked: value },
+    });
+    assert.deepEqual(catalogueLanguageToggleState(value, true), {
+      accessibilityState: { expanded: value },
+      "aria-expanded": value,
+    });
+    assert.deepEqual(catalogueLanguageToggleState(value, false), {
+      accessibilityState: { expanded: value },
+    });
+  }
 });

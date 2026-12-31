@@ -30,3 +30,18 @@ export function catalogueNavigationState(current: boolean, web: boolean) {
     ? { "aria-current": current ? ("page" as const) : undefined }
     : { accessibilityState: { selected: current } };
 }
+
+/** Keep native state while explicitly exposing it to older web renderers. */
+export function catalogueLanguageRadioState(checked: boolean, web: boolean) {
+  return {
+    accessibilityState: { checked },
+    ...(web ? { "aria-checked": checked } : {}),
+  };
+}
+
+export function catalogueLanguageToggleState(expanded: boolean, web: boolean) {
+  return {
+    accessibilityState: { expanded },
+    ...(web ? { "aria-expanded": expanded } : {}),
+  };
+}
