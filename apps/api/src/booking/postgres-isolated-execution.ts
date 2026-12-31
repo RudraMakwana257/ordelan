@@ -79,6 +79,11 @@ class PostgresExecutionTransaction implements ExecutionTransaction {
        VALUES ($1, $2, $3, $4) ON CONFLICT (actor_id, operation, request_key) DO NOTHING`,
       [...key(command), command.hash],
     );
+    if (
+      claimed.command !== "INSERT" ||
+      (claimed.rowCount !== 0 && claimed.rowCount !== 1)
+    )
+      missing();
     if (claimed.rowCount === 1) return null;
     const prior = await this.db.query<ReceiptRow & { request_hash: string }>(
       `SELECT c.request_hash, h.booking_id, h.version, h.status
