@@ -16,7 +16,10 @@ async function pollMigratedOutbox({
   }
 
   try {
-    await client.query("BEGIN");
+    const begin = await client.query("BEGIN");
+    if (begin.command !== "BEGIN") {
+      throw new Error("Outbox publisher transaction did not begin");
+    }
     // Do not lock or mutate API-owned rows. The receipt is the exclusive claim.
     // No high-water mark: transactions can commit out of insertion order.
     const { rows } = await client.query(
@@ -172,6 +175,25 @@ export async function assertMigratedOutboxPolling({
     [relay.processID],
   );
   assert.deepEqual(sessions, [{ idle: true }]);
+  assert.deepEqual(await counts(), { receipts: 0, jobs: 0 });
+  await assert.rejects(
+    pollMigratedOutbox({
+      client: {
+        query(statement, values) {
+          // Return a real successful response that did not open a transaction.
+          return relay.query(
+            statement === "BEGIN" ? "SELECT 1" : statement,
+            values,
+          );
+        },
+      },
+      boss,
+      queue,
+      schema,
+      beforeEnqueue: () => assert.fail("Unconfirmed transaction ran the relay"),
+    }),
+    { message: "Outbox publisher transaction did not begin" },
+  );
   assert.deepEqual(await counts(), { receipts: 0, jobs: 0 });
 
   await assert.rejects(
