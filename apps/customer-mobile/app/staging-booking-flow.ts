@@ -54,12 +54,19 @@ export type BookingEvent<
       readonly quote: Quote;
     }
   | { readonly type: "quote-unavailable"; readonly operation: number }
-  | { readonly type: "send"; readonly key: string }
+  | {
+      readonly type: "send";
+      readonly key: string;
+      readonly displayed: BookingFlow<Quote, Booking>;
+    }
   | {
       readonly type: "send-uncertain" | "send-rejected" | "quote-stale";
       readonly operation: number;
     }
-  | { readonly type: "retry-send" }
+  | {
+      readonly type: "retry-send";
+      readonly displayed: BookingFlow<Quote, Booking>;
+    }
   | { readonly type: "reopen"; readonly bookingId: string }
   | {
       readonly type: "confirm-completion";
@@ -82,13 +89,15 @@ export const initialBookingFlow = { phase: "idle", operation: 0 } as const;
 
 export function reduceBookingFlow<
   Quote extends QuotePointer,
-  Booking extends BookingPointer,
+  Booking extends BookingPointer & { readonly version: number },
 >(
   state: BookingFlow<Quote, Booking>,
   event: BookingEvent<Quote, Booking>,
 ): BookingFlow<Quote, Booking> {
   // Ignore responses and completion gestures from superseded operations.
   if ("operation" in event && event.operation !== state.operation) return state;
+  // Compare the displayed state itself because a restored flow can reuse operation numbers.
+  if ("displayed" in event && event.displayed !== state) return state;
   const next = state.operation + 1;
   switch (event.type) {
     case "restore-attempt":
@@ -163,14 +172,20 @@ export function reduceBookingFlow<
           ? state.phase === "sending" && event.booking.status === "REQUESTED"
           : state.phase === "reopening" &&
             state.bookingId === event.booking.id.toLowerCase();
-      return expected
-        ? {
-            phase:
-              event.booking.status === "REQUESTED" ? "requested" : "confirmed",
-            operation: state.operation,
-            booking: event.booking,
-          }
-        : state;
+      if (!expected) return state;
+      if (
+        state.phase === "reopening" &&
+        state.lastVerified &&
+        event.booking.version < state.lastVerified.version
+      ) {
+        // Keep the verified snapshot visible with a retryable status read.
+        return { ...state, phase: "read-unavailable" };
+      }
+      return {
+        phase: event.booking.status === "REQUESTED" ? "requested" : "confirmed",
+        operation: state.operation,
+        booking: event.booking,
+      };
     }
     case "read-unavailable":
       return state.phase === "reopening"
