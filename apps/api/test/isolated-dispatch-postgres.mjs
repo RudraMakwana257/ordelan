@@ -457,7 +457,7 @@ test("disposable PostgreSQL releases pending capacity on assignment and blocks o
     code: "NOT_FOUND",
   });
   const ownerUrl = "/v1/bookings/" + bookingId;
-  await t.test("Customer booking status rejects unsupported query parameters", async () => {
+  await t.test("booking status rejects unknown query parameters", async () => {
     const response = await adapter.getInstance().inject({
       method: "GET",
       url: ownerUrl + "?view=synthetic",
