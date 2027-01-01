@@ -86,5 +86,54 @@ if "$ORDELAN_TEST_REAL_OPENSSL" verify -no-CApath -no-CAstore -CAfile "$fixture/
   printf '%s\n' 'The fixture certificate unexpectedly verified for the wrong IP.' >&2
   exit 1
 fi
-printf '%s\n' 'Private phone fixture preparation verified without a device.'
+# Exercise run preflight with a pseudo-terminal and a PostgreSQL version stub.
+# The fixture must stop before any database or phone work.
+mkdir "$scratch/postgres"
+cat > "$scratch/postgres/postgres" <<'SH'
+#!/bin/sh
+[ "$1" = --version ] || exit 1
+printf '%s\n' 'postgres (PostgreSQL) 17.0'
+SH
+chmod 700 "$scratch/postgres/postgres"
+cp "$fixture/key.pem" "$scratch/plain-key.pem"
+"$ORDELAN_TEST_REAL_OPENSSL" pkcs8 -topk8 -in "$scratch/plain-key.pem" \
+  -passout pass:synthetic-test-only -out "$scratch/encrypted-key.pem"
+"$ORDELAN_TEST_REAL_OPENSSL" genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
+  -out "$scratch/unrelated-key.pem" 2>/dev/null
+
+PG_BIN="$scratch/postgres" python3 - "$launcher" "$sha" "$fixture" "$scratch" <<'PY'
+import os
+from pathlib import Path
+import pty
+import shutil
+import subprocess
+import sys
+
+launcher, sha, fixture, scratch = sys.argv[1:]
+key = Path(fixture, "key.pem")
+
+for name, expected in (
+    ("plain-key.pem", "Install the reviewed frozen monorepo dependencies first."),
+    ("encrypted-key.pem", "Could not read the fixture leaf private key."),
+    ("unrelated-key.pem", "Fixture leaf and private key do not match."),
+):
+    shutil.copyfile(Path(scratch, name), key)
+    master, terminal = pty.openpty()
+    try:
+        result = subprocess.run(
+            ["bash", launcher, "run", sha, fixture, "49152"],
+            stdin=terminal,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    finally:
+        os.close(terminal)
+        os.close(master)
+    assert result.returncode == 1, result.returncode
+    assert result.stdout == "", result.stdout
+    assert result.stderr.strip() == expected, result.stderr
+    assert not Path(fixture, "used").exists()
+PY
+printf '%s\n' 'Private phone fixture preparation and key preflight verified without a device.'
 node --test "$here/prepare-android.test.mjs"
