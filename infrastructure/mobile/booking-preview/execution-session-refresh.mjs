@@ -24,9 +24,9 @@ export function createExecutionSessionRefresher(
   async function removeSessions() {
     await Promise.allSettled([...pending]);
     const [published, temporary] = await Promise.all([
-      Promise.allSettled(written.map((path) => removeFinal(path))),
+      Promise.allSettled(written.map(async (path) => removeFinal(path))),
       Promise.allSettled(
-        pendingTemporaryRemovals.map((path) => removeTemporary(path)),
+        pendingTemporaryRemovals.map(async (path) => removeTemporary(path)),
       ),
     ]);
     // Let the host finish its other cleanup if only temporary files remain.
