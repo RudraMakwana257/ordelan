@@ -80,6 +80,23 @@ test(
     assert.match(accepted.stdout, /Staged private partner session input/);
     assert.equal(readFileSync(calls, "utf8"), "called\n".repeat(4));
 
+    const sessionWithNote = Buffer.from(
+      JSON.stringify({ ...JSON.parse(session), fixtureNote: "ગુજરાતી" }),
+    );
+    writeFileSync(source, sessionWithNote);
+    const validUtf8 = stage(source);
+    assert.equal(validUtf8.status, 0, validUtf8.stderr);
+    assert.equal(readFileSync(calls, "utf8"), "called\n".repeat(4));
+
+    const noteStart = sessionWithNote.indexOf(Buffer.from("ગુજરાતી"));
+    assert.notEqual(noteStart, -1);
+    sessionWithNote[noteStart] = 0xff;
+    writeFileSync(source, sessionWithNote);
+    assertRejected(stage(source), /Invalid UTF-8 in private fixture file/);
+
+    writeFileSync(source, `\uFEFF${session}`);
+    assertRejected(stage(source), /Invalid private fixture JSON/);
+
     const validProbe = stage("https://127.0.0.1:18443", [], "probe");
     assert.equal(validProbe.status, 0, validProbe.stderr);
     assert.equal(readFileSync(calls, "utf8"), "called\n".repeat(4));
