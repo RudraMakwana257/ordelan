@@ -177,6 +177,7 @@ function CataloguePreviewContent({ bookingConnection }: CataloguePreviewProps) {
       accessible
       accessibilityRole="header"
       accessibilityLanguage={locale}
+      {...(Platform.OS === "web" ? { tabIndex: -1 as const } : {})}
       onLayout={() => {
         if (!moveFocus.current || !heading.current) return;
         moveFocus.current = false;
