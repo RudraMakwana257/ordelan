@@ -10,6 +10,14 @@ const phases = [
   ["customer-final-read", "customer"],
 ];
 
+async function removeIfPresent(remove, path) {
+  try {
+    await remove(path);
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+}
+
 export function createExecutionSessionRefresher(
   root,
   issue,
@@ -24,9 +32,13 @@ export function createExecutionSessionRefresher(
   async function removeSessions() {
     await Promise.allSettled([...pending]);
     const [published, temporary] = await Promise.all([
-      Promise.allSettled(written.map(async (path) => removeFinal(path))),
       Promise.allSettled(
-        pendingTemporaryRemovals.map(async (path) => removeTemporary(path)),
+        written.map((path) => removeIfPresent(removeFinal, path)),
+      ),
+      Promise.allSettled(
+        pendingTemporaryRemovals.map((path) =>
+          removeIfPresent(removeTemporary, path),
+        ),
       ),
     ]);
     // Let the host finish its other cleanup if only temporary files remain.
@@ -72,7 +84,7 @@ export function createExecutionSessionRefresher(
           if (ownedTemporary) {
             // Cleanup cannot delay the next phase or change publication success.
             try {
-              await removeTemporary(temporary);
+              await removeIfPresent(removeTemporary, temporary);
             } catch {
               pendingTemporaryRemovals.push(temporary);
               globalThis.console.warn(
