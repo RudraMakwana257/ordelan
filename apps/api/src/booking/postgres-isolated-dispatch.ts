@@ -104,6 +104,11 @@ class PostgresDispatchTransaction implements DispatchTransaction {
        VALUES ($1, $2, $3, $4) ON CONFLICT (actor_id, operation, request_key) DO NOTHING`,
       [...key, command.hash],
     );
+    if (
+      insert.command !== "INSERT" ||
+      (insert.rowCount !== 0 && insert.rowCount !== 1)
+    )
+      missing();
     if (insert.rowCount === 1) return null;
     // A subsequent statement at READ COMMITTED observes the winner of a
     // concurrent insert. No request is returned from an unfinished claim.
