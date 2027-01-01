@@ -1,3 +1,15 @@
+import { VisualIcon } from "@ordelan/ui-mobile/visual-icon";
+import type { VisualIconName } from "@ordelan/ui-mobile/visual-icon";
+import {
+  color,
+  glass,
+  motion,
+  primaryControl,
+  primaryText,
+  radius,
+  space,
+  type,
+} from "@ordelan/ui-mobile/design-tokens";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { getCatalogueTranslation } from "@ordelan/ui-mobile/catalogue-copy";
 import {
@@ -153,20 +165,27 @@ export function StagingBookingPanel({
   const detail = (
     label: string,
     value: string,
-    options: { selectable?: boolean; testID?: string } = {},
+    options: {
+      selectable?: boolean;
+      testID?: string;
+      icon?: VisualIconName;
+    } = {},
   ) => (
     <View style={styles.detail}>
-      <Text style={styles.detailLabel} accessibilityLanguage={locale}>
-        {label}
-      </Text>
-      <Text
-        style={styles.detailValue}
-        accessibilityLanguage={locale}
-        selectable={options.selectable ?? false}
-        testID={options.testID}
-      >
-        {value}
-      </Text>
+      <VisualIcon name={options.icon ?? "info"} />
+      <View style={styles.detailCopy}>
+        <Text style={styles.detailLabel} accessibilityLanguage={locale}>
+          {label}
+        </Text>
+        <Text
+          style={styles.detailValue}
+          accessibilityLanguage={locale}
+          selectable={options.selectable ?? false}
+          testID={options.testID}
+        >
+          {value}
+        </Text>
+      </View>
     </View>
   );
 
@@ -174,23 +193,47 @@ export function StagingBookingPanel({
     <View
       style={[styles.card, flow.phase === "confirmed" && styles.confirmedCard]}
     >
-      <Text
-        style={styles.heading}
-        accessibilityRole="header"
-        accessibilityLanguage={locale}
-      >
-        {title}
-      </Text>
-      <Text
-        accessibilityLiveRegion="polite"
-        accessibilityLanguage={locale}
+      <View style={styles.headingRow}>
+        <View style={styles.headingIcon}>
+          <VisualIcon
+            name={
+              flow.phase === "confirmed" && flow.booking.status === "COMPLETED"
+                ? "status"
+                : flow.phase === "requested" || flow.phase === "send-uncertain"
+                  ? "pending"
+                  : flow.phase === "review"
+                    ? "receipt"
+                    : "calendar"
+            }
+            size={32}
+          />
+        </View>
+        <Text
+          style={styles.heading}
+          accessibilityRole="header"
+          accessibilityLanguage={locale}
+        >
+          {title}
+        </Text>
+      </View>
+      <View
         style={[
           styles.notice,
           flow.phase === "confirmed" && styles.confirmedNotice,
         ]}
       >
-        {notice}
-      </Text>
+        <VisualIcon name={flow.phase === "confirmed" ? "info" : "pending"} />
+        <Text
+          accessibilityLiveRegion="polite"
+          accessibilityLanguage={locale}
+          style={[
+            styles.noticeText,
+            flow.phase === "confirmed" && styles.confirmedNoticeText,
+          ]}
+        >
+          {notice}
+        </Text>
+      </View>
       {stage ? (
         <View style={styles.progress}>
           <View style={styles.progressHeading}>
@@ -237,12 +280,14 @@ export function StagingBookingPanel({
                   visit.startAt,
                   visit.endAt,
                 ),
+                { icon: "calendar" },
               )}
-              {detail(t("totalPrice"), price)}
+              {detail(t("totalPrice"), price, { icon: "rupee" })}
               {flow.phase === "review" &&
                 detail(
                   t("validUntil"),
                   formatStagingVisitTime(formatLocale, flow.quote.expiresAt),
+                  { icon: "clock" },
                 )}
             </>
           )}
@@ -250,6 +295,7 @@ export function StagingBookingPanel({
             detail(t("bookingId"), bookingId, {
               selectable: true,
               testID: "isolated-booking-id",
+              icon: "receipt",
             })}
           {lastVerified &&
             detail(
@@ -285,72 +331,77 @@ export function StagingBookingPanel({
 }
 
 const styles = StyleSheet.create({
-  card: {
-    padding: 18,
-    gap: 14,
-    borderRadius: 20,
-    borderColor: "#cad5c8",
-    borderWidth: 1,
-    backgroundColor: "#fffdf7",
+  card: { ...glass, padding: space.sm, gap: space.sm },
+  confirmedCard: { borderColor: color.reached },
+  headingRow: { flexDirection: "row", alignItems: "flex-start", gap: space.sm },
+  headingIcon: {
+    backgroundColor: color.tint,
+    padding: space.xs,
+    borderRadius: radius.small,
   },
-  confirmedCard: { borderColor: "#a2bca8" },
-  heading: { color: "#152d22", fontSize: 24, fontWeight: "700" },
+  heading: {
+    color: color.ink,
+    fontSize: type.section,
+    fontWeight: "700",
+    flex: 1,
+  },
   notice: {
-    color: "#644313",
-    backgroundColor: "#f7e8c6",
-    borderRadius: 12,
-    padding: 12,
-    fontSize: 16,
-    lineHeight: 23,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: space.xs,
+    backgroundColor: color.warningSurface,
+    borderRadius: radius.small,
+    padding: space.xs,
   },
-  confirmedNotice: { color: "#173b2a", backgroundColor: "#e2eee4" },
+  noticeText: { color: color.warning, fontSize: type.body, flex: 1 },
+  confirmedNotice: { backgroundColor: color.successSurface },
+  confirmedNoticeText: { color: color.success },
   progress: {
-    padding: 12,
-    borderRadius: 12,
-    backgroundColor: "#f0f3eb",
-    gap: 9,
+    padding: space.sm,
+    borderRadius: radius.small,
+    backgroundColor: color.inset,
+    gap: space.xs,
   },
   progressHeading: {
     flexDirection: "row",
     flexWrap: "wrap",
     justifyContent: "space-between",
     alignItems: "baseline",
-    gap: 6,
+    gap: space.xs,
   },
-  progressTitle: { color: "#163328", fontSize: 15, fontWeight: "600" },
-  progressStep: { color: "#46594c", fontSize: 15, fontWeight: "600" },
-  progressTrack: { flexDirection: "row", gap: 5 },
+  progressTitle: { color: color.ink, fontSize: type.body, fontWeight: "600" },
+  progressStep: {
+    color: color.muted,
+    fontSize: type.caption,
+    fontWeight: "600",
+  },
+  progressTrack: { flexDirection: "row", gap: space.micro },
   progressSegment: {
     flex: 1,
-    minHeight: 7,
-    backgroundColor: "#cdd8cc",
-    borderRadius: 4,
+    minHeight: space.xs,
+    backgroundColor: color.track,
+    borderRadius: space.micro,
   },
-  progressReached: { backgroundColor: "#73977c" },
-  progressCurrent: { backgroundColor: "#184132" },
-  details: { gap: 2, paddingBottom: 3 },
-  timeNote: { color: "#46594c", fontSize: 14, lineHeight: 20 },
+  progressReached: { backgroundColor: color.reached },
+  progressCurrent: { backgroundColor: color.accentDark },
+  details: { gap: space.micro, paddingBottom: space.micro },
+  timeNote: { color: color.muted, fontSize: type.caption },
   detail: {
-    borderBottomColor: "#cad5c8",
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: space.xs,
+    borderBottomColor: color.border,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    paddingVertical: 9,
-    gap: 4,
+    paddingVertical: space.xs,
   },
-  detailLabel: { color: "#46594c", fontSize: 15, fontWeight: "500" },
-  detailValue: { color: "#152d22", fontSize: 17, fontWeight: "600" },
-  button: {
-    minHeight: 50,
-    padding: 13,
-    justifyContent: "center",
-    alignItems: "center",
-    borderRadius: 13,
-    backgroundColor: "#174631",
+  detailCopy: { flex: 1, gap: space.micro },
+  detailLabel: {
+    color: color.muted,
+    fontSize: type.caption,
+    fontWeight: "500",
   },
-  buttonLabel: {
-    color: "#fffdf7",
-    fontWeight: "700",
-    fontSize: 17,
-    textAlign: "center",
-  },
-  pressed: { opacity: 0.82 },
+  detailValue: { color: color.ink, fontSize: type.body, fontWeight: "600" },
+  button: primaryControl,
+  buttonLabel: primaryText,
+  pressed: { opacity: motion.pressedOpacity },
 });
