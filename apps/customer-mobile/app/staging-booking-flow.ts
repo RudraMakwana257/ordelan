@@ -89,7 +89,7 @@ export const initialBookingFlow = { phase: "idle", operation: 0 } as const;
 
 export function reduceBookingFlow<
   Quote extends QuotePointer,
-  Booking extends BookingPointer,
+  Booking extends BookingPointer & { readonly version: number },
 >(
   state: BookingFlow<Quote, Booking>,
   event: BookingEvent<Quote, Booking>,
@@ -172,14 +172,20 @@ export function reduceBookingFlow<
           ? state.phase === "sending" && event.booking.status === "REQUESTED"
           : state.phase === "reopening" &&
             state.bookingId === event.booking.id.toLowerCase();
-      return expected
-        ? {
-            phase:
-              event.booking.status === "REQUESTED" ? "requested" : "confirmed",
-            operation: state.operation,
-            booking: event.booking,
-          }
-        : state;
+      if (!expected) return state;
+      if (
+        state.phase === "reopening" &&
+        state.lastVerified &&
+        event.booking.version < state.lastVerified.version
+      ) {
+        // Keep the verified snapshot visible with a retryable status read.
+        return { ...state, phase: "read-unavailable" };
+      }
+      return {
+        phase: event.booking.status === "REQUESTED" ? "requested" : "confirmed",
+        operation: state.operation,
+        booking: event.booking,
+      };
     }
     case "read-unavailable":
       return state.phase === "reopening"

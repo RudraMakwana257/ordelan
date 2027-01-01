@@ -28,6 +28,12 @@ function executionConnection(replies) {
           )
             statement = "claim";
           if (sql.startsWith("SELECT c.request_hash")) statement = "receipt";
+          if (sql.startsWith("INSERT INTO ordelan.synthetic_execution_history"))
+            statement = "history";
+          if (sql.startsWith("INSERT INTO ordelan.outbox_events"))
+            statement = "outbox";
+          if (sql.startsWith("UPDATE ordelan.synthetic_execution_commands"))
+            statement = "finish";
           commands.push(statement);
           const reply = replies[statement];
           if (reply instanceof Error) throw reply;
@@ -176,3 +182,61 @@ for (const [name, reply, discard] of [
     assert.deepEqual(releases, [discard]);
   });
 }
+
+test("execution commits only acknowledged history and receipt-link writes", async (t) => {
+  const job = {
+    bookingId: "synthetic-booking",
+    version: 2,
+    status: "ASSIGNED",
+  };
+  const history = {
+    command: "INSERT",
+    rowCount: 1,
+    rows: [{ booking_id: job.bookingId, version: 3, status: "EN_ROUTE" }],
+  };
+  const finish = { command: "UPDATE", rowCount: 1 };
+  const afterHistory = ["identity", begin, "history", "outbox", "finish"];
+  for (const [name, historyReply, finishReply, expected] of [
+    ["valid acknowledgements", history, finish, [...afterHistory, "COMMIT"]],
+    [
+      "wrong history command",
+      { ...history, command: "SELECT" },
+      finish,
+      ["identity", begin, "history", "ROLLBACK"],
+    ],
+    [
+      "wrong history row count",
+      { ...history, rowCount: 0 },
+      finish,
+      ["identity", begin, "history", "ROLLBACK"],
+    ],
+    [
+      "wrong receipt-link command",
+      history,
+      { ...finish, command: "SELECT" },
+      [...afterHistory, "ROLLBACK"],
+    ],
+  ]) {
+    await t.test(name, async () => {
+      const { store, commands } = executionConnection({
+        [begin]: "BEGIN",
+        history: historyReply,
+        outbox: { command: "INSERT", rowCount: 1 },
+        finish: finishReply,
+        COMMIT: "COMMIT",
+        ROLLBACK: "ROLLBACK",
+      });
+      const result = store.transaction((tx) =>
+        tx.append(claim, job, "EN_ROUTE"),
+      );
+      if (name === "valid acknowledgements")
+        assert.deepEqual(await result, {
+          bookingId: job.bookingId,
+          version: 3,
+          status: "EN_ROUTE",
+        });
+      else await assert.rejects(result, { code: "SERVICE_UNAVAILABLE" });
+      assert.deepEqual(commands, expected);
+    });
+  }
+});
