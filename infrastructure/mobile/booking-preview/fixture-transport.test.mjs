@@ -85,7 +85,7 @@ test("the workflow summary appends only the fixed transport counters", async (t)
     "Existing summary\n\n### Fixture transport\n\n" +
       "```text\n" +
       counters +
-      "\nfixture-http-outcomes: other 1xx=0 2xx=0 3xx=0 4xx=0 5xx=0 unfinished=1\n" +
+      "\nfixture-http-outcomes: other 1xx=0 2xx=0 3xx=0 4xx=0 5xx=0 closed-before-finish=0 unfinished=1\n" +
       "```\n",
   );
   assert.doesNotMatch(counters, /synthetic-private-path/);
@@ -147,9 +147,10 @@ test("the workflow summary distinguishes fixture replies from unfinished request
   const server = new EventEmitter();
   const summarize = observeFixtureTransport(server, summaryPath);
   const socket = {};
-  for (const statusCode of [200, 403, 503, null]) {
+  for (const outcome of [200, 403, 503, "closed", "pending"]) {
     const response = new EventEmitter();
-    response.statusCode = statusCode;
+    response.statusCode = typeof outcome === "number" ? outcome : 200;
+    response.writableFinished = false;
     server.emit(
       "request",
       {
@@ -160,14 +161,18 @@ test("the workflow summary distinguishes fixture replies from unfinished request
       },
       response,
     );
-    if (statusCode !== null) response.emit("finish");
+    if (typeof outcome === "number") {
+      response.writableFinished = true;
+      response.emit("finish");
+    }
+    if (outcome !== "pending") response.emit("close");
   }
 
   summarize();
   const report = await readFile(summaryPath, "utf8");
   assert.match(
     report,
-    /^fixture-http-outcomes: partner-inbox 1xx=0 2xx=1 3xx=0 4xx=1 5xx=1 unfinished=1$/m,
+    /^fixture-http-outcomes: partner-inbox 1xx=0 2xx=1 3xx=0 4xx=1 5xx=1 closed-before-finish=1 unfinished=1$/m,
   );
   assert.doesNotMatch(report, /synthetic-secret|\/v1\//);
 });

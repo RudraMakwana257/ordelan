@@ -47,7 +47,7 @@ export function observeFixtureTransport(
   arrivals.set("other", 0);
   const responseCounts = new Map();
   for (const category of arrivals.keys())
-    responseCounts.set(category, [0, 0, 0, 0, 0]);
+    responseCounts.set(category, { classes: [0, 0, 0, 0, 0], closed: 0 });
   server.on("connection", () => tcp++);
   server.on("secureConnection", (socket) => {
     tls++;
@@ -62,10 +62,14 @@ export function observeFixtureTransport(
           verb === method && typeof url === "string" && pattern.test(url),
       )?.[0] ?? "other";
     arrivals.set(category, arrivals.get(category) + 1);
+    const counts = responseCounts.get(category);
     response?.once("finish", () => {
-      const counts = responseCounts.get(category);
       const statusClass = Math.trunc(response.statusCode / 100);
-      if (statusClass >= 1 && statusClass <= 5) counts[statusClass - 1]++;
+      if (statusClass >= 1 && statusClass <= 5)
+        counts.classes[statusClass - 1]++;
+    });
+    response?.once("close", () => {
+      if (!response.writableFinished) counts.closed++;
     });
   });
   server.on("tlsClientError", (error) => {
@@ -87,10 +91,10 @@ export function observeFixtureTransport(
       const outcomes = [];
       for (const [category, arrivalsCount] of arrivals) {
         if (arrivalsCount === 0) continue;
-        const counts = responseCounts.get(category);
+        const { classes: counts, closed } = responseCounts.get(category);
         const completed = counts.reduce((total, count) => total + count, 0);
         outcomes.push(
-          `fixture-http-outcomes: ${category} 1xx=${counts[0]} 2xx=${counts[1]} 3xx=${counts[2]} 4xx=${counts[3]} 5xx=${counts[4]} unfinished=${arrivalsCount - completed}`,
+          `fixture-http-outcomes: ${category} 1xx=${counts[0]} 2xx=${counts[1]} 3xx=${counts[2]} 4xx=${counts[3]} 5xx=${counts[4]} closed-before-finish=${closed} unfinished=${arrivalsCount - completed - closed}`,
         );
       }
       const report = [summary, ...outcomes].join("\n");
