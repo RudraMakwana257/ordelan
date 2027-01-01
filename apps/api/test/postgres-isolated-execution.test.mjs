@@ -211,6 +211,39 @@ test("execution commits only acknowledged history and receipt-link writes", asyn
       ["identity", begin, "history", "ROLLBACK"],
     ],
     [
+      "missing history receipt",
+      { ...history, rows: [] },
+      finish,
+      ["identity", begin, "history", "ROLLBACK"],
+    ],
+    [
+      "duplicate history receipts",
+      { ...history, rows: [...history.rows, ...history.rows] },
+      finish,
+      ["identity", begin, "history", "ROLLBACK"],
+    ],
+    [
+      "wrong history booking",
+      {
+        ...history,
+        rows: [{ ...history.rows[0], booking_id: "different-booking" }],
+      },
+      finish,
+      ["identity", begin, "history", "ROLLBACK"],
+    ],
+    [
+      "wrong history version",
+      { ...history, rows: [{ ...history.rows[0], version: 4 }] },
+      finish,
+      ["identity", begin, "history", "ROLLBACK"],
+    ],
+    [
+      "wrong history status",
+      { ...history, rows: [{ ...history.rows[0], status: "ARRIVED" }] },
+      finish,
+      ["identity", begin, "history", "ROLLBACK"],
+    ],
+    [
       "wrong receipt-link command",
       history,
       { ...finish, command: "SELECT" },

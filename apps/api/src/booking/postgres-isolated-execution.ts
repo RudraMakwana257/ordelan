@@ -114,13 +114,22 @@ class PostgresExecutionTransaction implements ExecutionTransaction {
     current: ExecutionJob,
     next: ExecutionStatus,
   ) {
+    const nextVersion = current.version + 1;
     const written = await this.db.query<ReceiptRow>(
       `INSERT INTO ordelan.synthetic_execution_history (booking_id, version, status, actor_id, recorded_at)
        VALUES ($1, $2, $3, $4, clock_timestamp()) RETURNING booking_id, version, status`,
-      [current.bookingId, current.version + 1, next, command.actorId],
+      [current.bookingId, nextVersion, next, command.actorId],
     );
-    if (written.command !== "INSERT" || written.rowCount !== 1) missing();
-    const row = written.rows[0] ?? missing();
+    const [row] = written.rows;
+    if (
+      written.command !== "INSERT" ||
+      written.rowCount !== 1 ||
+      written.rows.length !== 1 ||
+      row?.booking_id !== current.bookingId ||
+      row.version !== nextVersion ||
+      row.status !== next
+    )
+      missing();
     await appendOutboxEvent(this.db, {
       eventId: randomUUID(),
       aggregateId: current.bookingId,
