@@ -7,10 +7,11 @@ import {
   mkdtemp,
   readFile,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import process from "node:process";
 import test from "node:test";
 import { URL } from "node:url";
@@ -18,7 +19,7 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 
-async function assertRejectedCa(prepare, stderr) {
+async function assertRejectedBeforePrebuild(prepare, stderr) {
   const root = await mkdtemp(join(tmpdir(), "ordelan-android-ca-"));
   try {
     const preview = join(root, "infrastructure/mobile/phone-preview");
@@ -33,7 +34,7 @@ async function assertRejectedCa(prepare, stderr) {
     await writeFile(join(app, "app.json"), config);
     await writeFile(join(app, "package.json"), manifest);
     const ca = join(root, "ca.pem");
-    await prepare(ca);
+    await prepare(ca, app);
 
     await assert.rejects(
       run(
@@ -53,24 +54,42 @@ async function assertRejectedCa(prepare, stderr) {
 }
 
 test("Android preparation promptly rejects a CA pipe without modifying the checkout", async () => {
-  await assertRejectedCa(
+  await assertRejectedBeforePrebuild(
     (ca) => run("mkfifo", ["-m", "600", ca]),
     /Expected a regular public CA file/,
   );
 });
 
 test("Android preparation rejects an oversized CA file without modifying the checkout", async () => {
-  await assertRejectedCa(
+  await assertRejectedBeforePrebuild(
     (ca) => writeFile(ca, "a".repeat(64 * 1024 + 1)),
     /Public CA file exceeds 64 KiB/,
   );
 });
 
 test("a CA file at the read limit still reaches PEM validation", async () => {
-  await assertRejectedCa(
+  await assertRejectedBeforePrebuild(
     (ca) => writeFile(ca, "a".repeat(64 * 1024)),
     /Expected one public PEM certificate/,
   );
+});
+
+test("Android preparation refuses dangling links at generated paths", async (t) => {
+  for (const output of [
+    "android",
+    "app/phone-fixture.local.tsx",
+    "app/phone-session.local.ts",
+    "app/native-booking-bootstrap.local.ts",
+  ]) {
+    await t.test(output, async () => {
+      await assertRejectedBeforePrebuild(async (ca, app) => {
+        const path = join(app, output);
+        await mkdir(dirname(path), { recursive: true });
+        await symlink(join(app, "missing-output"), path);
+        await writeFile(ca, "unused public CA");
+      }, /Use a fresh disposable checkout/);
+    });
+  }
 });
 
 async function assertPrebuildFailure(

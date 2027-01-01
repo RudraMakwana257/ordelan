@@ -7,8 +7,8 @@ import { X509Certificate } from "node:crypto";
 import {
   closeSync,
   constants,
-  existsSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -63,7 +63,7 @@ if (
     entry,
     session,
     join(entryDir, "native-booking-bootstrap.local.ts"),
-  ].some(existsSync)
+  ].some((path) => lstatSync(path, { throwIfNoEntry: false }) !== undefined)
 )
   throw new Error(
     "Use a fresh disposable checkout with the original application configuration",
