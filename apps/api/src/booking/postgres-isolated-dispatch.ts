@@ -206,11 +206,12 @@ class PostgresDispatchTransaction implements DispatchTransaction {
   }
 
   async createOffer(command: Command, booking: Candidate, partnerId: string) {
+    const offerId = randomUUID();
     const result = await this.db.query<OfferRow>(
       `INSERT INTO ordelan.synthetic_dispatch_offers (id, booking_id, partner_id, expires_at)
        VALUES ($1, $2, $3, $4) ON CONFLICT (booking_id) DO NOTHING
        RETURNING id, booking_id, partner_id, expires_at`,
-      [randomUUID(), booking.bookingId, partnerId, booking.cutoff],
+      [offerId, booking.bookingId, partnerId, booking.cutoff],
     );
     if (
       result.command !== "INSERT" ||
@@ -220,7 +221,14 @@ class PostgresDispatchTransaction implements DispatchTransaction {
       missing();
     const row = result.rows[0];
     if (!row) throw new DispatchFailure("BOOKING_CONFLICT");
-    await this.finish(command, "offer", row.id);
+    if (
+      row.id !== offerId ||
+      row.booking_id !== booking.bookingId ||
+      row.partner_id !== partnerId ||
+      row.expires_at.getTime() !== booking.cutoff.getTime()
+    )
+      missing();
+    await this.finish(command, "offer", offerId);
     return created(row);
   }
 

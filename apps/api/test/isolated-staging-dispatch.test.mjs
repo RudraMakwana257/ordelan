@@ -414,7 +414,7 @@ test("dispatch verifies the write and receipt link before committing", async (t)
             id: offer.id,
             booking_id: booking.bookingId,
             partner_id: offer.partnerId,
-            expires_at: offer.expiresAt,
+            expires_at: booking.cutoff,
           },
         ]
       : [
@@ -426,8 +426,23 @@ test("dispatch verifies the write and receipt link before committing", async (t)
         ];
     const confirmed = { command: "INSERT", rowCount: 1, rows };
     const link = { command: "UPDATE", rowCount: 1 };
-    for (const [label, write, finish, code, tail] of [
+    for (const [label, write, finish, code, tail, patch] of [
       ["confirmed", confirmed, link, undefined, ["finish", "COMMIT"]],
+      ...(isOffer
+        ? [
+            ["offer identity", { id: "different-offer" }],
+            ["booking identity", { booking_id: "different-booking" }],
+            ["partner identity", { partner_id: "different-partner" }],
+            ["expiry", { expires_at: new Date(0) }],
+          ].map(([field, patch]) => [
+            `wrong returned ${field}`,
+            confirmed,
+            link,
+            "SERVICE_UNAVAILABLE",
+            ["ROLLBACK"],
+            patch,
+          ])
+        : []),
       [
         "no match",
         { command: "INSERT", rowCount: 0, rows: [] },
@@ -459,11 +474,12 @@ test("dispatch verifies the write and receipt link before committing", async (t)
     ]) {
       await t.test(`${action}: ${label}`, async () => {
         const trace = [];
+        let insertedId;
         const store = new PostgresIsolatedDispatch(
           {
             async connect() {
               return {
-                async query(sql) {
+                async query(sql, values) {
                   if (sql.includes("AS ok")) return { rows: [{ ok: true }] };
                   if (
                     sql.startsWith(
@@ -474,12 +490,18 @@ test("dispatch verifies the write and receipt link before committing", async (t)
                     )
                   ) {
                     trace.push("write");
-                    return write;
+                    if (!isOffer || write.rows.length === 0) return write;
+                    [insertedId] = values;
+                    return {
+                      ...write,
+                      rows: [{ ...write.rows[0], id: insertedId, ...patch }],
+                    };
                   }
                   if (
                     sql.startsWith("UPDATE ordelan.synthetic_dispatch_commands")
                   ) {
                     trace.push("finish");
+                    if (isOffer) assert.equal(values[3], insertedId);
                     return finish;
                   }
                   if (sql.startsWith("DELETE"))
@@ -502,7 +524,17 @@ test("dispatch verifies the write and receipt link before committing", async (t)
             : tx.acceptOffer(claim, offer, booking, initial),
         );
         if (code) await assert.rejects(result, { code });
-        else assert.deepEqual(await result, isOffer ? created : accepted);
+        else
+          assert.deepEqual(
+            await result,
+            isOffer
+              ? {
+                  ...created,
+                  id: insertedId,
+                  expiresAt: booking.cutoff.toISOString(),
+                }
+              : accepted,
+          );
         assert.deepEqual(trace, ["BEGIN", "write", ...tail]);
       });
     }
