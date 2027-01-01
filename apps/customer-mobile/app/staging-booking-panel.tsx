@@ -298,10 +298,11 @@ export function StagingBookingPanel({
               icon: "receipt",
             })}
           {lastVerified &&
-            lastVerified.status !== "REQUESTED" &&
             detail(
               execution.lastVerifiedStatus,
-              execution.states[lastVerified.status],
+              lastVerified.status === "REQUESTED"
+                ? t("notConfirmed")
+                : execution.states[lastVerified.status],
             )}
           {pendingRequest &&
             detail(
