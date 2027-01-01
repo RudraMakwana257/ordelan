@@ -44,6 +44,27 @@ class ProvisionSessionTests(unittest.TestCase):
                     self.assertEqual(result.stdout, "")
                     self.assertFalse((container / "Library").exists())
 
+    def test_session_file_read_is_bounded_before_parsing_or_writing(self):
+        payload = {
+            "origin": "https://127.0.0.1:12345",
+            "bearer": "synthetic.fixture.session",
+        }
+        encoded = json.dumps(payload).encode("utf-8")
+        limit = 16 * 1024
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            container = root / "CoreSimulator" / "Devices" / "synthetic-app"
+            container.mkdir(parents=True)
+            fixture = root / "session.json"
+            fixture.write_bytes(encoded.ljust(limit + 1))
+            fixture.chmod(0o600)
+            with self.assertRaisesRegex(ValueError, "Test session file exceeds 16 KiB"):
+                provisioner["provision"](fixture, container)
+            self.assertFalse((container / "Library").exists())
+
+            fixture.write_bytes(encoded.ljust(limit))
+            self.assertEqual(provisioner["read_private_fixture"](fixture), payload)
+
     def test_group_readable_regular_session_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
