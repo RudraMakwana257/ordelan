@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import process from "node:process";
+import { setTimeout } from "node:timers";
 import { createFounderQueueClient } from "./founder-queue-client.mjs";
 import { createFounderOfferJournal } from "./founder-offer-journal.mjs";
 import { startFounderQueuePreview } from "./founder-queue-preview.mjs";
@@ -15,7 +16,11 @@ try {
   const location = await stat(directory);
   if (!location.isDirectory() || (location.mode & 0o077) !== 0)
     throw new Error("Expected a private disposable fixture directory");
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  // Opening a pipe must not block before the descriptor's type is checked.
+  const file = await open(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
   let fixture;
   try {
     const info = await file.stat();
