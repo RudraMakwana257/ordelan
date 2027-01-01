@@ -13,19 +13,21 @@ if (
 
 const app = await NestFactory.create(AppModule, createApiAdapter());
 app.enableShutdownHooks();
+let url: string;
 try {
   await app.listen(port, "127.0.0.1");
-} catch (listenError) {
+  url = await app.getUrl();
+} catch (startupError) {
   try {
     await app.close();
   } catch (closeError) {
     throw new AggregateError(
-      [listenError, closeError],
+      [startupError, closeError],
       "API listener startup and cleanup failed",
       { cause: closeError },
     );
   }
   console.error(JSON.stringify({ event: "api.listen_failed", port }));
-  throw listenError;
+  throw startupError;
 }
-console.info(JSON.stringify({ event: "api.started", url: await app.getUrl() }));
+console.info(JSON.stringify({ event: "api.started", url }));

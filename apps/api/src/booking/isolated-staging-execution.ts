@@ -94,18 +94,28 @@ export class IsolatedStagingExecution extends StagingExecutionPort {
       // Reauthorize the object even on replay. A historical receipt is never
       // returned to a different actor, booking or fixture.
       if (!current) throw new ExecutionFailure("NOT_FOUND");
-      if (previous) {
-        if (previous.bookingId !== current.bookingId)
-          throw new ExecutionFailure("SERVICE_UNAVAILABLE");
-        return previous;
-      }
+      if (current.bookingId !== input.bookingId)
+        throw new ExecutionFailure("SERVICE_UNAVAILABLE");
       if (
-        current.status !== previousStatus ||
-        current.version !== input.bookingVersion
+        !previous &&
+        (current.status !== previousStatus ||
+          current.version !== input.bookingVersion)
       ) {
         throw new ExecutionFailure("EXECUTION_CONFLICT");
       }
-      return tx.append(command, current, nextStatus);
+
+      // Receipts describe the requested transition, even on a later replay.
+      const result =
+        previous ?? (await tx.append(command, current, nextStatus));
+      if (
+        result.bookingId !== current.bookingId ||
+        result.version !== input.bookingVersion + 1 ||
+        result.status !== nextStatus ||
+        (previous && result.version > current.version)
+      ) {
+        throw new ExecutionFailure("SERVICE_UNAVAILABLE");
+      }
+      return result;
     });
   }
 }

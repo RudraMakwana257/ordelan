@@ -118,17 +118,160 @@ test("a visible credential acknowledges the phase even if its temporary cleanup 
     await refresh.issueNext();
     assert.deepEqual(roles, ["partner", "customer", "customer"]);
     assert.throws(() => refresh.issueNext(), /Unexpected/);
-    const disposal = refresh.dispose();
+    const disposal = Promise.all([refresh.dispose(), refresh.dispose()]);
     // Without the pending-operation wait, removeFinal is invoked before
     // dispose returns its promise. Asserting entry, not completion, is decisive.
     assert.deepEqual(finalRemovals, []);
     releaseCleanup();
     await first;
     await disposal;
+    await refresh.dispose();
     assert.equal(finalRemovals.length, 3);
     assert.deepEqual(await readdir(root), []);
   } finally {
     releaseCleanup();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("shutdown retries a temporary removal without delaying the next phase", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ordelan-session-"));
+  let failedPath;
+  let attempts = 0;
+  const refresh = createExecutionSessionRefresher(
+    root,
+    async (role) => ({ role, bearer: `synthetic-${role}` }),
+    {
+      async removeTemporary(path) {
+        if (++attempts === 1) {
+          failedPath = path;
+          throw new Error("Synthetic temporary removal failure");
+        }
+        await unlink(path);
+      },
+    },
+  );
+  try {
+    await refresh.issueNext();
+    await refresh.issueNext();
+    assert.equal(
+      JSON.parse(await readFile(failedPath, "utf8")).bearer,
+      "synthetic-partner",
+    );
+    await refresh.dispose();
+    assert.equal(attempts, 3);
+    assert.deepEqual(await readdir(root), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a persistent temporary removal failure lets host cleanup continue", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "ordelan-session-"));
+  const failure = new Error("Synthetic persistent removal failure");
+  const warnings = t.mock.method(globalThis.console, "warn", () => {});
+  const refresh = createExecutionSessionRefresher(
+    root,
+    async () => ({ bearer: "synthetic-partner" }),
+    {
+      async removeTemporary() {
+        throw failure;
+      },
+    },
+  );
+  try {
+    await refresh.issueNext();
+    await refresh.dispose();
+    await assert.rejects(stat(join(root, "partner-execution-session.json")), {
+      code: "ENOENT",
+    });
+    assert.deepEqual(
+      warnings.mock.calls.map((call) => call.arguments),
+      [
+        ["Could not remove a disposable execution session temporary file."],
+        [
+          "Could not remove a disposable execution session temporary file at shutdown.",
+        ],
+      ],
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("shutdown callers all receive a published file removal failure", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "ordelan-session-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const failure = new Error("Synthetic published removal failure");
+  let attempts = 0;
+  const refresh = createExecutionSessionRefresher(
+    root,
+    async () => ({ bearer: "synthetic-partner" }),
+    {
+      async removeFinal() {
+        attempts++;
+        throw failure;
+      },
+    },
+  );
+  await refresh.issueNext();
+  const requireFailure = (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.deepEqual(error.errors, [failure]);
+    return true;
+  };
+  await Promise.all([
+    assert.rejects(refresh.dispose(), requireFailure),
+    assert.rejects(refresh.dispose(), requireFailure),
+  ]);
+  await assert.rejects(refresh.dispose(), requireFailure);
+  assert.equal(attempts, 1);
+  assert.throws(() => refresh.issueNext(), /Unexpected/);
+});
+
+test("synchronous cleanup failures cannot skip other owned removals", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "ordelan-session-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const failure = new Error("Synthetic synchronous published removal failure");
+  const temporaryFailure = new Error(
+    "Synthetic synchronous temporary removal failure",
+  );
+  const warnings = t.mock.method(globalThis.console, "warn", () => {});
+  const finalAttempts = [];
+  let temporaryAttempts = 0;
+  const refresh = createExecutionSessionRefresher(
+    root,
+    async () => ({ bearer: "synthetic-session" }),
+    {
+      removeFinal(path) {
+        finalAttempts.push(path);
+        if (path.endsWith("partner-execution-session.json")) throw failure;
+        return unlink(path);
+      },
+      removeTemporary(path) {
+        if (++temporaryAttempts === 1 || temporaryAttempts === 4)
+          throw temporaryFailure;
+        return unlink(path);
+      },
+    },
+  );
+  await refresh.issueNext();
+  await refresh.issueNext();
+  await refresh.issueNext();
+  const disposal = refresh.dispose();
+  await assert.rejects(disposal, (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.deepEqual(error.errors, [failure]);
+    return true;
+  });
+  assert.equal(refresh.dispose(), disposal);
+  assert.equal(finalAttempts.length, 3);
+  assert.equal(temporaryAttempts, 4);
+  await assert.rejects(stat(join(root, "customer-confirmation-session.json")), {
+    code: "ENOENT",
+  });
+  await assert.rejects(stat(join(root, "customer-final-read-session.json")), {
+    code: "ENOENT",
+  });
+  assert.equal(warnings.mock.calls.length, 2);
 });
