@@ -67,6 +67,31 @@ test("all safety locales render their bundled ICU messages", () => {
   }
 });
 
+test("Safety Help choice labels render a complete named ICU message in each locale", () => {
+  const expected = {
+    en: "Guidance language: English",
+    hi: "जानकारी की भाषा: हिन्दी",
+    gu: "માહિતીની ભાષા: ગુજરાતી",
+    "hi-Latn": "Jaankari ki language: Hinglish",
+    "gu-Latn": "Mahiti ni language: Gujlish",
+  };
+  for (const { id, label } of safetyLocales) {
+    assert.deepEqual(messageArguments(safetyMessages[id].languageOption), [
+      "languageName:string",
+    ]);
+    assert.equal(
+      getSafetyTranslation(id)("languageOption", { languageName: label }),
+      expected[id],
+    );
+    const sample = "Sample language name";
+    assert.ok(
+      getSafetyTranslation(id)("languageOption", {
+        languageName: sample,
+      }).includes(sample),
+    );
+  }
+});
+
 test("unsupported safety locales fall back to complete English messages", () => {
   const english = getSafetyTranslation("en");
   const fallback = getSafetyTranslation("unsupported");
@@ -74,6 +99,11 @@ test("unsupported safety locales fall back to complete English messages", () => 
   for (const key of plainMessageKeys) {
     assert.equal(fallback(key), english(key));
   }
+  const languageArgs = { languageName: "English" };
+  assert.equal(
+    fallback("languageOption", languageArgs),
+    english("languageOption", languageArgs),
+  );
   for (const key of emergencyMessageKeys) {
     const args = { emergencyNumber: testEmergencyNumber };
     assert.equal(fallback(key, args), english(key, args));

@@ -10,7 +10,7 @@ import {
   space,
   type,
 } from "@ordelan/ui-mobile/design-tokens";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
   executionCopy,
@@ -39,7 +39,8 @@ export function ExecutionPartnerPanel({
     undefined,
   );
   const copy = executionCopy[locale];
-  useEffect(() => {
+  // An execution panel removed with its fixture must reject queued old taps.
+  useLayoutEffect(() => {
     const flow = createExecutionFlow(client, expectedBookingId, setState);
     controller.current = flow;
     void flow.refresh();

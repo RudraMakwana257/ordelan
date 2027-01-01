@@ -10,7 +10,7 @@ import {
   space,
   type,
 } from "@ordelan/ui-mobile/design-tokens";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SafetyHelp } from "@ordelan/ui-mobile";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
@@ -116,7 +116,8 @@ export function OfferScreen({ readFixture }: { readFixture: ReadFixture }) {
   const [locale, setLocale] = useState<OfferLocale>("en");
   const flow = useRef<ReturnType<typeof createOfferFlow> | null>(null);
   useEffect(() => localePreference.restore(setLocale).cancel, []);
-  useEffect(() => {
+  // Disable the previous session at commit, before any queued tap can run.
+  useLayoutEffect(() => {
     let active = true;
     async function initialize() {
       try {
