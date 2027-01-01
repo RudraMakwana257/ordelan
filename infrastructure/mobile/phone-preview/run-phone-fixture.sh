@@ -95,8 +95,16 @@ if ! certificate_public_key=$("$fixture_openssl" x509 -in "$d/cert.pem" -pubkey 
    [[ -z "$certificate_public_key" ]]; then
   fail 'Could not read the fixture leaf certificate public key.'
 fi
-if ! derived_public_key=$("$fixture_openssl" pkey -in "$d/key.pem" -pubout 2>/dev/null) ||
-   [[ -z "$derived_public_key" ]]; then
+# The prepared key is unencrypted. Node rejects encrypted keys without
+# prompting or reading the operator's terminal input.
+if ! derived_public_key=$(node --input-type=module - "$d/key.pem" 2>/dev/null <<'JS'
+import { createPrivateKey, createPublicKey } from "node:crypto";
+import { readFileSync } from "node:fs";
+import process from "node:process";
+const key = createPrivateKey(readFileSync(process.argv[2]));
+process.stdout.write(createPublicKey(key).export({ type: "spki", format: "pem" }));
+JS
+) || [[ -z "$derived_public_key" ]]; then
   fail 'Could not read the fixture leaf private key.'
 fi
 [[ "$certificate_public_key" = "$derived_public_key" ]] ||
