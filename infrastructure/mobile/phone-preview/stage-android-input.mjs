@@ -27,6 +27,7 @@ if (
     "Usage: node stage-android-input.mjs {customer|partner} <adb-serial> {probe <HTTPS-loopback-origin>|session <private-fixture-file>|discard}",
   );
 const appId = `in.ordelan.local.${role}.phonetest`;
+const privateUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 function parsePrivateJson(value) {
   try {
     return JSON.parse(value);
@@ -60,10 +61,7 @@ function readPrivateSession(path) {
     let sessionText;
     try {
       // Preserve a leading BOM so the JSON parser still rejects it.
-      sessionText = new TextDecoder("utf-8", {
-        fatal: true,
-        ignoreBOM: true,
-      }).decode(bytes.subarray(0, length));
+      sessionText = privateUtf8.decode(bytes.subarray(0, length));
     } catch {
       throw new Error("Invalid UTF-8 in private fixture file");
     }
@@ -133,10 +131,15 @@ if (kind === "probe") {
     throw new Error("Invalid synthetic role session");
   const sessionOrigin = origin(session.origin);
   const pieces = session.bearer.split(".");
-  if (pieces.length !== 3) throw new Error("Invalid fixture bearer");
-  const claims = parsePrivateJson(
-    Buffer.from(pieces[1], "base64url").toString("utf8"),
-  );
+  if (pieces.length !== 3 || pieces.some((piece) => !/^[\w-]+$/.test(piece)))
+    throw new Error("Invalid fixture bearer");
+  let claimsText;
+  try {
+    claimsText = privateUtf8.decode(Buffer.from(pieces[1], "base64url"));
+  } catch {
+    throw new Error("Invalid UTF-8 in private fixture bearer");
+  }
+  const claims = parsePrivateJson(claimsText);
   if (typeof claims?.exp !== "number")
     throw new Error("Invalid or expired private fixture bearer");
   const expiry = claims.exp * 1000;

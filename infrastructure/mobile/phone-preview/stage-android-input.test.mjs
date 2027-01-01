@@ -22,7 +22,7 @@ const script = fileURLToPath(
 test(
   "Android staging validates the private session before invoking ADB",
   { skip: process.platform === "win32" },
-  (t) => {
+  async (t) => {
     const directory = mkdtempSync(join(tmpdir(), "ordelan-android-handoff-"));
     t.after(() => rmSync(directory, { recursive: true, force: true }));
     // Mark an attempted handoff without using ADB or exposing staged data.
@@ -126,6 +126,32 @@ test(
         /Invalid or expired private fixture bearer/,
       );
     }
+
+    const validSession = JSON.parse(session);
+    await t.test("rejects malformed bearer segments before ADB", () => {
+      const [, encoded] = validSession.bearer.split(".");
+      for (const bearer of [
+        `.${encoded}.placeholder`,
+        `synthetic.${encoded}=.placeholder`,
+        `synthetic.${encoded}.`,
+      ]) {
+        writeFileSync(source, JSON.stringify({ ...validSession, bearer }));
+        assertRejected(stage(source), /Invalid fixture bearer/);
+      }
+    });
+
+    await t.test("rejects non-UTF-8 bearer claims before ADB", () => {
+      const marker = Buffer.from("ગુજરાતી");
+      const bytes = Buffer.from(
+        JSON.stringify({ ...claims, note: marker.toString("utf8") }),
+      );
+      const start = bytes.indexOf(marker);
+      assert.notEqual(start, -1);
+      bytes[start] = 0xff;
+      const bearer = `synthetic.${bytes.toString("base64url")}.placeholder`;
+      writeFileSync(source, JSON.stringify({ ...validSession, bearer }));
+      assertRejected(stage(source), /Invalid UTF-8 in private fixture bearer/);
+    });
 
     writeFileSync(source, session.padEnd(60001, " "));
     assertRejected(stage(source));
