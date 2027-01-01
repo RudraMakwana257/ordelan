@@ -426,3 +426,25 @@ test("a stalled bootstrap identifies its stage and ignores late resolution", asy
     });
   }
 });
+
+test("cancelling one join leaves a second join with the same listener active", async () => {
+  const updates = [];
+  const listener = (update) => updates.push(update);
+  let starts = 0;
+  const join = shareNativeBookingBootstrap(async (report) => {
+    starts++;
+    return { report };
+  });
+  const first = join(listener);
+  const second = join(listener);
+  const connection = await first.ready;
+  assert.equal(await second.ready, connection);
+  assert.equal(starts, 1);
+
+  first.cancel();
+  connection.report("still subscribed");
+  second.cancel();
+  connection.report("after cancellation");
+
+  assert.deepEqual(updates, ["still subscribed"]);
+});
