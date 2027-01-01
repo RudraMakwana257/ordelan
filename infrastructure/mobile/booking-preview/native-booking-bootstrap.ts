@@ -153,7 +153,9 @@ export function shareNativeBookingBootstrap<Connection, Update>(
     }
 
     const { ready, listeners } = pending;
-    listeners.add(listener);
-    return { ready, cancel: () => listeners.delete(listener) };
+    // A callback may be shared by multiple mounts. Each join owns its cleanup.
+    const subscription: Listener = (update) => listener(update);
+    listeners.add(subscription);
+    return { ready, cancel: () => listeners.delete(subscription) };
   };
 }
