@@ -84,6 +84,53 @@ test("the execution overlay rejects progress for a different booking", async () 
   });
 });
 
+test("the execution overlay cannot regress the booking version or change status at the same version", async (t) => {
+  const customerId = randomUUID();
+  const receipt = { id: randomUUID(), version: 2, status: "ASSIGNED" };
+  for (const [version, status] of [
+    [1, "ASSIGNED"],
+    [1, "REQUESTED"],
+    [2, "EN_ROUTE"],
+  ]) {
+    await t.test(`version ${version}, status ${status}`, async () => {
+      const projection = new IsolatedBookingExecutionRead(
+        { read: async () => receipt },
+        {
+          readCustomer: async () => ({
+            bookingId: receipt.id,
+            version,
+            status,
+          }),
+        },
+      );
+      await assert.rejects(projection.read(customerId, receipt.id), {
+        code: "SERVICE_UNAVAILABLE",
+      });
+    });
+  }
+});
+
+test("the execution overlay preserves an equal snapshot and accepts an advanced version", async () => {
+  const customerId = randomUUID();
+  const receipt = { id: randomUUID(), version: 2, status: "ASSIGNED" };
+  for (const [version, status] of [
+    [2, "ASSIGNED"],
+    [3, "EN_ROUTE"],
+  ]) {
+    const projection = new IsolatedBookingExecutionRead(
+      { read: async () => receipt },
+      {
+        readCustomer: async () => ({ bookingId: receipt.id, version, status }),
+      },
+    );
+    assert.deepEqual(await projection.read(customerId, receipt.id), {
+      ...receipt,
+      version,
+      status,
+    });
+  }
+});
+
 test("isolated dispatch HTTP passes only verified actors to the dispatch port", async (t) => {
   const base = "https://dispatch-fixture.invalid";
   const { publicKey, privateKey } = await generateKeyPair("ES256");
