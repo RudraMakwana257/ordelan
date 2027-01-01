@@ -119,6 +119,7 @@ class PostgresExecutionTransaction implements ExecutionTransaction {
        VALUES ($1, $2, $3, $4, clock_timestamp()) RETURNING booking_id, version, status`,
       [current.bookingId, current.version + 1, next, command.actorId],
     );
+    if (written.command !== "INSERT" || written.rowCount !== 1) missing();
     const row = written.rows[0] ?? missing();
     await appendOutboxEvent(this.db, {
       eventId: randomUUID(),
@@ -139,7 +140,7 @@ class PostgresExecutionTransaction implements ExecutionTransaction {
        WHERE actor_id = $1 AND operation = $2 AND request_key = $3 AND booking_id IS NULL`,
       [...key(command), row.booking_id, row.version],
     );
-    if (finished.rowCount !== 1) missing();
+    if (finished.command !== "UPDATE" || finished.rowCount !== 1) missing();
     return receipt(row);
   }
 }

@@ -132,7 +132,7 @@ test("the execution overlay preserves an equal snapshot and accepts an advanced 
   }
 });
 
-test("synthetic acceptance checks the locked identity and receipt before commit", async () => {
+test("synthetic acceptance checks the locked identity and receipt before commit", async (t) => {
   const scope = { adminId: "founder", partnerId: "partner", slotId: "slot" };
   const input = { offerId: "offer", offerVersion: 1, key: "synthetic" };
   const now = new Date("2030-01-02T09:00:00Z");
@@ -160,37 +160,82 @@ test("synthetic acceptance checks the locked identity and receipt before commit"
     acceptedAt: now.toISOString(),
   };
 
-  for (const [locked, returned, traceExpected] of [
-    [{ ...offer, partnerId: "other" }, receipt, []],
-    [{ ...offer, bookingId: "other" }, receipt, []],
-    [offer, { ...receipt, bookingId: "other" }, ["append"]],
-    [offer, { ...receipt, version: 3 }, ["append"]],
-    [offer, receipt, ["append", "commit"]],
+  for (const [name, locked, lockedBooking, returned, traceExpected] of [
+    ["wrong locked offer", { ...offer, id: "other" }, booking, receipt, []],
+    [
+      "wrong locked partner",
+      { ...offer, partnerId: "other" },
+      booking,
+      receipt,
+      [],
+    ],
+    [
+      "wrong locked booking",
+      { ...offer, bookingId: "other" },
+      booking,
+      receipt,
+      [],
+    ],
+    ["wrong locked slot", offer, { ...booking, slotId: "other" }, receipt, []],
+    [
+      "wrong receipt offer",
+      offer,
+      booking,
+      { ...receipt, id: "other" },
+      ["append"],
+    ],
+    [
+      "wrong receipt booking",
+      offer,
+      booking,
+      { ...receipt, bookingId: "other" },
+      ["append"],
+    ],
+    [
+      "wrong receipt version",
+      offer,
+      booking,
+      { ...receipt, version: 3 },
+      ["append"],
+    ],
+    [
+      "wrong receipt status",
+      offer,
+      booking,
+      { ...receipt, status: "OPEN" },
+      ["append"],
+    ],
+    ["matching receipt commits", offer, booking, receipt, ["append", "commit"]],
   ]) {
-    const trace = [];
-    const dispatch = new IsolatedStagingDispatch(
-      {
-        async transaction(work) {
-          const result = await work({
-            claimAccept: async () => null,
-            lockOffer: async () => ({ offer: locked, booking }),
-            now: async () => now,
-            async acceptOffer() {
-              trace.push("append");
-              return returned;
-            },
-          });
-          trace.push("commit");
-          return result;
+    await t.test(name, async () => {
+      const trace = [];
+      const dispatch = new IsolatedStagingDispatch(
+        {
+          async transaction(work) {
+            const result = await work({
+              claimAccept: async () => null,
+              lockOffer: async () => ({
+                offer: locked,
+                booking: lockedBooking,
+              }),
+              now: async () => now,
+              async acceptOffer() {
+                trace.push("append");
+                return returned;
+              },
+            });
+            trace.push("commit");
+            return result;
+          },
         },
-      },
-      scope,
-    );
-    const acceptance = dispatch.accept(scope.partnerId, input);
-    if (traceExpected.includes("commit"))
-      assert.deepEqual(await acceptance, receipt);
-    else await assert.rejects(acceptance, { code: "SERVICE_UNAVAILABLE" });
-    assert.deepEqual(trace, traceExpected);
+        scope,
+      );
+      const acceptance = dispatch.accept(scope.partnerId, input);
+      if (traceExpected.includes("commit"))
+        assert.deepEqual(await acceptance, receipt);
+      else await assert.rejects(acceptance, { code: "SERVICE_UNAVAILABLE" });
+      assert.deepEqual(trace, traceExpected);
+    });
   }
 });
 
