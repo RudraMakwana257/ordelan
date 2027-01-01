@@ -47,6 +47,7 @@ import {
   catalogueLanguageToggleState,
   catalogueNavigationState,
   nextCatalogueRadioLocale,
+  shouldDismissCatalogueLanguages,
 } from "./catalogue-navigation";
 import { IsolatedBookingPreview } from "./isolated-booking-preview";
 import type { IsolatedBookingConnection } from "./isolated-booking-preview";
@@ -91,6 +92,7 @@ function CataloguePreviewContent({ bookingConnection }: CataloguePreviewProps) {
     ),
   );
   const [showLanguages, setShowLanguages] = useState(false);
+  const languageToggle = useRef<HostInstance>(null);
   const languageOptions = useRef<
     Partial<Record<CatalogueLocale, HostInstance>>
   >({});
@@ -145,9 +147,21 @@ function CataloguePreviewContent({ bookingConnection }: CataloguePreviewProps) {
     void localePreference.save(id);
   }
 
-  function handleLanguageKey(id: CatalogueLocale, event: KeyDownEvent) {
-    const { key, altKey, ctrlKey, metaKey } = event.nativeEvent;
-    if (altKey || ctrlKey || metaKey) return;
+  function handleLanguageKey(event: KeyDownEvent, id?: CatalogueLocale) {
+    const { key, altKey, ctrlKey, metaKey, shiftKey } = event.nativeEvent;
+    if (
+      shouldDismissCatalogueLanguages(
+        showLanguages,
+        key,
+        Boolean(altKey || ctrlKey || metaKey || shiftKey),
+      )
+    ) {
+      event.preventDefault();
+      setShowLanguages(false);
+      languageToggle.current?.focus();
+      return;
+    }
+    if (!id || altKey || ctrlKey || metaKey) return;
     const next = nextCatalogueRadioLocale(id, key);
     if (!next) return;
     event.preventDefault();
@@ -242,6 +256,10 @@ function CataloguePreviewContent({ bookingConnection }: CataloguePreviewProps) {
                 showLanguages,
                 Platform.OS === "web",
               )}
+              ref={languageToggle}
+              {...(Platform.OS === "web"
+                ? { onKeyDown: handleLanguageKey }
+                : {})}
               onPress={() => setShowLanguages((expanded) => !expanded)}
               style={({ pressed }) => [
                 styles.languageToggle,
@@ -288,7 +306,7 @@ function CataloguePreviewContent({ bookingConnection }: CataloguePreviewProps) {
                       ? ({
                           tabIndex: id === locale ? 0 : -1,
                           onKeyDown: (event: KeyDownEvent) =>
-                            handleLanguageKey(id, event),
+                            handleLanguageKey(event, id),
                         } as const)
                       : {})}
                     onPress={() => selectLanguage(id)}
