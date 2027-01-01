@@ -66,6 +66,9 @@ export async function reserveNativeBookingGeneration(
   }
 }
 
+// The Customer preview has one private session slot in this JS runtime.
+let pendingSessionClaim: symbol | undefined;
+
 export async function bootstrapNativeBooking<Connection>({
   read,
   consume,
@@ -75,6 +78,10 @@ export async function bootstrapNativeBooking<Connection>({
   consume: () => Promise<void>;
   configure: (raw: string, signal: AbortSignal) => Promise<Connection>;
 }): Promise<Connection> {
+  if (pendingSessionClaim !== undefined)
+    throw new NativeBookingBootstrapError("read-session");
+  const claim = Symbol();
+  pendingSessionClaim = claim;
   const controller = new AbortController();
   let stage: BootstrapStage = "read-session";
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -82,6 +89,8 @@ export async function bootstrapNativeBooking<Connection>({
     timer = setTimeout(() => {
       reject(new NativeBookingBootstrapError(stage));
       controller.abort();
+      // A late read cannot consume input. An unfinished removal still owns it.
+      if (stage === "read-session") releaseClaim();
     }, bootstrapTimeoutMs);
   });
   try {
@@ -93,14 +102,54 @@ export async function bootstrapNativeBooking<Connection>({
     clearTimeout(timer);
   }
 
+  function releaseClaim() {
+    if (pendingSessionClaim === claim) pendingSessionClaim = undefined;
+  }
+
   async function prepare() {
-    const raw = await read();
-    if (controller.signal.aborted || raw === null)
-      throw new NativeBookingBootstrapError(stage);
-    stage = "consume-session";
-    await consume();
-    if (controller.signal.aborted) throw new NativeBookingBootstrapError(stage);
+    let raw: string | null;
+    try {
+      raw = await read();
+      if (controller.signal.aborted || raw === null)
+        throw new NativeBookingBootstrapError(stage);
+      stage = "consume-session";
+      await consume();
+      if (controller.signal.aborted)
+        throw new NativeBookingBootstrapError(stage);
+    } finally {
+      releaseClaim();
+    }
     stage = "configure";
     return configure(raw, controller.signal);
   }
+}
+
+/** A remounted preview can join startup while its private session is being obtained. */
+export function shareNativeBookingBootstrap<Connection, Update>(
+  start: (notify: (update: Update) => void) => Promise<Connection>,
+) {
+  type Listener = (update: Update) => void;
+  let pending:
+    | { ready: Promise<Connection>; listeners: Set<Listener> }
+    | undefined;
+
+  return (listener: Listener) => {
+    if (!pending) {
+      const listeners = new Set<Listener>();
+      const ready = Promise.resolve().then(() =>
+        start((update) => {
+          for (const report of listeners) report(update);
+        }),
+      );
+      pending = { ready, listeners };
+      const clear = () => {
+        pending = undefined;
+      };
+      void ready.then(clear, clear);
+    }
+
+    const { ready, listeners } = pending;
+    listeners.add(listener);
+    return { ready, cancel: () => listeners.delete(listener) };
+  };
 }

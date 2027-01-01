@@ -5,7 +5,10 @@
   "exports": {
     ".": "./src/safety-help.tsx",
     "./catalogue-copy": "./src/catalogue-copy.ts",
-    "./execution-preview": "./src/execution-preview.ts"
+    "./execution-preview": "./src/execution-preview.ts",
+    "./design-tokens": "./src/design-tokens.ts",
+    "./stock-home": "./src/stock-home.tsx",
+    "./visual-icon": "./src/visual-icon.tsx"
   },
   "scripts": {
     "lint": "eslint .",
