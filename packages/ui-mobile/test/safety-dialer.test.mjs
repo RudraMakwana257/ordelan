@@ -2,6 +2,58 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createSafetyDialer } from "../src/safety-dialer.ts";
 
+test("a failed opening notification leaves the next dialer attempt available", async () => {
+  const failure = new Error("Synthetic opening notification failure");
+  const states = [];
+  let calls = 0;
+  const dialer = createSafetyDialer(
+    async () => {
+      calls++;
+    },
+    (state) => {
+      states.push(state);
+      if (states.length === 1) throw failure;
+    },
+  );
+
+  await assert.rejects(dialer.open(), (error) => error === failure);
+  assert.equal(calls, 0);
+  await dialer.open();
+  assert.equal(calls, 1);
+  assert.deepEqual(states, ["opening", "opening", "idle"]);
+});
+
+test("an earlier opening failure cannot release a reentrant newer attempt", async () => {
+  const failure = new Error("Synthetic opening notification failure");
+  const native = Promise.withResolvers();
+  const states = [];
+  let calls = 0;
+  let reopened;
+  const dialer = createSafetyDialer(
+    () => {
+      calls++;
+      return calls === 1 ? native.promise : Promise.resolve();
+    },
+    (state) => {
+      states.push(state);
+      if (states.length === 1) {
+        dialer.reset();
+        reopened = dialer.open();
+        throw failure;
+      }
+    },
+  );
+
+  await assert.rejects(dialer.open(), (error) => error === failure);
+  assert.equal(calls, 1);
+  await dialer.open();
+  assert.equal(calls, 1);
+  assert.deepEqual(states, ["opening", "opening"]);
+  native.resolve();
+  await reopened;
+  assert.deepEqual(states, ["opening", "opening", "idle"]);
+});
+
 test("rapid taps request the native dialer once and a failure allows retry", async () => {
   const native = Promise.withResolvers();
   const calls = [];
