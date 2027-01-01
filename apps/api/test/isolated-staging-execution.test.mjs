@@ -14,12 +14,12 @@ const current = {
   endAt: "2030-01-01T10:30:00Z",
 };
 
-function fixture(saved, job = current) {
+function fixture(saved, job = current, appended) {
   const trace = [];
   const execution = new IsolatedStagingExecution(
     {
       async transaction(work) {
-        return work({
+        const result = await work({
           async claim(command) {
             trace.push("claim");
             assert.equal(command.actorId, scope.partnerId);
@@ -34,9 +34,13 @@ function fixture(saved, job = current) {
             return job;
           },
           async append() {
-            assert.fail("A replay must never write another transition");
+            assert.ok(appended, "A replay must never write another transition");
+            trace.push("append");
+            return appended;
           },
         });
+        trace.push("commit");
+        return result;
       },
     },
     scope,
@@ -77,7 +81,7 @@ test("execution returns the matching historical receipt after later transitions"
     await execution.advance("partner", "en-route", input),
     receipt,
   );
-  assert.deepEqual(trace, ["claim", "lock"]);
+  assert.deepEqual(trace, ["claim", "lock", "commit"]);
 });
 
 test("execution rejects a different actor before claiming a replay", async () => {
@@ -86,4 +90,38 @@ test("execution rejects a different actor before claiming a replay", async () =>
     code: "NOT_FOUND",
   });
   assert.deepEqual(trace, []);
+});
+
+const assigned = { ...current, version: 2, status: "ASSIGNED" };
+
+for (const [name, invalid] of [
+  ["wrong booking", { ...receipt, bookingId: "other" }],
+  ["wrong version", { ...receipt, version: 4 }],
+  ["wrong transition status", { ...receipt, status: "ARRIVED" }],
+]) {
+  test(`execution rolls back a fresh transition with ${name}`, async () => {
+    const { execution, trace } = fixture(null, assigned, invalid);
+    await assert.rejects(execution.advance("partner", "en-route", input), {
+      code: "SERVICE_UNAVAILABLE",
+    });
+    assert.deepEqual(trace, ["claim", "lock", "append"]);
+  });
+}
+
+test("execution commits a fresh transition with a matching receipt", async () => {
+  const { execution, trace } = fixture(null, assigned, receipt);
+  assert.deepEqual(
+    await execution.advance("partner", "en-route", input),
+    receipt,
+  );
+  assert.deepEqual(trace, ["claim", "lock", "append", "commit"]);
+});
+
+test("execution cannot transition a different locked booking", async () => {
+  const wrong = { ...assigned, bookingId: "other" };
+  const { execution, trace } = fixture(null, wrong, receipt);
+  await assert.rejects(execution.advance("partner", "en-route", input), {
+    code: "SERVICE_UNAVAILABLE",
+  });
+  assert.deepEqual(trace, ["claim", "lock"]);
 });
