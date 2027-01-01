@@ -9,6 +9,7 @@ import {
   Module,
   Param,
   Post,
+  Query,
   Req,
 } from "@nestjs/common";
 import type { ArgumentsHost, DynamicModule } from "@nestjs/common";
@@ -149,9 +150,11 @@ class StagingBookingController {
     @Req() req: AuthRequest,
     @Param("id") rawId: string,
     @Body() body: unknown,
+    @Query() query: Record<string, unknown>,
   ) {
     return this.run(req, (id) => {
-      if (body !== undefined) throw new BookingFailure("INVALID_REQUEST");
+      if (body !== undefined || Object.keys(query).length !== 0)
+        throw new BookingFailure("INVALID_REQUEST");
       return this.booking.read(id, parseId(rawId));
     });
   }
