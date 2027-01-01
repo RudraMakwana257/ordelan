@@ -160,6 +160,11 @@ export class PostgresStagingBooking extends StagingBookingPort {
        VALUES ($1, $2, $3) ON CONFLICT (customer_id, request_key) DO NOTHING`,
       [customer, key, hash],
     );
+    if (
+      claim.command !== "INSERT" ||
+      (claim.rowCount !== 0 && claim.rowCount !== 1)
+    )
+      throw new BookingFailure("SERVICE_UNAVAILABLE");
     if (claim.rowCount === 0) {
       const existing = await db.query<KeyRow>(
         `SELECT request_hash, booking_id FROM ordelan.staging_booking_request_keys

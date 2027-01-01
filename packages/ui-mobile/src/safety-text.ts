@@ -23,6 +23,7 @@ type SafetyCopy = {
   dial: string;
   dialerUnavailable: string;
   language: string;
+  languageOption: string;
   languageSaveUnavailable: string;
   back: string;
 };
@@ -34,6 +35,7 @@ export const safetyMessages = {
     dial: `Open phone dialer for {emergencyNumber}`,
     dialerUnavailable: `The dialer didn't open. Dial {emergencyNumber} using a phone.`,
     language: "Guidance language",
+    languageOption: "Guidance language: {languageName}",
     languageSaveUnavailable:
       "This language works now, but it could not be saved for next time. Choose it again after reopening the app.",
     back: "Back",
@@ -44,6 +46,7 @@ export const safetyMessages = {
     dial: `{emergencyNumber} के लिए फ़ोन डायलर खोलें`,
     dialerUnavailable: `डायलर नहीं खुला। किसी फ़ोन से {emergencyNumber} डायल करें।`,
     language: "जानकारी की भाषा",
+    languageOption: "जानकारी की भाषा: {languageName}",
     languageSaveUnavailable:
       "यह भाषा अभी काम कर रही है, लेकिन अगली बार के लिए सेव नहीं हुई। ऐप दोबारा खोलने पर इसे फिर चुनें।",
     back: "वापस",
@@ -54,6 +57,7 @@ export const safetyMessages = {
     dial: `{emergencyNumber} માટે ફોન ડાયલર ખોલો`,
     dialerUnavailable: `ડાયલર ખૂલ્યું નહીં. કોઈ ફોનથી {emergencyNumber} ડાયલ કરો.`,
     language: "માહિતીની ભાષા",
+    languageOption: "માહિતીની ભાષા: {languageName}",
     languageSaveUnavailable:
       "આ ભાષા અત્યારે કામ કરે છે, પરંતુ આગલી વાર માટે સેવ થઈ નથી. ઍપ ફરી ખોલ્યા પછી તેને ફરી પસંદ કરો.",
     back: "પાછા જાઓ",
@@ -64,6 +68,7 @@ export const safetyMessages = {
     dial: `{emergencyNumber} ke liye phone dialer kholein`,
     dialerUnavailable: `Dialer nahi khula. Kisi phone se {emergencyNumber} dial karein.`,
     language: "Jaankari ki language",
+    languageOption: "Jaankari ki language: {languageName}",
     languageSaveUnavailable:
       "Yeh language abhi kaam kar rahi hai, lekin agli baar ke liye save nahi hui. App dobara kholkar ise phir chunein.",
     back: "Wapas",
@@ -74,6 +79,7 @@ export const safetyMessages = {
     dial: `{emergencyNumber} mate phone dialer kholo`,
     dialerUnavailable: `Dialer khulyu nahi. Koi phone thi {emergencyNumber} dial karo.`,
     language: "Mahiti ni language",
+    languageOption: "Mahiti ni language: {languageName}",
     languageSaveUnavailable:
       "Aa language atyare kaam kare chhe, pan aagli vaar maate save thai nathi. App fari kholine tene fari pasand karo.",
     back: "Pachha jao",
