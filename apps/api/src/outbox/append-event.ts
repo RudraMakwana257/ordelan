@@ -2,6 +2,11 @@ import type { ClientBase } from "pg";
 
 const MAX_OUTBOX_SEQUENCE = 9_223_372_036_854_775_807n;
 
+// In Unicode mode, valid surrogate pairs form a single code point.
+function isJsonbText(value: string): boolean {
+  return !value.includes("\0") && !/[\uD800-\uDFFF]/u.test(value);
+}
+
 type JsonValue =
   | null
   | boolean
@@ -61,7 +66,18 @@ export async function appendOutboxEvent(
   });
 
   // Check the stored shape, since serialization can transform a value.
-  const envelope: unknown = payload === undefined ? null : JSON.parse(payload);
+  const envelope: unknown =
+    payload === undefined
+      ? null
+      : JSON.parse(payload, (key, value: unknown) => {
+          // PostgreSQL jsonb rejects NUL and unpaired surrogates in any string.
+          if (
+            !isJsonbText(key) ||
+            (typeof value === "string" && !isJsonbText(value))
+          )
+            throw new TypeError("Outbox payload contains invalid JSONB text");
+          return value;
+        });
   if (
     envelope === null ||
     typeof envelope !== "object" ||
