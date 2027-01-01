@@ -309,7 +309,7 @@ test(
 );
 
 test(
-  "aborting an active write retains ordering through a cancelled waiter",
+  "a cancelled waiter settles promptly while an active write retains ordering",
   { timeout: 1_000 },
   async () => {
     const entered = Promise.withResolvers();
@@ -351,14 +351,21 @@ test(
       "stalled-write",
       signal,
     );
+    let waiterSettled = false;
+    void skipped.then(() => {
+      waiterSettled = true;
+    });
     cancelledWriter.abort();
     cancelledWaiter.abort();
     await setImmediate();
-    assert.equal(reads, 1);
+    const settledBeforeWrite = waiterSettled;
+    const readsBeforeWrite = reads;
     allowWrite.resolve();
     assert.equal(await first, 1);
     await skipped;
     assert.equal(await next, 2);
+    assert.equal(settledBeforeWrite, true);
+    assert.equal(readsBeforeWrite, 1);
     assert.equal(reads, 2);
   },
 );
