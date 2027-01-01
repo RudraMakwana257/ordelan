@@ -6,7 +6,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "build": "expo export --platform android --platform ios",
-    "dev": "expo start --localhost --port 8082"
+    "dev": "expo start --localhost --port 8082",
+    "test": "node --test test-preview/*.test.mjs"
   },
   "dependencies": {
     "@ordelan/ui-mobile": "workspace:*",
