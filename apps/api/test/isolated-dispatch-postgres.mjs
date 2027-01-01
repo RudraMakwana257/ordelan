@@ -457,6 +457,18 @@ test("disposable PostgreSQL releases pending capacity on assignment and blocks o
     code: "NOT_FOUND",
   });
   const ownerUrl = "/v1/bookings/" + bookingId;
+  await t.test("Customer booking status rejects unsupported query parameters", async () => {
+    const response = await adapter.getInstance().inject({
+      method: "GET",
+      url: ownerUrl + "?view=synthetic",
+      headers: { authorization: "Bearer " + users[0].token },
+    });
+    assert.equal(response.statusCode, 400, response.body);
+    assert.equal(response.headers["cache-control"], "no-store");
+    const { error } = response.json();
+    assert.equal(error.code, "INVALID_REQUEST");
+    assert.match(error.requestId, /^[0-9a-f-]{36}$/);
+  });
   assert.deepEqual(await call(0, "GET", ownerUrl, 200), receipt);
   await call(3, "GET", ownerUrl, 404);
   assert.deepEqual(
