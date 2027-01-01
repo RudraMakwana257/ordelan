@@ -5,6 +5,7 @@ import {
   catalogueLanguageToggleState,
   catalogueNavigationState,
   nextCatalogueRadioLocale,
+  shouldDismissCatalogueLanguages,
 } from "../app/catalogue-navigation.ts";
 
 const order = ["en", "hi", "gu", "hi-Latn", "gu-Latn"];
@@ -20,6 +21,14 @@ test("radio navigation selects the next language and wraps", () => {
     for (const key of ["Enter", " ", "Tab", "Escape"])
       assert.equal(nextCatalogueRadioLocale(order[i], key), undefined);
   }
+});
+
+test("Escape dismisses only an open language picker with no modifiers", () => {
+  assert.equal(shouldDismissCatalogueLanguages(true, "Escape", false), true);
+  assert.equal(shouldDismissCatalogueLanguages(false, "Escape", false), false);
+  assert.equal(shouldDismissCatalogueLanguages(true, "Escape", true), false);
+  for (const key of ["ArrowDown", "Tab", "Enter"])
+    assert.equal(shouldDismissCatalogueLanguages(true, key, false), false);
 });
 
 test("screen navigation indicates current page without tab selection semantics on web", () => {

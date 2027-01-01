@@ -24,6 +24,14 @@ export function nextCatalogueRadioLocale(
   }
 }
 
+export function shouldDismissCatalogueLanguages(
+  expanded: boolean,
+  key: string,
+  modified: boolean,
+) {
+  return expanded && key === "Escape" && !modified;
+}
+
 /** The dock switches screens rather than submitting a booking or showing tabs. */
 export function catalogueNavigationState(current: boolean, web: boolean) {
   return web
