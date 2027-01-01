@@ -36,6 +36,7 @@ export class PostgresIsolatedFounderQueue extends FounderQueuePort {
       throw new DispatchFailure("FORBIDDEN");
 
     const client = await this.pool.connect();
+    let discard = true;
     try {
       const check = await client.query<{ ok: boolean }>(`
         SELECT current_database() = 'ordelan_local'
@@ -45,6 +46,7 @@ export class PostgresIsolatedFounderQueue extends FounderQueuePort {
       `);
       if (check.rows[0]?.ok !== true)
         throw new DispatchFailure("SERVICE_UNAVAILABLE");
+      discard = false;
 
       const { rows } = await client.query<QueueRow>(
         `SELECT b.id AS booking_id, b.version, b.start_at, b.end_at,
@@ -76,7 +78,7 @@ export class PostgresIsolatedFounderQueue extends FounderQueuePort {
         })),
       };
     } finally {
-      client.release();
+      client.release(discard);
     }
   }
 }
