@@ -16,6 +16,10 @@ PARTNER_TEST_BUNDLE = "in.ordelan.local.partner"
 PARTNER_SESSION_KEY = "ordelan:ci:one-time-partner-offer-session"
 
 
+# Allow formatting whitespace around the small inline storage value.
+MAX_SESSION_FILE_BYTES = 16 * 1024
+
+
 def read_private_fixture(path: Path) -> dict:
     # A named pipe can block at open, before any attempt to read it.
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
@@ -25,8 +29,11 @@ def read_private_fixture(path: Path) -> dict:
             raise ValueError("Test session must be a regular file")
         if mode & 0o077:
             raise ValueError("Test session file must not be shared")
-        with os.fdopen(fd, encoding="utf-8", closefd=False) as source:
-            return json.load(source)
+        with os.fdopen(fd, "rb", closefd=False) as source:
+            raw = source.read(MAX_SESSION_FILE_BYTES + 1)
+        if len(raw) > MAX_SESSION_FILE_BYTES:
+            raise ValueError("Test session file exceeds 16 KiB")
+        return json.loads(raw.decode("utf-8"))
     finally:
         os.close(fd)
 
