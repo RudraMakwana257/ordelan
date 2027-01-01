@@ -426,7 +426,7 @@ test("dispatch verifies the write and receipt link before committing", async (t)
         ];
     const confirmed = { command: "INSERT", rowCount: 1, rows };
     const link = { command: "UPDATE", rowCount: 1 };
-    for (const [label, write, finish, code, tail, overrides] of [
+    for (const [label, write, finish, code, tail, patch] of [
       ["confirmed", confirmed, link, undefined, ["finish", "COMMIT"]],
       ...(isOffer
         ? [
@@ -434,13 +434,13 @@ test("dispatch verifies the write and receipt link before committing", async (t)
             ["booking identity", { booking_id: "different-booking" }],
             ["partner identity", { partner_id: "different-partner" }],
             ["expiry", { expires_at: new Date(0) }],
-          ].map(([field, overrides]) => [
+          ].map(([field, patch]) => [
             `wrong returned ${field}`,
             confirmed,
             link,
             "SERVICE_UNAVAILABLE",
             ["ROLLBACK"],
-            overrides,
+            patch,
           ])
         : []),
       [
@@ -494,7 +494,7 @@ test("dispatch verifies the write and receipt link before committing", async (t)
                     [insertedId] = values;
                     return {
                       ...write,
-                      rows: [{ ...write.rows[0], id: insertedId, ...overrides }],
+                      rows: [{ ...write.rows[0], id: insertedId, ...patch }],
                     };
                   }
                   if (
