@@ -24,15 +24,18 @@ function fail(error) {
 boss.on("error", fail);
 await boss.start();
 const shutdown = new globalThis.AbortController();
-process.once("SIGTERM", async () => {
+async function stopWorker() {
+  if (shutdown.signal.aborted) return;
   shutdown.abort();
   try {
     await boss.stop({ graceful: true, timeout: 5000 });
-    process.disconnect();
+    if (process.connected) process.disconnect();
   } catch (error) {
     fail(error);
   }
-});
+}
+process.once("SIGTERM", stopWorker);
+process.once("disconnect", stopWorker);
 
 async function registerWorker() {
   if (mode === "recover") {
@@ -56,7 +59,8 @@ async function registerWorker() {
 }
 
 try {
-  await registerWorker();
+  if (process.connected) await registerWorker();
+  else await stopWorker();
 } catch (error) {
   if (!shutdown.signal.aborted || error?.code !== "ABORT_ERR") throw error;
 }
