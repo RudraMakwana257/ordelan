@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { URL } from "node:url";
 
 export class MigrationHistoryMismatchError extends Error {
   constructor(message) {
@@ -39,7 +40,8 @@ export async function assertAppliedMigrationsMatch(client, migrations) {
   }
 
   const table = await client.query(
-    `SELECT n.nspname AS schema_name, c.relname AS relation_name
+    `SELECT n.nspname AS schema_name, c.relname AS relation_name,
+            c.relkind AS relation_kind, c.relpersistence AS persistence
      FROM pg_catalog.pg_class AS c
      JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
      WHERE c.oid = to_regclass('ordelan_meta.migration_journal')`,
@@ -47,10 +49,12 @@ export async function assertAppliedMigrationsMatch(client, migrations) {
   if (table.rows.length === 0) return;
   if (
     table.rows[0]?.schema_name !== "ordelan_meta" ||
-    table.rows[0]?.relation_name !== "migration_journal"
+    table.rows[0]?.relation_name !== "migration_journal" ||
+    table.rows[0]?.relation_kind !== "r" ||
+    table.rows[0]?.persistence !== "p"
   ) {
     throw new MigrationHistoryMismatchError(
-      "Could not identify the migration journal",
+      "Could not identify the migration journal as an ordinary permanent table",
     );
   }
 

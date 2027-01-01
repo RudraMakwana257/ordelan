@@ -15,6 +15,8 @@ function clientWith({
   table = {
     schema_name: "ordelan_meta",
     relation_name: "migration_journal",
+    relation_kind: "r",
+    persistence: "p",
   },
   rows = [],
 }) {
@@ -131,6 +133,29 @@ test("an unexpected journal identity fails closed", async () => {
   );
   assert.equal(client.queries.length, 1);
 });
+
+for (const [name, relation_kind, persistence] of [
+  ["view", "v", "p"],
+  ["materialized view", "m", "p"],
+  ["partitioned table", "p", "p"],
+  ["unlogged table", "r", "u"],
+]) {
+  test(`a ${name} cannot act as the migration journal`, async () => {
+    const client = clientWith({
+      table: {
+        schema_name: "ordelan_meta",
+        relation_name: "migration_journal",
+        relation_kind,
+        persistence,
+      },
+    });
+    await assert.rejects(
+      assertAppliedMigrationsMatch(client, migrations),
+      MigrationHistoryMismatchError,
+    );
+    assert.equal(client.queries.length, 1);
+  });
+}
 
 const migrationIdentity = {
   login: "ordelan_migrator",
