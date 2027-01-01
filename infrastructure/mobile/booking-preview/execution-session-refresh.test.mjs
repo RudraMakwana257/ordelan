@@ -275,3 +275,39 @@ test("synchronous cleanup failures cannot skip other owned removals", async (t) 
   });
   assert.equal(warnings.mock.calls.length, 2);
 });
+
+test("shutdown succeeds when a published session was already removed", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "ordelan-session-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const refresh = createExecutionSessionRefresher(root, async (role) => ({
+    bearer: `synthetic-${role}`,
+  }));
+  await refresh.issueNext();
+  await refresh.issueNext();
+  await unlink(join(root, "partner-execution-session.json"));
+  await refresh.dispose();
+  assert.deepEqual(await readdir(root), []);
+});
+
+test("an already removed temporary session needs no cleanup retry", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "ordelan-session-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const warnings = t.mock.method(globalThis.console, "warn", () => {});
+  let removals = 0;
+  const refresh = createExecutionSessionRefresher(
+    root,
+    async () => ({ bearer: "synthetic-partner" }),
+    {
+      async removeTemporary(path) {
+        removals++;
+        await unlink(path);
+        await unlink(path);
+      },
+    },
+  );
+  await refresh.issueNext();
+  await refresh.dispose();
+  assert.equal(removals, 1);
+  assert.equal(warnings.mock.calls.length, 0);
+  assert.deepEqual(await readdir(root), []);
+});
