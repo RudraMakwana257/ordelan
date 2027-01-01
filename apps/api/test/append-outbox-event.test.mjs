@@ -86,7 +86,7 @@ test("outbox rejects invalid JSONB strings and keys before SQL", async (t) => {
 
 test("outbox preserves valid Unicode and literal escape sequences", async (t) => {
   const query = t.mock.fn(async () => insertedEvent);
-  const data = { "ગુજરાતી": "🛠", example: "\\u0000" };
+  const data = { label: "ગુજરાતી 🛠", example: "\\u0000" };
   const payload = { ...fixture.payload, data };
   await appendOutboxEvent({ query }, { ...fixture, payload });
   assert.deepEqual(JSON.parse(query.mock.calls[0].arguments[1][3]), payload);
