@@ -200,6 +200,19 @@ async function fixture(t, { jwksMode = "ok" } = {}) {
               headers: { location: "https://untrusted.example.invalid/keys" },
             });
           }
+          if (jwksMode === "followed redirect" || jwksMode === "wrong URL") {
+            const response = globalThis.Response.json(jwks);
+            Object.defineProperties(response, {
+              redirected: { value: jwksMode === "followed redirect" },
+              url: {
+                value:
+                  jwksMode === "followed redirect"
+                    ? jwksUrl
+                    : "https://different-fixture.invalid/keys",
+              },
+            });
+            return response;
+          }
           if (jwksMode === "malformed") {
             return globalThis.Response.json({ diagnostic: providerDetail });
           }
@@ -407,6 +420,8 @@ test("unavailable or redirected key source fails closed", async (t) => {
   for (const jwksMode of [
     "throw",
     "redirect",
+    "followed redirect",
+    "wrong URL",
     "malformed",
     "invalid matching key",
     "timeout",

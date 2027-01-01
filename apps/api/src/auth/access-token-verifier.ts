@@ -51,7 +51,12 @@ export class AccessTokenVerifier {
               ...options,
               redirect: "error",
             });
-            if (response.status === 200) return response;
+            if (
+              response.status === 200 &&
+              !response.redirected &&
+              (response.url === "" || response.url === url)
+            )
+              return response;
           } catch {
             throw new KeySourceUnavailable();
           }
