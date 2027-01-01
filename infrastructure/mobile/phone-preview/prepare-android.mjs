@@ -154,7 +154,10 @@ if (role === "customer") {
       "<SafetyHelp storage={AsyncStorage} />",
       "<SafetyHelp storage={AsyncStorage} guidanceOnly />",
     ),
-    bootstrap: readFileSync(join(support, "native-booking-bootstrap.ts"), "utf8"),
+    bootstrap: readFileSync(
+      join(support, "native-booking-bootstrap.ts"),
+      "utf8",
+    ),
   };
 } else {
   source = readFileSync(join(entryDir, "entry.tsx"), "utf8");

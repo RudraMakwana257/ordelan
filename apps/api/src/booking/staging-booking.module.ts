@@ -97,8 +97,10 @@ class StagingRequestFilter extends BaseExceptionFilter {
       status === 400
         ? bookingErrors.INVALID_REQUEST[1]
         : parserErrorMessages[status];
+    const response = context.getResponse();
+    this.adapter.httpAdapter.setHeader(response, "Cache-Control", "no-store");
     this.adapter.httpAdapter.reply(
-      context.getResponse(),
+      response,
       { error: { code: "INVALID_REQUEST", message, requestId: id } },
       status,
     );
