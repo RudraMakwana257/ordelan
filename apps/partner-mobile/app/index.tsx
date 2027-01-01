@@ -1,31 +1,15 @@
+import { StockHome } from "@ordelan/ui-mobile/stock-home";
 import { SafetyHelp } from "@ordelan/ui-mobile";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { registerRootComponent } from "expo";
-import { ScrollView, StyleSheet, Text } from "react-native";
 import config from "../app.json";
 
 function App() {
   return (
-    <ScrollView contentContainerStyle={styles.screen} style={styles.background}>
-      <Text accessibilityRole="header" style={styles.heading}>
-        {config.expo.name}
-      </Text>
-      <Text>Partner app</Text>
+    <StockHome title={config.expo.name} role="Partner app">
       <SafetyHelp storage={AsyncStorage} />
-    </ScrollView>
+    </StockHome>
   );
 }
-
-const styles = StyleSheet.create({
-  background: { backgroundColor: "#fff" },
-  screen: {
-    flexGrow: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 16,
-    padding: 24,
-  },
-  heading: { fontSize: 28, fontWeight: "600", color: "#182522" },
-});
 
 registerRootComponent(App);

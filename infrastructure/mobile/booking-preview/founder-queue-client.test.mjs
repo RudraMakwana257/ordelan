@@ -60,6 +60,38 @@ test("only explicit selection can offer the listed booking, with a stable retry 
   await assert.rejects(client.offer(bookingId), /Select a pending/);
 });
 
+test("queue rows and restored selections use the dispatch booking version range", async (t) => {
+  for (const [bookingVersion, valid] of [
+    [1, true],
+    [2_147_483_647, true],
+    [2_147_483_648, false],
+    [0, false],
+    [1.5, false],
+    ["1", false],
+  ]) {
+    await t.test(JSON.stringify(bookingVersion), async () => {
+      const row = { ...booking, bookingVersion };
+      const fetchRequest = t.mock.fn(async (_url, init) => {
+        assert.equal(init.method, "GET");
+        return globalThis.Response.json({ requests: [row] });
+      });
+      const client = createFounderQueueClient(fixture, fetchRequest);
+      if (valid) {
+        assert.deepEqual(await client.list(), [row]);
+        assert.deepEqual(client.restoreSelection(row), row);
+      } else {
+        await assert.rejects(client.list(), /Invalid synthetic booking/);
+        assert.throws(
+          () => client.restoreSelection(row),
+          /Invalid synthetic booking/,
+        );
+        await assert.rejects(client.offer(bookingId), /Select a pending/);
+      }
+      assert.equal(fetchRequest.mock.callCount(), 1);
+    });
+  }
+});
+
 test("only a complete expected 409 can retire the offer intent", async (t) => {
   const conflict = {
     code: "BOOKING_CONFLICT",
@@ -78,8 +110,16 @@ test("only a complete expected 409 can retire the offer intent", async (t) => {
       error: { ...conflict, requestId: undefined },
     },
     { name: "empty request ID", error: { ...conflict, requestId: "" } },
+    {
+      name: "whitespace-only request ID",
+      error: { ...conflict, requestId: " \t\n" },
+    },
     { name: "missing message", error: { ...conflict, message: undefined } },
     { name: "empty message", error: { ...conflict, message: "" } },
+    {
+      name: "whitespace-only message",
+      error: { ...conflict, message: " \t\n" },
+    },
     { name: "non-string message", error: { ...conflict, message: [] } },
     { name: "wrong HTTP status", error: conflict, status: 503 },
     {

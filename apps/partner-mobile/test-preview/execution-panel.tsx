@@ -1,3 +1,15 @@
+import { VisualIcon } from "@ordelan/ui-mobile/visual-icon";
+import {
+  color,
+  glass,
+  motion,
+  primaryControl,
+  primaryText,
+  radius,
+  secondaryControl,
+  space,
+  type,
+} from "@ordelan/ui-mobile/design-tokens";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
@@ -49,13 +61,18 @@ export function ExecutionPartnerPanel({
   const t = getCatalogueTranslation(locale);
   return (
     <View style={styles.card}>
-      <Text
-        accessibilityRole="header"
-        accessibilityLanguage={locale}
-        style={styles.heading}
-      >
-        {copy.title}
-      </Text>
+      <View style={styles.headerRow}>
+        <View style={styles.headingIcon}>
+          <VisualIcon name="calendar" size={32} />
+        </View>
+        <Text
+          accessibilityRole="header"
+          accessibilityLanguage={locale}
+          style={styles.heading}
+        >
+          {copy.title}
+        </Text>
+      </View>
       <Text
         accessibilityLanguage={locale}
         accessibilityLiveRegion="polite"
@@ -102,13 +119,16 @@ export function ExecutionPartnerPanel({
           ) : null}
           {!expectedBookingId && visit ? (
             <View style={styles.visitDetails}>
-              <Text
-                accessibilityLanguage={locale}
-                style={styles.service}
-                testID="partner-test-execution-service"
-              >
-                {visit.service}
-              </Text>
+              <View style={styles.headerRow}>
+                <VisualIcon name="tools" size={32} />
+                <Text
+                  accessibilityLanguage={locale}
+                  style={styles.service}
+                  testID="partner-test-execution-service"
+                >
+                  {visit.service}
+                </Text>
+              </View>
               <Text accessibilityLanguage={locale} style={styles.note}>
                 {visit.visitLabel}
               </Text>
@@ -143,7 +163,10 @@ export function ExecutionPartnerPanel({
               accessibilityRole="button"
               accessibilityLanguage={locale}
               testID={`partner-test-execution-${action}`}
-              style={styles.primary}
+              style={({ pressed }) => [
+                styles.primary,
+                pressed && styles.pressed,
+              ]}
               onPress={() => void flow?.refresh({ job: readyJob, action })}
             >
               <Text style={styles.button}>{copy.actions[action]}</Text>
@@ -156,7 +179,7 @@ export function ExecutionPartnerPanel({
           accessibilityRole="button"
           accessibilityLanguage={locale}
           testID="partner-test-execution-refresh"
-          style={styles.secondary}
+          style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
           onPress={() => void flow?.refresh()}
         >
           <Text style={styles.secondaryText}>{copy.refresh}</Text>
@@ -169,66 +192,62 @@ export function ExecutionPartnerPanel({
   );
 }
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: "#fffdf8",
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: "#d5ddd4",
-    padding: 16,
-    gap: 12,
+  card: { ...glass, padding: space.sm, gap: space.sm },
+  headerRow: { flexDirection: "row", alignItems: "center", gap: space.sm },
+  headingIcon: {
+    backgroundColor: color.tint,
+    borderRadius: radius.small,
+    padding: space.xs,
   },
-  heading: { color: "#163328", fontSize: 21, fontWeight: "700" },
-  status: { color: "#163328", fontSize: 17, fontWeight: "600" },
+  heading: {
+    color: color.ink,
+    fontSize: type.section,
+    fontWeight: "700",
+    flex: 1,
+  },
+  status: { color: color.ink, fontSize: type.body, fontWeight: "600" },
   progress: {
-    padding: 12,
-    borderRadius: 12,
-    backgroundColor: "#f0f3eb",
-    gap: 9,
+    padding: space.sm,
+    borderRadius: radius.small,
+    backgroundColor: color.inset,
+    gap: space.xs,
   },
-  progressStep: { color: "#46594c", fontSize: 15, fontWeight: "600" },
-  progressTrack: { flexDirection: "row", gap: 5 },
+  progressStep: {
+    color: color.muted,
+    fontSize: type.caption,
+    fontWeight: "600",
+  },
+  progressTrack: { flexDirection: "row", gap: space.micro },
   progressSegment: {
     flex: 1,
-    minHeight: 7,
-    backgroundColor: "#cdd8cc",
-    borderRadius: 4,
+    minHeight: space.xs,
+    backgroundColor: color.track,
+    borderRadius: space.micro,
   },
-  progressReached: { backgroundColor: "#73977c" },
-  progressCurrent: { backgroundColor: "#184132" },
-  note: { color: "#495c51", fontSize: 15 },
+  progressReached: { backgroundColor: color.reached },
+  progressCurrent: { backgroundColor: color.accentDark },
+  note: { color: color.muted, fontSize: type.body },
   visitDetails: {
-    backgroundColor: "#f0f3eb",
-    borderRadius: 12,
-    padding: 12,
-    gap: 5,
+    backgroundColor: color.inset,
+    borderRadius: radius.control,
+    padding: space.sm,
+    gap: space.xs,
   },
-  service: { color: "#163328", fontSize: 20, fontWeight: "700" },
-  detail: { color: "#163328", fontSize: 16, fontWeight: "600" },
-  primary: {
-    minHeight: 48,
-    backgroundColor: "#184132",
-    borderRadius: 12,
-    justifyContent: "center",
-    padding: 12,
-  },
-  button: {
-    color: "#fff",
+  service: {
+    color: color.ink,
+    fontSize: type.body,
     fontWeight: "700",
-    fontSize: 17,
-    textAlign: "center",
+    flex: 1,
   },
-  secondary: {
-    minHeight: 48,
-    borderColor: "#184132",
-    borderWidth: 1,
-    borderRadius: 12,
-    justifyContent: "center",
-    padding: 12,
-  },
+  detail: { color: color.ink, fontSize: type.body, fontWeight: "600" },
+  primary: primaryControl,
+  button: primaryText,
+  secondary: { ...secondaryControl, borderColor: color.accent },
   secondaryText: {
-    color: "#184132",
+    color: color.accent,
     fontWeight: "700",
-    fontSize: 17,
+    fontSize: type.body,
     textAlign: "center",
   },
+  pressed: { opacity: motion.pressedOpacity },
 });
