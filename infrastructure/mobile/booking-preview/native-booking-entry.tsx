@@ -3,6 +3,7 @@ import { registerRootComponent } from "expo";
 import { Component, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { ScrollView, Text, View } from "react-native";
+import { color, space, type } from "@ordelan/ui-mobile/design-tokens";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { CataloguePreview } from "./catalogue-preview";
 import type { IsolatedBookingConnection } from "./isolated-booking-preview";
@@ -16,6 +17,8 @@ import {
   createStagingBookingClient,
   StagingBookingReadUnavailable,
 } from "./staging-booking-client";
+
+const diagnosticText = { color: color.muted, fontSize: type.caption } as const;
 
 const sessionKey = "ordelan:ci:one-time-booking-session";
 
@@ -187,7 +190,9 @@ class FixtureRenderBoundary extends Component<
 
   render() {
     return this.state.errorKind ? (
-      <Text testID="isolated-booking-render-error">{this.state.errorKind}</Text>
+      <Text testID="isolated-booking-render-error" style={diagnosticText}>
+        {this.state.errorKind}
+      </Text>
     ) : (
       this.props.children
     );
@@ -227,24 +232,34 @@ function NativeBookingFixture() {
   }, []);
   if (__DEV__ && connection)
     return (
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, backgroundColor: color.canvas }}>
         <FixtureRenderBoundary>
           <CataloguePreview bookingConnection={connection} />
         </FixtureRenderBoundary>
-        <View style={{ flexDirection: "row" }}>
-          <Text testID="isolated-booking-transport">{transport}</Text>
-          <Text testID="isolated-booking-replay">{replay}</Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
+          <Text testID="isolated-booking-transport" style={diagnosticText}>
+            {transport}
+          </Text>
+          <Text testID="isolated-booking-replay" style={diagnosticText}>
+            {replay}
+          </Text>
         </View>
         {completedRead && (
-          <Text testID="isolated-booking-read-completed">
+          <Text testID="isolated-booking-read-completed" style={diagnosticText}>
             {`Read complete: ${completedRead}`}
           </Text>
         )}
       </View>
     );
   return (
-    <ScrollView>
-      <Text testID="isolated-booking-bootstrap">
+    <ScrollView
+      style={{ backgroundColor: color.canvas }}
+      contentContainerStyle={{ padding: space.sm }}
+    >
+      <Text
+        testID="isolated-booking-bootstrap"
+        style={{ color: color.ink, fontSize: type.body }}
+      >
         {__DEV__
           ? (bootstrapFailure ?? "Preparing isolated booking test")
           : "Test session unavailable"}
