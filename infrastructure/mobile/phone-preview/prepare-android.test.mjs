@@ -17,7 +17,7 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 
-test("Android preparation promptly rejects a CA pipe without modifying the checkout", async () => {
+async function assertRejectedCa(prepare, stderr) {
   const root = await mkdtemp(join(tmpdir(), "ordelan-android-ca-"));
   try {
     const preview = join(root, "infrastructure/mobile/phone-preview");
@@ -32,7 +32,7 @@ test("Android preparation promptly rejects a CA pipe without modifying the check
     await writeFile(join(app, "app.json"), config);
     await writeFile(join(app, "package.json"), manifest);
     const ca = join(root, "ca.pem");
-    await run("mkfifo", ["-m", "600", ca]);
+    await prepare(ca);
 
     await assert.rejects(
       run(
@@ -42,11 +42,105 @@ test("Android preparation promptly rejects a CA pipe without modifying the check
           timeout: 2_000,
         },
       ),
-      { code: 1, killed: false, stderr: /Expected a regular public CA file/ },
+      { code: 1, killed: false, stderr },
     );
     assert.equal(await readFile(join(app, "app.json"), "utf8"), config);
     assert.equal(await readFile(join(app, "package.json"), "utf8"), manifest);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+}
+
+test("Android preparation promptly rejects a CA pipe without modifying the checkout", async () => {
+  await assertRejectedCa(
+    (ca) => run("mkfifo", ["-m", "600", ca]),
+    /Expected a regular public CA file/,
+  );
+});
+
+test("Android preparation rejects an oversized CA file without modifying the checkout", async () => {
+  await assertRejectedCa(
+    (ca) => writeFile(ca, "a".repeat(64 * 1024 + 1)),
+    /Public CA file exceeds 64 KiB/,
+  );
+});
+
+test("a CA file at the read limit still reaches PEM validation", async () => {
+  await assertRejectedCa(
+    (ca) => writeFile(ca, "a".repeat(64 * 1024)),
+    /Expected one public PEM certificate/,
+  );
+});
+
+async function assertPrebuildFailure(t, cliSource, stderr) {
+  const root = await mkdtemp(join(tmpdir(), "ordelan-android-prebuild-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const preview = join(root, "infrastructure/mobile/phone-preview");
+  const app = join(root, "apps/partner-mobile");
+  const entry = join(app, "test-preview");
+  const cli = join(app, "node_modules/expo/bin");
+  await Promise.all(
+    [preview, entry, cli].map((path) => mkdir(path, { recursive: true })),
+  );
+  const launcher = join(preview, "prepare-android.mjs");
+  const ca = join(root, "ca.pem");
+  await Promise.all([
+    copyFile(new URL("./prepare-android.mjs", import.meta.url), launcher),
+    copyFile(
+      new URL("./phone-session.ts.template", import.meta.url),
+      join(preview, "phone-session.ts.template"),
+    ),
+    copyFile(
+      new URL(
+        "../../../apps/partner-mobile/test-preview/entry.tsx",
+        import.meta.url,
+      ),
+      join(entry, "entry.tsx"),
+    ),
+    writeFile(
+      join(app, "app.json"),
+      '{"expo":{"android":{"package":"in.ordelan.local.partner"}}}',
+    ),
+    writeFile(join(app, "package.json"), '{"main":"app/index.tsx"}'),
+    writeFile(join(cli, "cli.js"), cliSource),
+    run(process.env.ORDELAN_FIXTURE_OPENSSL || "openssl", [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-days",
+      "1",
+      "-subj",
+      "/CN=Ordelan disposable prebuild test CA",
+      "-addext",
+      "basicConstraints=critical,CA:TRUE",
+      "-keyout",
+      join(root, "ca-key.pem"),
+      "-out",
+      ca,
+    ]),
+  ]);
+  await assert.rejects(
+    run(process.execPath, [launcher, "partner", ca, "--disposable-checkout"], {
+      timeout: 5_000,
+    }),
+    { code: 1, killed: false, stderr },
+  );
+}
+
+test("Android preparation reports Expo's nonzero exit", async (t) => {
+  await assertPrebuildFailure(
+    t,
+    "process.exit(17);",
+    /Expo Android generation failed \(exit code 17\); discard this checkout/,
+  );
+});
+
+test("Android preparation reports the signal that ended Expo", async (t) => {
+  await assertPrebuildFailure(
+    t,
+    'process.kill(process.pid, "SIGTERM");',
+    /Expo Android generation failed \(SIGTERM\); discard this checkout/,
+  );
 });
