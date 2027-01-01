@@ -53,6 +53,11 @@ for (const [name, saved, job] of [
   ["wrong version", { ...receipt, version: 2 }, current],
   ["wrong transition status", { ...receipt, status: "ARRIVED" }, current],
   [
+    "status inconsistent with the locked booking at the same version",
+    receipt,
+    { ...current, version: receipt.version, status: "ARRIVED" },
+  ],
+  [
     "receipt ahead of the locked booking",
     receipt,
     { ...current, version: 2, status: "ASSIGNED" },
@@ -73,6 +78,19 @@ test("execution reauthorizes the booking before a historical replay", async () =
     code: "NOT_FOUND",
   });
   assert.deepEqual(trace, ["claim", "lock"]);
+});
+
+test("execution returns a receipt matching the locked booking at the same version", async () => {
+  const { execution, trace } = fixture(receipt, {
+    ...current,
+    version: receipt.version,
+    status: receipt.status,
+  });
+  assert.deepEqual(
+    await execution.advance("partner", "en-route", input),
+    receipt,
+  );
+  assert.deepEqual(trace, ["claim", "lock", "commit"]);
 });
 
 test("execution returns the matching historical receipt after later transitions", async () => {

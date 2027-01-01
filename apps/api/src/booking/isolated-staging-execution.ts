@@ -111,7 +111,10 @@ export class IsolatedStagingExecution extends StagingExecutionPort {
         result.bookingId !== current.bookingId ||
         result.version !== input.bookingVersion + 1 ||
         result.status !== nextStatus ||
-        (previous && result.version > current.version)
+        (previous &&
+          (result.version > current.version ||
+            (result.version === current.version &&
+              result.status !== current.status)))
       ) {
         throw new ExecutionFailure("SERVICE_UNAVAILABLE");
       }
