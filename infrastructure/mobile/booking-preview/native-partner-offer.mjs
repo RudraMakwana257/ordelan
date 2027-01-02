@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { constants } from "node:fs";
-import { open, readFile, stat } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import process from "node:process";
 import { URL } from "node:url";
 import {
@@ -17,14 +17,34 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const jwt = /^[\w-]+\.[\w-]+\.[\w-]+$/;
 // The simulator provisioner stores the session inline in AsyncStorage.
 const maxSessionBytes = 1024;
+const maxFixtureInputBytes = 16 * 1024;
 assert.match(bookingId, uuid);
 assert.ok(["prepare", "verify", "verify-queue"].includes(phase));
 async function privateFixture(path) {
-  const info = await stat(path);
-  assert.ok(info.isFile() && (info.mode & 0o077) === 0);
-  const content = await readFile(path, "utf8");
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  let contents;
   try {
-    return JSON.parse(content);
+    const info = await file.stat();
+    assert.ok(
+      info.isFile() && (info.mode & 0o077) === 0,
+      "Expected a regular private fixture file",
+    );
+    const chunks = [];
+    for await (const chunk of file.createReadStream({
+      start: 0,
+      end: maxFixtureInputBytes,
+      autoClose: false,
+    })) {
+      chunks.push(chunk);
+    }
+    contents = Buffer.concat(chunks);
+  } finally {
+    await file.close();
+  }
+  if (contents.length > maxFixtureInputBytes)
+    throw new Error("Private fixture file exceeds 16 KiB");
+  try {
+    return JSON.parse(contents.toString("utf8"));
   } catch {
     // JSON parse errors can include part of the credential-bearing input.
     throw new Error("Invalid private fixture JSON");
