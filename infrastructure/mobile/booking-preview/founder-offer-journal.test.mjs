@@ -7,6 +7,33 @@ import { join } from "node:path";
 import test from "node:test";
 import { createFounderOfferJournal } from "./founder-offer-journal.mjs";
 
+test("the founder journal rejects malformed UTF-8 in pending and sent records", async (t) => {
+  const directory = await fs.mkdtemp(join(tmpdir(), "ordelan-journal-utf8-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "offer.json");
+  const journal = createFounderOfferJournal(path, {
+    origin: "https://127.0.0.1:18443",
+    founder: "synthetic-founder",
+    partnerId: "synthetic-partner",
+  });
+  const request = { note: "synthetic café" };
+  await journal.save(request);
+  await journal.recordSent(request);
+
+  for (const [file, read] of [
+    [path, journal.read],
+    [path + ".sent", journal.readReceipt],
+  ]) {
+    assert.deepEqual(await read(), request);
+    const bytes = await fs.readFile(file);
+    const position = bytes.indexOf("é");
+    assert.notEqual(position, -1);
+    bytes[position] = 0xff;
+    await fs.writeFile(file, bytes);
+    await assert.rejects(read(), /Invalid private offer journal/);
+  }
+});
+
 test("the founder journal only publishes records its reader can reopen", async (t) => {
   const overhead = Buffer.byteLength(
     JSON.stringify({ scope: "0".repeat(64), request: { note: "" } }),

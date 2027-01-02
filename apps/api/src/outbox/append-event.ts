@@ -83,9 +83,12 @@ export async function appendOutboxEvent(
     );
   }
 
-  await transaction.query(
+  const result = await transaction.query(
     `INSERT INTO ordelan.outbox_events (event_id, aggregate_id, sequence, payload)
      VALUES ($1, $2, $3, $4)`,
     [event.eventId, event.aggregateId, event.sequence.toString(), payload],
   );
+  if (result.command !== "INSERT" || result.rowCount !== 1) {
+    throw new Error("PostgreSQL did not confirm one inserted outbox event");
+  }
 }

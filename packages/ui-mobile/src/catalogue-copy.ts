@@ -18,7 +18,7 @@ interface CatalogueCopy {
   readonly browsePrompt: string;
   readonly servicesLabel: string;
   readonly servicesTab: string;
-  readonly requestTab: string;
+  readonly serviceDetailsTab: string;
   readonly service: string;
   readonly view: string;
   readonly back: string;
@@ -100,7 +100,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     browsePrompt: "Choose a repair to see what is included.",
     servicesLabel: "Service options",
     servicesTab: "Services",
-    requestTab: "Request",
+    serviceDetailsTab: "Service details",
     service: "Cabinet hinge repair",
     view: "View service",
     back: "Back to catalogue",
@@ -149,7 +149,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     browsePrompt: "क्या शामिल है, देखने के लिए मरम्मत चुनें।",
     servicesLabel: "सेवा विकल्प",
     servicesTab: "सेवाएँ",
-    requestTab: "अनुरोध",
+    serviceDetailsTab: "सेवा का विवरण",
     service: "कैबिनेट के कब्ज़े की मरम्मत",
     view: "सेवा देखें",
     back: "सेवाओं पर लौटें",
@@ -198,7 +198,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     browsePrompt: "શું સામેલ છે તે જોવા માટે સમારકામ પસંદ કરો.",
     servicesLabel: "સેવાના વિકલ્પો",
     servicesTab: "સેવાઓ",
-    requestTab: "વિનંતી",
+    serviceDetailsTab: "સેવાની વિગતો",
     service: "કબાટના મિજાગરાની મરામત",
     view: "સેવા જુઓ",
     back: "સેવાઓ પર પાછા જાઓ",
@@ -247,7 +247,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     browsePrompt: "Kya shamil hai, dekhne ke liye repair chunein.",
     servicesLabel: "Service options",
     servicesTab: "Services",
-    requestTab: "Request",
+    serviceDetailsTab: "Service details",
     service: "Cabinet ka hinge theek karna",
     view: "Service dekhein",
     back: "Services par wapas jaayein",
@@ -296,7 +296,7 @@ export const catalogueMessages: Record<CatalogueLocale, CatalogueCopy> = {
     browsePrompt: "Shu samel chhe te jova mate repair pasand karo.",
     servicesLabel: "Sevana vikalpo",
     servicesTab: "Sevao",
-    requestTab: "Vinanti",
+    serviceDetailsTab: "Service ni vigato",
     service: "Cabinet nu hinge repair",
     view: "Service juo",
     back: "Services par pachha jao",
