@@ -22,7 +22,7 @@ async function pollMigratedOutbox({
     }
     // Do not lock or mutate API-owned rows. The receipt is the exclusive claim.
     // No high-water mark: transactions can commit out of insertion order.
-    const { rows } = await client.query(
+    const claim = await client.query(
       `INSERT INTO ${schema}.migration_handoff_receipt (event_id)
        SELECT source.event_id
        FROM ordelan.outbox_events AS source
@@ -36,7 +36,17 @@ async function pollMigratedOutbox({
        RETURNING event_id`,
     );
 
-    const eventId = rows[0]?.event_id;
+    if (
+      claim.command !== "INSERT" ||
+      (claim.rowCount !== 0 && claim.rowCount !== 1) ||
+      claim.rows.length !== claim.rowCount
+    ) {
+      throw new Error("Outbox receipt claim was not acknowledged");
+    }
+    const eventId = claim.rows[0]?.event_id;
+    if (claim.rowCount === 1 && !eventId) {
+      throw new Error("Outbox receipt claim did not return an event ID");
+    }
     if (eventId) {
       await beforeEnqueue?.(eventId);
       const jobId = await boss.send(
@@ -193,6 +203,26 @@ export async function assertMigratedOutboxPolling({
       beforeEnqueue: () => assert.fail("Unconfirmed transaction ran the relay"),
     }),
     { message: "Outbox publisher transaction did not begin" },
+  );
+  assert.deepEqual(await counts(), { receipts: 0, jobs: 0 });
+
+  await assert.rejects(
+    pollMigratedOutbox({
+      client: {
+        query(statement, values) {
+          // A SELECT may return an event ID without inserting its receipt.
+          if (statement.startsWith("INSERT INTO")) {
+            return relay.query("SELECT $1::uuid AS event_id", [event]);
+          }
+          return relay.query(statement, values);
+        },
+      },
+      boss,
+      queue,
+      schema,
+      beforeEnqueue: () => assert.fail("Unclaimed event reached the queue"),
+    }),
+    { message: "Outbox receipt claim was not acknowledged" },
   );
   assert.deepEqual(await counts(), { receipts: 0, jobs: 0 });
 

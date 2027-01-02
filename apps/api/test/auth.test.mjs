@@ -14,10 +14,48 @@ import {
   RequireApplicationRole,
 } from "../dist/auth/auth.module.js";
 import { AccessTokenVerifier } from "../dist/auth/access-token-verifier.js";
+import { PostgresAuthState } from "../dist/auth/postgres-auth-state.js";
 
 const projectUrl = "https://local-auth-fixture.invalid";
 const issuer = `${projectUrl}/auth/v1`;
 const jwksUrl = `${issuer}/.well-known/jwks.json`;
+
+test("PostgreSQL roles must all belong to the resolved application account", async (t) => {
+  const userId = randomUUID();
+  const differentId = randomUUID();
+  const session = { issuer, subject: randomUUID(), sessionId: randomUUID() };
+  const ownRole = { user_id: userId, role_code: "customer" };
+  const roleRow = { user_id: userId, role_code: "partner" };
+  const database = (rows) => ({
+    async query(_sql, parameters) {
+      assert.deepEqual(parameters, [session.issuer, session.subject]);
+      return { rows };
+    },
+  });
+  const activeSession = async (requested) => {
+    assert.deepEqual(requested, session);
+    return true;
+  };
+  await t.test("roles from one account", async () => {
+    const state = new PostgresAuthState(
+      database([ownRole, roleRow]),
+      activeSession,
+    );
+    assert.deepEqual(await state.lookup(session), {
+      userId,
+      roles: ["customer", "partner"],
+    });
+  });
+  await t.test("rows from different accounts", async () => {
+    const state = new PostgresAuthState(
+      database([ownRole, { ...roleRow, user_id: differentId }]),
+      activeSession,
+    );
+    await assert.rejects(state.lookup(session), {
+      message: "Inconsistent application identity rows",
+    });
+  });
+});
 
 const identities = Object.fromEntries(
   ["customer", "partner", "admin"].map((role) => [

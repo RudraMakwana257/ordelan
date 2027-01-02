@@ -152,6 +152,13 @@ export class IsolatedStagingDispatch extends StagingDispatchPort {
       );
       if (!match) throw new DispatchFailure("NOT_FOUND");
       const { offer, booking } = match;
+      if (
+        offer.id !== input.offerId ||
+        offer.partnerId !== partnerId ||
+        offer.bookingId !== booking.bookingId ||
+        booking.slotId !== this.scope.slotId
+      )
+        throw new DispatchFailure("SERVICE_UNAVAILABLE");
       const now = await tx.now();
       if (
         offer.status !== "OPEN" ||
@@ -161,7 +168,15 @@ export class IsolatedStagingDispatch extends StagingDispatchPort {
         booking.cutoff <= now
       )
         throw new DispatchFailure("OFFER_CONFLICT");
-      return tx.acceptOffer(claim, offer, booking, now);
+      const receipt = await tx.acceptOffer(claim, offer, booking, now);
+      if (
+        receipt.id !== offer.id ||
+        receipt.bookingId !== booking.bookingId ||
+        receipt.version !== offer.version + 1 ||
+        receipt.status !== "ACCEPTED"
+      )
+        throw new DispatchFailure("SERVICE_UNAVAILABLE");
+      return receipt;
     });
   }
 }

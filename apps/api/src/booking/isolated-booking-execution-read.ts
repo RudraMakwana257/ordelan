@@ -20,7 +20,11 @@ export class IsolatedBookingExecutionRead extends StagingBookingPort {
     const original = await this.booking.read(customerId, bookingId);
     const job = await this.execution.readCustomer(customerId, original.id);
     if (!job) return original;
-    if (job.bookingId !== original.id)
+    if (
+      job.bookingId !== original.id ||
+      job.version < original.version ||
+      (job.version === original.version && job.status !== original.status)
+    )
       throw new BookingFailure("SERVICE_UNAVAILABLE");
     return { ...original, status: job.status, version: job.version };
   }

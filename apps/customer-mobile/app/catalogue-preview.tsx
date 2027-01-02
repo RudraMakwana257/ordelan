@@ -26,7 +26,7 @@ import {
   Text,
   View,
 } from "react-native";
-import type { HostInstance } from "react-native";
+import type { HostInstance, KeyDownEvent } from "react-native";
 import {
   SafeAreaListener,
   SafeAreaProvider,
@@ -42,6 +42,13 @@ import {
 import type { CatalogueLocale } from "@ordelan/ui-mobile/catalogue-copy";
 
 import { createCatalogueLocalePreference } from "./catalogue-locale-preference";
+import {
+  catalogueLanguageRadioState,
+  catalogueLanguageToggleState,
+  catalogueNavigationState,
+  nextCatalogueRadioLocale,
+  shouldDismissCatalogueLanguages,
+} from "./catalogue-navigation";
 import { IsolatedBookingPreview } from "./isolated-booking-preview";
 import type { IsolatedBookingConnection } from "./isolated-booking-preview";
 
@@ -85,6 +92,10 @@ function CataloguePreviewContent({ bookingConnection }: CataloguePreviewProps) {
     ),
   );
   const [showLanguages, setShowLanguages] = useState(false);
+  const languageToggle = useRef<HostInstance>(null);
+  const languageOptions = useRef<
+    Partial<Record<CatalogueLocale, HostInstance>>
+  >({});
   const [detail, setDetail] = useState(false);
   const [resumeScope, setResumeScope] = useState<string>();
   const setResumeAvailable = useCallback(
@@ -129,6 +140,33 @@ function CataloguePreviewContent({ bookingConnection }: CataloguePreviewProps) {
   function navigate(next: boolean) {
     moveFocus.current = true;
     setDetail(next);
+  }
+
+  function selectLanguage(id: CatalogueLocale) {
+    setLocale(id);
+    void localePreference.save(id);
+  }
+
+  function handleLanguageKey(event: KeyDownEvent, id?: CatalogueLocale) {
+    const { key, altKey, ctrlKey, metaKey, shiftKey } = event.nativeEvent;
+    if (
+      shouldDismissCatalogueLanguages(
+        showLanguages,
+        key,
+        Boolean(altKey || ctrlKey || metaKey || shiftKey),
+      )
+    ) {
+      event.preventDefault();
+      setShowLanguages(false);
+      languageToggle.current?.focus();
+      return;
+    }
+    if (!id || altKey || ctrlKey || metaKey) return;
+    const next = nextCatalogueRadioLocale(id, key);
+    if (!next) return;
+    event.preventDefault();
+    selectLanguage(next);
+    languageOptions.current[next]?.focus();
   }
 
   const pageHeading = (
@@ -214,7 +252,14 @@ function CataloguePreviewContent({ bookingConnection }: CataloguePreviewProps) {
               accessibilityRole="button"
               accessibilityLabel={`${t("language")}: ${currentLanguage}`}
               accessibilityLanguage={locale}
-              accessibilityState={{ expanded: showLanguages }}
+              {...catalogueLanguageToggleState(
+                showLanguages,
+                Platform.OS === "web",
+              )}
+              ref={languageToggle}
+              {...(Platform.OS === "web"
+                ? { onKeyDown: handleLanguageKey }
+                : {})}
               onPress={() => setShowLanguages((expanded) => !expanded)}
               style={({ pressed }) => [
                 styles.languageToggle,
@@ -237,17 +282,34 @@ function CataloguePreviewContent({ bookingConnection }: CataloguePreviewProps) {
               </View>
             </Pressable>
             {showLanguages && (
-              <View style={styles.options}>
+              <View
+                style={styles.options}
+                accessibilityRole="radiogroup"
+                accessibilityLabel={t("language")}
+                accessibilityLanguage={locale}
+              >
                 {languages.map(({ id, label }) => (
                   <Pressable
                     key={id}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: id === locale }}
+                    accessibilityRole="radio"
+                    accessibilityLabel={`${getCatalogueTranslation(id)("language")}: ${label}`}
+                    {...catalogueLanguageRadioState(
+                      id === locale,
+                      Platform.OS === "web",
+                    )}
                     accessibilityLanguage={id}
-                    onPress={() => {
-                      setLocale(id);
-                      void localePreference.save(id);
+                    ref={(node) => {
+                      if (node) languageOptions.current[id] = node;
+                      else delete languageOptions.current[id];
                     }}
+                    {...(Platform.OS === "web"
+                      ? ({
+                          tabIndex: id === locale ? 0 : -1,
+                          onKeyDown: (event: KeyDownEvent) =>
+                            handleLanguageKey(event, id),
+                        } as const)
+                      : {})}
+                    onPress={() => selectLanguage(id)}
                     style={({ pressed }) => [
                       styles.localeButton,
                       id === locale && styles.selected,
@@ -397,10 +459,10 @@ function CataloguePreviewContent({ bookingConnection }: CataloguePreviewProps) {
       </ScrollView>
       {__DEV__ && bookingConnection ? (
         <SafeAreaView style={styles.dock} edges={["bottom"]}>
-          <View accessibilityRole="tablist" style={styles.dockRow}>
+          <View style={styles.dockRow}>
             <Pressable
-              accessibilityRole="tab"
-              accessibilityState={{ selected: !detail }}
+              accessibilityRole="button"
+              {...catalogueNavigationState(!detail, Platform.OS === "web")}
               accessibilityLabel={t("servicesTab")}
               accessibilityLanguage={locale}
               testID="catalogue-nav-services"
@@ -421,11 +483,11 @@ function CataloguePreviewContent({ bookingConnection }: CataloguePreviewProps) {
               </Text>
             </Pressable>
             <Pressable
-              accessibilityRole="tab"
-              accessibilityState={{ selected: detail }}
-              accessibilityLabel={t("requestTab")}
+              accessibilityRole="button"
+              {...catalogueNavigationState(detail, Platform.OS === "web")}
+              accessibilityLabel={t("serviceDetailsTab")}
               accessibilityLanguage={locale}
-              testID="catalogue-nav-request"
+              testID="catalogue-nav-details"
               onPress={() => {
                 if (!detail) navigate(true);
               }}
@@ -435,11 +497,11 @@ function CataloguePreviewContent({ bookingConnection }: CataloguePreviewProps) {
                 pressed && styles.pressed,
               ]}
             >
-              <VisualIcon name="receipt" />
+              <VisualIcon name="info" />
               <Text
                 style={[styles.dockLabel, detail && styles.dockActiveLabel]}
               >
-                {t("requestTab")}
+                {t("serviceDetailsTab")}
               </Text>
             </Pressable>
           </View>

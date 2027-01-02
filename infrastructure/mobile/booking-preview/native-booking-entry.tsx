@@ -56,8 +56,9 @@ async function readConnection(
   const { origin, bearer, scope, key } = payload;
   const shouldLoseFirstPostResponse =
     "loseFirstResponse" in payload && payload.loseFirstResponse === true;
-  let loseNextStatusResponse = false;
+  let loseStatusForBooking: string | undefined;
   const lostKey = `ordelan:ci:lost-response:${encodeURIComponent(scope)}`;
+  const pendingReplay = "pending:";
 
   // Reserve a generation before display; re-injection preserves this counter.
   // The booking recovery record, not this allocator, owns any retry key.
@@ -97,12 +98,16 @@ async function readConnection(
       if (
         shouldLoseFirstPostResponse &&
         isRequestPost &&
+        !moved &&
         response.status === 201 &&
         (await AsyncStorage.getItem(lostKey)) === null
       ) {
-        await AsyncStorage.setItem(lostKey, "1");
-        reportReplay("response-dropped");
-        throw new Error("Isolated fixture dropped the committed response");
+        const requestKey = new Headers(init?.headers).get("Idempotency-Key");
+        if (requestKey) {
+          await AsyncStorage.setItem(lostKey, pendingReplay + requestKey);
+          reportReplay("response-dropped");
+          throw new Error("Isolated fixture dropped the committed response");
+        }
       }
       return response;
     },
@@ -118,15 +123,21 @@ async function readConnection(
       ...api,
       async send(input, key) {
         const booking = await api.send(input, key);
-        // Exercise one status outage after the explicit POST replay succeeds
-        // in this process. A later relaunch reads the assignment normally.
-        loseNextStatusResponse = shouldLoseFirstPostResponse;
+        // The simulator relaunches before replaying the dropped request.
+        if (
+          shouldLoseFirstPostResponse &&
+          (await AsyncStorage.getItem(lostKey)) === pendingReplay + key
+        ) {
+          // Keep the marker so a subsequent send cannot drop another response.
+          await AsyncStorage.setItem(lostKey, "1");
+          loseStatusForBooking = booking.id;
+        }
         return booking;
       },
       async read(id) {
         const booking = await api.read(id);
-        if (loseNextStatusResponse) {
-          loseNextStatusResponse = false;
+        if (booking.id === id && id === loseStatusForBooking) {
+          loseStatusForBooking = undefined;
           throw new StagingBookingReadUnavailable(
             "Isolated fixture dropped the status response",
           );
