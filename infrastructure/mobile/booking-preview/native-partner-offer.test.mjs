@@ -50,6 +50,22 @@ test("invalid native fixture fields are rejected without printing input values",
     await assert.rejects(stat(output), { code: "ENOENT" });
   }
 
+  await t.test("oversized operator and Customer fixtures", async () => {
+    const limit = 16 * 1024;
+    const operatorJson = JSON.stringify(operator);
+    const customerJson = JSON.stringify(customer);
+    await checkFailure(
+      operatorJson.padEnd(limit + 1, " "),
+      customerJson,
+      "Private fixture file exceeds 16 KiB",
+    );
+    await checkFailure(
+      operatorJson.padEnd(limit, " "),
+      customerJson.padEnd(limit + 1, " "),
+      "Private fixture file exceeds 16 KiB",
+    );
+  });
+
   await t.test("malformed fixture JSON", async () => {
     await checkFailure(
       rejectedValue,
