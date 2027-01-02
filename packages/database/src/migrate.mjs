@@ -34,6 +34,7 @@ const migrationConfig = {
 };
 let connected = false;
 let lockHeld = false;
+const failures = [];
 try {
   await client.connect();
   connected = true;
@@ -62,6 +63,8 @@ try {
     readMigrationFiles({ migrationsFolder }),
   );
   await migrate(drizzle(client), migrationConfig);
+} catch (error) {
+  failures.push(error);
 } finally {
   try {
     if (lockHeld) {
@@ -69,7 +72,17 @@ try {
         migrationLockKey,
       ]);
     }
-  } finally {
+  } catch (error) {
+    failures.push(error);
+  }
+  try {
     if (connected) await client.end();
+  } catch (error) {
+    failures.push(error);
   }
 }
+if (failures.length > 1)
+  throw new AggregateError(failures, "Migration and cleanup reported errors", {
+    cause: failures[0],
+  });
+if (failures.length === 1) throw failures[0];
