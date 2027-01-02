@@ -235,15 +235,55 @@ export async function assertStagingBooking(t, setup, runtimeUrl) {
   const claim = { quoteId: quoted.json().id, quoteVersion: 1 };
   reject(await send(1, "POST", bookings, claim, "foreign"), 404, "NOT_FOUND");
   reject(await send(0, "POST", bookings, claim), 400, "INVALID_REQUEST");
-  const poolWithQuery = (query) => ({
+  const poolWithQuery = (query, onRelease = () => {}) => ({
     async connect() {
       const db = await pool.connect();
       return {
         query: (sql, values) => query(db, sql, values),
-        release: (discard) => db.release(discard),
+        release(discard) {
+          db.release(discard);
+          onRelease(discard);
+        },
       };
     },
   });
+  const queryTrace = [];
+  const noBeginPool = poolWithQuery(async (db, sql, values) => {
+    if (sql.startsWith("BEGIN")) return db.query("SELECT 1");
+    if (!sql.includes("AS isolated")) queryTrace.push(sql);
+    return db.query(sql, values);
+  });
+  await assert.rejects(
+    new PostgresStagingBooking(noBeginPool).request(
+      users[0].userId,
+      "same",
+      claim,
+    ),
+    { code: "SERVICE_UNAVAILABLE" },
+  );
+  assert.deepEqual(queryTrace, ["ROLLBACK"]);
+
+  const claimFailure = new Error("Synthetic booking claim failure");
+  const released = [];
+  const noRollbackPool = poolWithQuery(
+    async (db, sql, values) => {
+      if (sql.startsWith("INSERT INTO ordelan.staging_booking_request_keys"))
+        throw claimFailure;
+      if (sql === "ROLLBACK") return db.query("SELECT 1");
+      return db.query(sql, values);
+    },
+    (discard) => released.push(discard),
+  );
+  await assert.rejects(
+    new PostgresStagingBooking(noRollbackPool).request(
+      users[0].userId,
+      "same",
+      claim,
+    ),
+    (error) => error === claimFailure,
+  );
+  assert.deepEqual(released, [true]);
+
   for (const [command, rowCount] of [
     ["INSERT", null],
     ["INSERT", 2],

@@ -99,7 +99,9 @@ export class PostgresStagingBooking extends StagingBookingPort {
     const db = await this.connectRuntime();
     let discard = false;
     try {
-      await db.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+      const begin = await db.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+      if (begin.command !== "BEGIN")
+        throw new BookingFailure("SERVICE_UNAVAILABLE");
       const result = await this.persist(db, customerId, key, hash, input);
       const commit = await db.query("COMMIT");
       if (commit.command !== "COMMIT")
@@ -107,7 +109,8 @@ export class PostgresStagingBooking extends StagingBookingPort {
       return result;
     } catch (error) {
       try {
-        await db.query("ROLLBACK");
+        const rollback = await db.query("ROLLBACK");
+        discard = rollback.command !== "ROLLBACK";
       } catch {
         discard = true;
       }
