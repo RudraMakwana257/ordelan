@@ -172,3 +172,16 @@ test("overlapping readiness checks share a query and retry after failure", async
     await probe.onApplicationShutdown();
   }
 });
+
+test("overlapping and later shutdown calls close the probe pool only once", async (t) => {
+  const probe = new DatabaseProbe();
+  const end = t.mock.method(probe.pool, "end");
+
+  await Promise.all([
+    probe.onApplicationShutdown(),
+    probe.onApplicationShutdown(),
+  ]);
+  await probe.onApplicationShutdown();
+
+  assert.equal(end.mock.callCount(), 1);
+});
