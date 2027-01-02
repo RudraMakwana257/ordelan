@@ -23,34 +23,37 @@ export async function reserveNativeBookingGeneration(
   scope: string,
   signal: AbortSignal,
 ): Promise<number> {
+  if (signal.aborted) throw new NativeBookingBootstrapError("configure");
   const counterKey = `ordelan:ci:key-generation:${encodeURIComponent(scope)}`;
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(new NativeBookingBootstrapError("configure"));
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
   const previous = pendingGenerations.get(counterKey) ?? Promise.resolve();
   const pending = previous.then(reserve, reserve);
   pendingGenerations.set(counterKey, pending);
-  try {
-    return await pending;
-  } finally {
+  // The caller can leave the queue early. Only the actual work releases it.
+  function clearPending() {
     if (pendingGenerations.get(counterKey) === pending)
       pendingGenerations.delete(counterKey);
+  }
+  void pending.then(clearPending, clearPending);
+  try {
+    return await Promise.race([pending, aborted]);
+  } finally {
+    stopListening();
+  }
+
+  function stopListening() {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
   }
 
   async function reserve() {
     if (signal.aborted) throw new NativeBookingBootstrapError("configure");
     // A cancelled read cannot block the scope indefinitely. Once a write
     // starts, however, keep the queue slot until storage confirms its outcome.
-    const read = storage.getItem(counterKey);
-    let onAbort: (() => void) | undefined;
-    const aborted = new Promise<never>((_, reject) => {
-      onAbort = () => reject(new NativeBookingBootstrapError("configure"));
-      signal.addEventListener("abort", onAbort, { once: true });
-      if (signal.aborted) onAbort();
-    });
-    let current: string | null;
-    try {
-      current = await Promise.race([read, aborted]);
-    } finally {
-      if (onAbort) signal.removeEventListener("abort", onAbort);
-    }
+    const current = await Promise.race([storage.getItem(counterKey), aborted]);
     if (signal.aborted) throw new NativeBookingBootstrapError("configure");
     const storedGeneration = Number(current ?? "0");
     const generation = storedGeneration + 1;
@@ -61,6 +64,7 @@ export async function reserveNativeBookingGeneration(
         (storedGeneration < 1 || String(storedGeneration) !== current))
     )
       throw new Error("Invalid fixture request generation");
+    stopListening();
     await storage.setItem(counterKey, String(generation));
     return generation;
   }

@@ -5,6 +5,7 @@ import { Buffer } from "node:buffer";
 import console from "node:console";
 import process from "node:process";
 import { URL } from "node:url";
+import { TextDecoder } from "node:util";
 import {
   closeSync,
   constants,
@@ -56,7 +57,17 @@ function readPrivateSession(path) {
     }
     if (length > maxBytes)
       throw new Error("Expected a small owner-private fixture file");
-    return parsePrivateJson(bytes.toString("utf8", 0, length));
+    let sessionText;
+    try {
+      // Preserve a leading BOM so the JSON parser still rejects it.
+      sessionText = new TextDecoder("utf-8", {
+        fatal: true,
+        ignoreBOM: true,
+      }).decode(bytes.subarray(0, length));
+    } catch {
+      throw new Error("Invalid UTF-8 in private fixture file");
+    }
+    return parsePrivateJson(sessionText);
   } finally {
     closeSync(fd);
   }

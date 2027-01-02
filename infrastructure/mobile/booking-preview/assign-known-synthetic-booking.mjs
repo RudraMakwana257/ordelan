@@ -5,6 +5,16 @@ import process from "node:process";
 import { URL } from "node:url";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+function fixtureInstant(value) {
+  if (typeof value !== "string") return NaN;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) &&
+    new Date(timestamp).toISOString() === value
+    ? timestamp
+    : NaN;
+}
+
 export async function assignKnownSyntheticBooking(
   { origin, founder, partner, partnerId },
   bookingId,
@@ -51,11 +61,13 @@ export async function assignKnownSyntheticBooking(
     "simulator-offer",
   );
   assert.match(offer.id, uuid);
+  const expiresAt = fixtureInstant(offer.expiresAt);
   assert.ok(
     offer.bookingId === bookingId &&
       offer.partnerId === partnerId &&
       offer.status === "OPEN" &&
-      offer.version === 1,
+      offer.version === 1 &&
+      Number.isFinite(expiresAt),
     "Created offer did not match the expected synthetic booking and Partner",
   );
   const list = await call(partner, "GET", "/v1/partners/me/offers", 200);
@@ -67,7 +79,8 @@ export async function assignKnownSyntheticBooking(
     listed?.id === offer.id &&
       listed.bookingId === bookingId &&
       listed.status === offer.status &&
-      listed.version === offer.version,
+      listed.version === offer.version &&
+      listed.expiresAt === offer.expiresAt,
     "Partner queue did not contain the expected open offer",
   );
   const accepted = await call(
@@ -82,7 +95,9 @@ export async function assignKnownSyntheticBooking(
     accepted.id === offer.id &&
       accepted.bookingId === bookingId &&
       accepted.status === "ACCEPTED" &&
-      accepted.version === 2,
+      accepted.version === 2 &&
+      fixtureInstant(accepted.acceptedAt) < expiresAt,
+    "Acceptance receipt did not match the synthetic offer or its deadline",
   );
   const after = await call(partner, "GET", "/v1/partners/me/offers", 200);
   assert.ok(

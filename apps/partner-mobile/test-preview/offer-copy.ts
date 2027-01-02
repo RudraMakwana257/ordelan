@@ -2,9 +2,9 @@
 export const offerCopy = {
   en: [
     [
-      "TEST ONLY",
-      "OFFER INBOX",
-      "SYNTHETIC SERVICE",
+      "Test only",
+      "Offer inbox",
+      "Synthetic service",
       "Cabinet hinge repair",
       "Sample visit time",
       "Accept by",
@@ -25,7 +25,7 @@ export const offerCopy = {
     ],
     [
       "Acceptance not confirmed",
-      "The connection dropped after you tapped Accept.",
+      "The test offer may already have been accepted.",
       "Retrying sends the same test acceptance, not a new one. An empty inbox does not confirm acceptance.",
       "Retry same test acceptance",
     ],
@@ -70,7 +70,7 @@ export const offerCopy = {
     ],
     [
       "स्वीकृति की पुष्टि नहीं हुई",
-      "स्वीकार करने के बाद कनेक्शन टूट गया।",
+      "हो सकता है कि टेस्ट ऑफ़र पहले ही स्वीकार हो गया हो।",
       "दोबारा कोशिश करने पर वही टेस्ट स्वीकृति भेजी जाएगी, नई नहीं। खाली इनबॉक्स पुष्टि नहीं है।",
       "उसी स्वीकृति की दोबारा कोशिश करें",
     ],
@@ -115,7 +115,7 @@ export const offerCopy = {
     ],
     [
       "સ્વીકારની પુષ્ટિ થઈ નથી",
-      "સ્વીકાર પર ટેપ કર્યા પછી કનેક્શન તૂટી ગયું.",
+      "ટેસ્ટ ઑફર કદાચ પહેલેથી સ્વીકારાઈ ગઈ છે.",
       "ફરી પ્રયાસ કરવાથી એ જ ટેસ્ટ સ્વીકાર મોકલાશે, નવો નહીં. ખાલી ઇનબૉક્સ એ પુષ્ટિ નથી.",
       "એ જ સ્વીકારનો ફરી પ્રયાસ કરો",
     ],
@@ -137,9 +137,9 @@ export const offerCopy = {
   ],
   "hi-Latn": [
     [
-      "SIRF TEST",
-      "OFFER INBOX",
-      "TEST SERVICE",
+      "Sirf test",
+      "Offer inbox",
+      "Test service",
       "Cabinet hinge ki repair",
       "Test visit ka time",
       "Is time tak accept karein",
@@ -160,7 +160,7 @@ export const offerCopy = {
     ],
     [
       "Acceptance confirm nahi hua",
-      "Accept tap karne ke baad connection toot gaya.",
+      "Ho sakta hai test offer pehle hi accept ho gaya ho.",
       "Retry se wahi test acceptance jayega, naya nahi. Khaali inbox confirmation nahi hai.",
       "Wahi test acceptance retry karein",
     ],
@@ -183,8 +183,8 @@ export const offerCopy = {
   "gu-Latn": [
     [
       "MATRA TEST",
-      "OFFER INBOX",
-      "TEST SERVICE",
+      "Offer inbox",
+      "Test service",
       "Cabinet na mijagara nu samarkam",
       "Test visit no samay",
       "Aa samay sudhi accept karo",
@@ -205,7 +205,7 @@ export const offerCopy = {
     ],
     [
       "Acceptance confirm nathi thayu",
-      "Accept par tap karya pachi connection tuti gayu.",
+      "Test offer kadach pahelathi svikarai gai chhe.",
       "Fari prayas ma ej test acceptance moklashe, navu nahi. Khali inbox e confirmation nathi.",
       "Ej test acceptance no fari prayas karo",
     ],
