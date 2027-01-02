@@ -60,6 +60,33 @@ test("only explicit selection can offer the listed booking, with a stable retry 
   await assert.rejects(client.offer(bookingId), /Select a pending/);
 });
 
+test("an earlier offer receipt does not retire a refreshed booking version", async () => {
+  let row = booking;
+  const first = Promise.withResolvers();
+  const submitted = [];
+  const client = createFounderQueueClient(fixture, async (_url, init) => {
+    if (init.method === "GET")
+      return globalThis.Response.json({ requests: [row] });
+    submitted.push([JSON.parse(init.body), init.headers["Idempotency-Key"]]);
+    return submitted.length === 1
+      ? first.promise
+      : globalThis.Response.json(receipt, { status: 201 });
+  });
+
+  assert.deepEqual(await client.list(), [booking]);
+  const inFlight = client.offer(bookingId);
+  row = { ...booking, bookingVersion: 2 };
+  assert.deepEqual(await client.list(), [row]);
+  first.resolve(globalThis.Response.json(receipt, { status: 201 }));
+  assert.deepEqual(await inFlight, { offerId, bookingId });
+  assert.deepEqual(await client.offer(bookingId), { offerId, bookingId });
+  assert.deepEqual(submitted, [
+    [{ bookingVersion: 1, partnerId }, `founder-queue-${bookingId}-1`],
+    [{ bookingVersion: 2, partnerId }, `founder-queue-${bookingId}-2`],
+  ]);
+  await assert.rejects(client.offer(bookingId), /Select a pending/);
+});
+
 test("queue rows and restored selections use the dispatch booking version range", async (t) => {
   for (const [bookingVersion, valid] of [
     [1, true],

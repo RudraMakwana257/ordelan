@@ -134,7 +134,8 @@ export function createFounderQueueClient(
       throw new Error(
         "The test offer was not verified; retry the same request",
       );
-    displayed.delete(bookingId);
+    if (displayed.get(bookingId)?.bookingVersion === selected.bookingVersion)
+      displayed.delete(bookingId);
     return { offerId: reply.id, bookingId };
   }
 
