@@ -34,6 +34,7 @@ function render(rows, nonce, message, pending, queueUnavailable = false) {
   const visibleRows = pending
     ? rows.filter((row) => row.bookingId === pending)
     : rows;
+  const action = pending ? "Retry same test offer" : "Send test offer";
   const cards = visibleRows
     .map(
       (row) => `
@@ -49,8 +50,8 @@ function render(rows, nonce, message, pending, queueUnavailable = false) {
           <input type="hidden" name="nonce" value="${html(nonce)}">
           <input type="hidden" name="bookingId" value="${html(row.bookingId)}">
           <input type="hidden" name="bookingVersion" value="${html(row.bookingVersion)}">
-          <button type="submit">
-            ${pending ? "Retry same test offer" : "Send test offer"}
+          <button type="submit" aria-label="${action} for booking ${html(row.bookingId)}">
+            ${action}
           </button>
         </form>
       </article>`,
