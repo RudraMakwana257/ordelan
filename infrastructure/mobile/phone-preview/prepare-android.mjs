@@ -132,6 +132,7 @@ function json(path, value) {
 
 const support = join(here, "../booking-preview");
 let source;
+let customerSources;
 if (role === "customer") {
   source = readFileSync(join(support, "native-booking-entry.tsx"), "utf8");
   source = replaceOnce(
@@ -145,15 +146,19 @@ if (role === "customer") {
     'read: () => readPhoneSession("customer"),\n    consume: async () => {}, // Native handoff already consumed the private input.',
   );
   // The physical synthetic fixture must never open a real emergency dialer.
-  edit(
-    join(entryDir, "catalogue-preview.tsx"),
-    "<SafetyHelp storage={AsyncStorage} />",
-    "<SafetyHelp storage={AsyncStorage} guidanceOnly />",
-  );
-  write(
-    join(entryDir, "native-booking-bootstrap.local.ts"),
-    readFileSync(join(support, "native-booking-bootstrap.ts"), "utf8"),
-  );
+  const cataloguePath = join(entryDir, "catalogue-preview.tsx");
+  customerSources = {
+    cataloguePath,
+    catalogue: replaceOnce(
+      readFileSync(cataloguePath, "utf8"),
+      "<SafetyHelp storage={AsyncStorage} />",
+      "<SafetyHelp storage={AsyncStorage} guidanceOnly />",
+    ),
+    bootstrap: readFileSync(
+      join(support, "native-booking-bootstrap.ts"),
+      "utf8",
+    ),
+  };
 } else {
   source = readFileSync(join(entryDir, "entry.tsx"), "utf8");
   source = replaceOnce(
@@ -167,8 +172,25 @@ if (role === "customer") {
     'const readSession = createOneTimeSessionReader(\n  () => readPhoneSession("partner"),\n  async () => {}, // Native handoff already consumed the private input.\n);',
   );
 }
+const sessionSource = readFileSync(
+  join(here, "phone-session.ts.template"),
+  "utf8",
+);
+const kotlinTemplate = readFileSync(
+  join(here, "PhoneFixturePackage.kt.template"),
+  "utf8",
+);
+const expoCli = createRequire(packagePath).resolve("expo/bin/cli");
+
+if (customerSources) {
+  writeFileSync(customerSources.cataloguePath, customerSources.catalogue);
+  write(
+    join(entryDir, "native-booking-bootstrap.local.ts"),
+    customerSources.bootstrap,
+  );
+}
 write(entry, source);
-write(session, readFileSync(join(here, "phone-session.ts.template"), "utf8"));
+write(session, sessionSource);
 appConfig.expo.name = label;
 appConfig.expo.android.package = appId;
 appConfig.expo.platforms = ["android"];
@@ -176,16 +198,9 @@ manifest.main = `${role === "customer" ? "app" : "test-preview"}/phone-fixture.l
 json(configPath, appConfig);
 json(packagePath, manifest);
 
-const require = createRequire(packagePath);
 const result = spawnSync(
   process.execPath,
-  [
-    require.resolve("expo/bin/cli"),
-    "prebuild",
-    "--platform",
-    "android",
-    "--no-install",
-  ],
+  [expoCli, "prebuild", "--platform", "android", "--no-install"],
   {
     cwd: app,
     stdio: "inherit",
@@ -206,10 +221,7 @@ if (result.status !== 0) {
 
 const androidApp = join(android, "app");
 const kotlinDir = join(androidApp, "src/main/java", ...appId.split("."));
-const kotlin = readFileSync(
-  join(here, "PhoneFixturePackage.kt.template"),
-  "utf8",
-)
+const kotlin = kotlinTemplate
   .replaceAll("__PACKAGE__", "`in`" + appId.slice(2))
   .replaceAll("__APP_ID__", appId)
   .replaceAll("__ROLE__", role);

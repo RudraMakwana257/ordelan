@@ -45,12 +45,15 @@ export function observeFixtureTransport(
   const awaitingHttp = new WeakSet();
   const arrivals = new Map(arrivalRoutes.map(([category]) => [category, 0]));
   arrivals.set("other", 0);
+  const responseCounts = new Map();
+  for (const category of arrivals.keys())
+    responseCounts.set(category, [0, 0, 0, 0, 0]);
   server.on("connection", () => tcp++);
   server.on("secureConnection", (socket) => {
     tls++;
     awaitingHttp.add(socket);
   });
-  server.on("request", ({ socket, method, url }) => {
+  server.on("request", ({ socket, method, url }, response) => {
     requests++;
     if (awaitingHttp.delete(socket)) tlsWithHttp++;
     const category =
@@ -59,6 +62,11 @@ export function observeFixtureTransport(
           verb === method && typeof url === "string" && pattern.test(url),
       )?.[0] ?? "other";
     arrivals.set(category, arrivals.get(category) + 1);
+    response?.once("finish", () => {
+      const counts = responseCounts.get(category);
+      const statusClass = Math.trunc(response.statusCode / 100);
+      if (statusClass >= 1 && statusClass <= 5) counts[statusClass - 1]++;
+    });
   });
   server.on("tlsClientError", (error) => {
     const code = error?.code;
@@ -76,10 +84,20 @@ export function observeFixtureTransport(
       `fixture-http-arrivals: ${Array.from(arrivals, ([category, count]) => `${category}=${count}`).join(" ")}`;
     // The runner forwards only allowlisted, numeric diagnostic lines.
     if (summaryPath) {
+      const outcomes = [];
+      for (const [category, arrivalsCount] of arrivals) {
+        if (arrivalsCount === 0) continue;
+        const counts = responseCounts.get(category);
+        const completed = counts.reduce((total, count) => total + count, 0);
+        outcomes.push(
+          `fixture-http-outcomes: ${category} 1xx=${counts[0]} 2xx=${counts[1]} 3xx=${counts[2]} 4xx=${counts[3]} 5xx=${counts[4]} unfinished=${arrivalsCount - completed}`,
+        );
+      }
+      const report = [summary, ...outcomes].join("\n");
       try {
         appendFileSync(
           summaryPath,
-          `\n### Fixture transport\n\n\`\`\`text\n${summary}\n\`\`\`\n`,
+          `\n### Fixture transport\n\n\`\`\`text\n${report}\n\`\`\`\n`,
         );
       } catch {
         console.warn(

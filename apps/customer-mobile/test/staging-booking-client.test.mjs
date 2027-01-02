@@ -242,6 +242,33 @@ test("interrupted status bodies keep the snapshot, but malformed JSON does not",
   assert.deepEqual(await client.read(bookingId), booking);
 });
 
+test("immediate status transport errors also keep the last verified snapshot", async (t) => {
+  const transportError = new Error("Synthetic status transport failure");
+  const disconnected = () => {
+    throw transportError;
+  };
+  for (const [phase, fail] of [
+    ["request", disconnected],
+    ["body read", async () => ({ status: 200, text: disconnected })],
+  ]) {
+    await t.test(phase, async () => {
+      const replies = [fail, async () => globalThis.Response.json(booking)];
+      const client = createStagingBookingClient({
+        origin,
+        getAccessToken: async () => token,
+        fetchRequest: () => replies.shift()(),
+      });
+      await assert.rejects(
+        client.read(bookingId),
+        (error) =>
+          error instanceof StagingBookingReadUnavailable &&
+          error.cause === transportError,
+      );
+      assert.deepEqual(await client.read(bookingId), booking);
+    });
+  }
+});
+
 test("only the same-ID current status read can return the exact assigned version", async () => {
   const assigned = { ...booking, status: "ASSIGNED", version: 2 };
   const { client } = mockClient(

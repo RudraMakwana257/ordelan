@@ -47,6 +47,8 @@ jobs:
         run: node --test infrastructure/mobile/phone-preview/stage-android-input.test.mjs
       - name: Test private fixture preparation without a device
         run: bash infrastructure/mobile/phone-preview/run-phone-fixture.test.sh
+      - name: Test compiled Metro port validation
+        run: python3 infrastructure/mobile/phone-preview/test_verify_android_metro_port.py
       - run: pnpm install --frozen-lockfile
       - name: Prepare Android compilation toolchain
         shell: bash
@@ -94,22 +96,8 @@ jobs:
           grep -Fq "application-label:'$EXPECTED_LABEL'" "$scratch/badging"
           grep -Eq '^application-debuggable[[:space:]]*$' "$scratch/badging"
           "$tools/aapt" dump --values resources "$apk" > "$scratch/resources"
-          python3 - "$scratch/resources" "$EXPECTED_PORT" <<'PY'
-          import re
-          import sys
-          lines = open(sys.argv[1], encoding="utf8").read().splitlines()
-          target = int(sys.argv[2])
-          for i, line in enumerate(lines):
-              if "integer/react_native_dev_server_port" not in line:
-                  continue
-              region = "\n".join(lines[i:i+5])
-              values = re.findall(r"\bd=(0x[0-9a-fA-F]+)\b", region)
-              print("Native Metro port resource:", region)
-              if any(int(value, 16) == target for value in values):
-                  break
-          else:
-              raise SystemExit("Native Metro port did not match the selected role")
-          PY
+          python3 "$GITHUB_WORKSPACE/infrastructure/mobile/phone-preview/verify_android_metro_port.py" \
+            "$scratch/resources" "in.ordelan.local.$ROLE.phonetest" "$EXPECTED_PORT"
           unzip -p "$apk" res/raw/ordelan_phone_test_ca.pem > "$scratch/apk-ca.pem"
           test "$(openssl x509 -in "$scratch/ca.pem" -noout -fingerprint -sha256)" = "$(openssl x509 -in "$scratch/apk-ca.pem" -noout -fingerprint -sha256)"
           "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$scratch/manifest"

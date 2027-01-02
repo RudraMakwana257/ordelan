@@ -9,6 +9,7 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { AuthModule } from "../dist/auth/auth.module.js";
 import { IsolatedBookingExecutionRead } from "../dist/booking/isolated-booking-execution-read.js";
 import { FounderQueuePort } from "../dist/booking/isolated-founder-queue.js";
+import { IsolatedStagingDispatch } from "../dist/booking/isolated-staging-dispatch.js";
 import { IsolatedStagingExecution } from "../dist/booking/isolated-staging-execution.js";
 import { BookingFailure } from "../dist/booking/staging-booking.port.js";
 import { StagingFounderQueueController } from "../dist/booking/staging-founder-queue.controller.js";
@@ -127,6 +128,113 @@ test("the execution overlay preserves an equal snapshot and accepts an advanced 
       ...receipt,
       version,
       status,
+    });
+  }
+});
+
+test("synthetic acceptance checks the locked identity and receipt before commit", async (t) => {
+  const scope = { adminId: "founder", partnerId: "partner", slotId: "slot" };
+  const input = { offerId: "offer", offerVersion: 1, key: "synthetic" };
+  const now = new Date("2030-01-02T09:00:00Z");
+  const cutoff = new Date("2030-01-02T10:00:00Z");
+  const booking = {
+    bookingId: "booking",
+    slotId: scope.slotId,
+    version: 1,
+    status: "REQUESTED",
+    cutoff,
+  };
+  const offer = {
+    id: input.offerId,
+    partnerId: scope.partnerId,
+    bookingId: booking.bookingId,
+    version: input.offerVersion,
+    status: "OPEN",
+    expiresAt: cutoff,
+  };
+  const receipt = {
+    id: offer.id,
+    bookingId: booking.bookingId,
+    version: 2,
+    status: "ACCEPTED",
+    acceptedAt: now.toISOString(),
+  };
+
+  for (const [name, locked, lockedBooking, returned, traceExpected] of [
+    ["wrong locked offer", { ...offer, id: "other" }, booking, receipt, []],
+    [
+      "wrong locked partner",
+      { ...offer, partnerId: "other" },
+      booking,
+      receipt,
+      [],
+    ],
+    [
+      "wrong locked booking",
+      { ...offer, bookingId: "other" },
+      booking,
+      receipt,
+      [],
+    ],
+    ["wrong locked slot", offer, { ...booking, slotId: "other" }, receipt, []],
+    [
+      "wrong receipt offer",
+      offer,
+      booking,
+      { ...receipt, id: "other" },
+      ["append"],
+    ],
+    [
+      "wrong receipt booking",
+      offer,
+      booking,
+      { ...receipt, bookingId: "other" },
+      ["append"],
+    ],
+    [
+      "wrong receipt version",
+      offer,
+      booking,
+      { ...receipt, version: 3 },
+      ["append"],
+    ],
+    [
+      "wrong receipt status",
+      offer,
+      booking,
+      { ...receipt, status: "OPEN" },
+      ["append"],
+    ],
+    ["matching receipt commits", offer, booking, receipt, ["append", "commit"]],
+  ]) {
+    await t.test(name, async () => {
+      const trace = [];
+      const dispatch = new IsolatedStagingDispatch(
+        {
+          async transaction(work) {
+            const result = await work({
+              claimAccept: async () => null,
+              lockOffer: async () => ({
+                offer: locked,
+                booking: lockedBooking,
+              }),
+              now: async () => now,
+              async acceptOffer() {
+                trace.push("append");
+                return returned;
+              },
+            });
+            trace.push("commit");
+            return result;
+          },
+        },
+        scope,
+      );
+      const acceptance = dispatch.accept(scope.partnerId, input);
+      if (traceExpected.includes("commit"))
+        assert.deepEqual(await acceptance, receipt);
+      else await assert.rejects(acceptance, { code: "SERVICE_UNAVAILABLE" });
+      assert.deepEqual(trace, traceExpected);
     });
   }
 });

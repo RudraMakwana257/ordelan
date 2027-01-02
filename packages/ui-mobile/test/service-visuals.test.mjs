@@ -13,11 +13,11 @@ test("all five service discovery locales include descriptive and navigational la
       "browsePrompt",
       "servicesLabel",
       "servicesTab",
-      "requestTab",
+      "serviceDetailsTab",
     ]) {
       assert.ok(copy[key].trim().length > 0, `${id} ${key}`);
     }
-    assert.notEqual(copy.servicesTab, copy.requestTab, id);
+    assert.notEqual(copy.servicesTab, copy.serviceDetailsTab, id);
   }
 });
 

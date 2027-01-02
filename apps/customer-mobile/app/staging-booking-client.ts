@@ -172,25 +172,30 @@ export function createStagingBookingClient({
         throw new Error("No usable isolated customer session");
       const url = new URL(path, base).href;
       statusReadStarted = isStatusRead;
-      const response = await fetchRequest(url, {
-        method: isStatusRead ? "GET" : "POST",
-        headers: {
-          Accept: "application/json",
-          Authorization: `Bearer ${token}`,
-          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-          ...(key === undefined ? {} : { "Idempotency-Key": key }),
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: controller.signal,
-        redirect: "error",
-        credentials: "omit",
-      }).catch((cause: unknown) => {
+      let response: Response;
+      try {
+        response = await fetchRequest(url, {
+          method: isStatusRead ? "GET" : "POST",
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${token}`,
+            ...(body === undefined
+              ? {}
+              : { "Content-Type": "application/json" }),
+            ...(key === undefined ? {} : { "Idempotency-Key": key }),
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          signal: controller.signal,
+          redirect: "error",
+          credentials: "omit",
+        });
+      } catch (cause) {
         if (!isStatusRead) throw cause;
         throw new StagingBookingReadUnavailable(
           "Test booking status is temporarily unavailable",
           { cause },
         );
-      });
+      }
       if (response.redirected || (response.url && response.url !== url))
         throw new Error("Unexpected test booking endpoint");
       if (isStatusRead && response.status !== success) {
@@ -202,12 +207,15 @@ export function createStagingBookingClient({
       }
       let data: unknown;
       if (isStatusRead) {
-        const text = await response.text().catch((cause: unknown) => {
+        let text: string;
+        try {
+          text = await response.text();
+        } catch (cause) {
           throw new StagingBookingReadUnavailable(
             "Test booking status is temporarily unavailable",
             { cause },
           );
-        });
+        }
         data = JSON.parse(text);
       } else {
         data = await response.json();
