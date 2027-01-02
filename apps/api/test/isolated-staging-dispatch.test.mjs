@@ -403,3 +403,108 @@ test("dispatch requires a confirmed insert before claiming or replaying a comman
     }
   }
 });
+
+test("dispatch verifies the write and receipt link before committing", async (t) => {
+  const claim = { actorId: "partner", key: "synthetic", hash: "fixture" };
+  for (const action of ["offer", "accept"]) {
+    const isOffer = action === "offer";
+    const rows = isOffer
+      ? [
+          {
+            id: offer.id,
+            booking_id: booking.bookingId,
+            partner_id: offer.partnerId,
+            expires_at: offer.expiresAt,
+          },
+        ]
+      : [
+          {
+            offer_id: offer.id,
+            booking_id: booking.bookingId,
+            accepted_at: initial,
+          },
+        ];
+    const confirmed = { command: "INSERT", rowCount: 1, rows };
+    const link = { command: "UPDATE", rowCount: 1 };
+    for (const [label, write, finish, code, tail] of [
+      ["confirmed", confirmed, link, undefined, ["finish", "COMMIT"]],
+      [
+        "no match",
+        { command: "INSERT", rowCount: 0, rows: [] },
+        link,
+        isOffer ? "BOOKING_CONFLICT" : "OFFER_CONFLICT",
+        ["ROLLBACK"],
+      ],
+      [
+        "wrong insert reply",
+        { ...confirmed, command: "SELECT" },
+        link,
+        "SERVICE_UNAVAILABLE",
+        ["ROLLBACK"],
+      ],
+      [
+        "inconsistent returned rows",
+        { ...confirmed, rowCount: 0 },
+        link,
+        "SERVICE_UNAVAILABLE",
+        ["ROLLBACK"],
+      ],
+      [
+        "wrong receipt-link reply",
+        confirmed,
+        { ...link, command: "SELECT" },
+        "SERVICE_UNAVAILABLE",
+        ["finish", "ROLLBACK"],
+      ],
+    ]) {
+      await t.test(`${action}: ${label}`, async () => {
+        const trace = [];
+        const store = new PostgresIsolatedDispatch(
+          {
+            async connect() {
+              return {
+                async query(sql) {
+                  if (sql.includes("AS ok")) return { rows: [{ ok: true }] };
+                  if (
+                    sql.startsWith(
+                      "INSERT INTO ordelan.synthetic_dispatch_offers",
+                    ) ||
+                    sql.startsWith(
+                      "INSERT INTO ordelan.synthetic_dispatch_reservations",
+                    )
+                  ) {
+                    trace.push("write");
+                    return write;
+                  }
+                  if (
+                    sql.startsWith("UPDATE ordelan.synthetic_dispatch_commands")
+                  ) {
+                    trace.push("finish");
+                    return finish;
+                  }
+                  if (sql.startsWith("DELETE"))
+                    return { command: "DELETE", rowCount: 1 };
+                  if (sql.startsWith("INSERT INTO ordelan.outbox_events"))
+                    return { command: "INSERT", rowCount: 1 };
+                  const command = sql.split(" ")[0];
+                  trace.push(command);
+                  return { command };
+                },
+                release() {},
+              };
+            },
+          },
+          "customer",
+        );
+        const result = store.transaction((tx) =>
+          isOffer
+            ? tx.createOffer(claim, booking, offer.partnerId)
+            : tx.acceptOffer(claim, offer, booking, initial),
+        );
+        if (code) await assert.rejects(result, { code });
+        else assert.deepEqual(await result, isOffer ? created : accepted);
+        assert.deepEqual(trace, ["BEGIN", "write", ...tail]);
+      });
+    }
+  }
+});

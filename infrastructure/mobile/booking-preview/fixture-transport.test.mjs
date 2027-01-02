@@ -85,7 +85,8 @@ test("the workflow summary appends only the fixed transport counters", async (t)
     "Existing summary\n\n### Fixture transport\n\n" +
       "```text\n" +
       counters +
-      "\n```\n",
+      "\nfixture-http-outcomes: other 1xx=0 2xx=0 3xx=0 4xx=0 5xx=0 unfinished=1\n" +
+      "```\n",
   );
   assert.doesNotMatch(counters, /synthetic-private-path/);
 });
@@ -137,4 +138,36 @@ test("HTTP arrivals distinguish synthetic flow stages without disclosing request
   for (const secret of [bookingId, offerId, "synthetic-secret", "/v1/"]) {
     assert.ok(!counters.includes(secret));
   }
+});
+
+test("the workflow summary distinguishes fixture replies from unfinished requests", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ordelan-transport-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const summaryPath = join(directory, "summary");
+  const server = new EventEmitter();
+  const summarize = observeFixtureTransport(server, summaryPath);
+  const socket = {};
+  for (const statusCode of [200, 403, 503, null]) {
+    const response = new EventEmitter();
+    response.statusCode = statusCode;
+    server.emit(
+      "request",
+      {
+        socket,
+        method: "GET",
+        url: "/v1/partners/me/offers",
+        headers: { authorization: "synthetic-secret" },
+      },
+      response,
+    );
+    if (statusCode !== null) response.emit("finish");
+  }
+
+  summarize();
+  const report = await readFile(summaryPath, "utf8");
+  assert.match(
+    report,
+    /^fixture-http-outcomes: partner-inbox 1xx=0 2xx=1 3xx=0 4xx=1 5xx=1 unfinished=1$/m,
+  );
+  assert.doesNotMatch(report, /synthetic-secret|\/v1\//);
 });

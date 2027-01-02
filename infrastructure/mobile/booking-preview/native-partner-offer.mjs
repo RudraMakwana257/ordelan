@@ -22,22 +22,41 @@ assert.ok(["prepare", "verify", "verify-queue"].includes(phase));
 async function privateFixture(path) {
   const info = await stat(path);
   assert.ok(info.isFile() && (info.mode & 0o077) === 0);
-  return JSON.parse(await readFile(path, "utf8"));
+  const content = await readFile(path, "utf8");
+  try {
+    return JSON.parse(content);
+  } catch {
+    // JSON parse errors can include part of the credential-bearing input.
+    throw new Error("Invalid private fixture JSON");
+  }
 }
 const operator = await privateFixture(operatorPath);
 const customer = await privateFixture(customerPath);
-const origin = new URL(operator.origin);
+const origin =
+  typeof operator?.origin === "string" ? URL.parse(operator.origin) : null;
 assert.ok(
-  origin.origin === operator.origin &&
+  origin &&
+    origin.origin === operator.origin &&
     origin.protocol === "https:" &&
     origin.hostname === "127.0.0.1" &&
     origin.port &&
-    customer.origin === origin.origin,
+    customer?.origin === origin.origin,
+  "Invalid native Partner fixture origin",
 );
-assert.match(operator.partnerId, uuid);
-assert.match(customer.fixture.serviceId, uuid);
+assert.ok(
+  typeof operator.partnerId === "string" && uuid.test(operator.partnerId),
+  "Invalid native Partner fixture partner ID",
+);
+assert.ok(
+  typeof customer.fixture?.serviceId === "string" &&
+    uuid.test(customer.fixture.serviceId),
+  "Invalid native Partner fixture service ID",
+);
 for (const token of [operator.founder, operator.partner, customer.bearer]) {
-  assert.match(token, jwt);
+  assert.ok(
+    typeof token === "string" && jwt.test(token),
+    "Invalid native Partner fixture token",
+  );
 }
 async function call(token, path, status) {
   const response = await globalThis.fetch(origin.origin + path, {
