@@ -200,6 +200,10 @@ final class BookingPreviewUITests: XCTestCase {
         let next = app.buttons.matching(identifier: "catalogue-resume-request").firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 45))
         openDetail(from: next, named: "Resume test request")
+        let freshRead = app.staticTexts.matching(identifier: "isolated-booking-read-completed").firstMatch
+        let confirm = bookingAction("confirm-completion")
+        XCTAssertFalse(freshRead.exists)
+        XCTAssertFalse(confirm.exists, "Completion must wait for a verified status read")
         tapVisible(bookingAction("reopen"), named: "Check request status")
         XCTAssertTrue(app.staticTexts["Waiting for customer confirmation (test)"].waitForExistence(timeout: 20))
         let step = app.staticTexts["isolated-booking-execution-step"]
@@ -207,11 +211,14 @@ final class BookingPreviewUITests: XCTestCase {
         XCTAssertEqual(step.label, "Step 5 of 6")
         XCTAssertFalse(app.staticTexts["Test visit completed"].exists)
         let id = displayedBookingID()
-        tapVisible(bookingAction("confirm-completion"), named: "Confirm test completion")
+        XCTAssertTrue(freshRead.waitForExistence(timeout: 5), "Completion requires a successful status read")
+        XCTAssertEqual(freshRead.label, "Read complete: " + id,
+                       "The successful status read must match the booking being confirmed")
+        tapVisible(confirm, named: "Confirm test completion")
         XCTAssertTrue(app.staticTexts["Test visit completed"].waitForExistence(timeout: 25))
         XCTAssertEqual(step.label, "Step 6 of 6")
         XCTAssertEqual(displayedBookingID(), id)
-        XCTAssertFalse(bookingAction("confirm-completion").exists)
+        XCTAssertFalse(confirm.exists)
         app.terminate()
     }
 
