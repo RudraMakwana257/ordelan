@@ -6,10 +6,17 @@ const receipt = {
   consumer: "projection",
   eventId: "11111111-1111-4111-8111-111111111111",
 };
+const duplicate = Object.assign(new Error("Receipt already exists"), {
+  code: "23505",
+  schema: "ordelan",
+  table: "consumed_events",
+  constraint: "consumed_events_pkey",
+});
 
 function fakeClient({
   inserted = 1,
   insertCommand = "INSERT",
+  insertError,
   begin = "BEGIN",
   beginError,
   commit = "COMMIT",
@@ -25,7 +32,9 @@ function fakeClient({
       if (command === "BEGIN" && beginError) throw beginError;
       if (command === "INSERT") {
         assert.match(statement, /INSERT INTO ordelan\.consumed_events/);
+        assert.doesNotMatch(statement, /ON CONFLICT/);
         assert.deepEqual(values, [receipt.consumer, receipt.eventId]);
+        if (insertError) throw insertError;
         return insertCommand === null
           ? { rowCount: inserted }
           : { command: insertCommand, rowCount: inserted };
@@ -55,37 +64,74 @@ test("applies a first delivery in the receipt transaction", async () => {
 });
 
 test("skips the projection for a duplicate receipt", async () => {
-  const { client, commands } = fakeClient({ inserted: 0 });
+  const { client, commands } = fakeClient({ insertError: duplicate });
   const applied = await consumeOutboxEvent(client, receipt, () => {
     assert.fail("Duplicate delivery ran the projection");
   });
   assert.equal(applied, false);
-  assert.deepEqual(commands, ["BEGIN", "INSERT", "COMMIT"]);
+  assert.deepEqual(commands, ["BEGIN", "INSERT", "ROLLBACK"]);
 });
 
-test("a uniqueness failure outside the receipt key rolls back and remains visible", async () => {
-  const conflict = Object.assign(new Error("Unrelated uniqueness conflict"), {
-    code: "23505",
+test("only the canonical receipt constraint counts as a duplicate", async (t) => {
+  for (const details of [
+    { code: "23503" },
+    { schema: "another_schema" },
+    { table: "another_table" },
+    { constraint: "other_unique_constraint" },
+  ]) {
+    await t.test(JSON.stringify(details), async () => {
+      const conflict = Object.assign(new Error("Unrelated database failure"), {
+        ...duplicate,
+        ...details,
+      });
+      const { client, commands } = fakeClient({ insertError: conflict });
+      await assert.rejects(
+        consumeOutboxEvent(client, receipt, () => {
+          assert.fail("Unconfirmed receipt ran the projection");
+        }),
+        (error) => error === conflict,
+      );
+      assert.deepEqual(commands, ["BEGIN", "INSERT", "ROLLBACK"]);
+    });
+  }
+});
+
+test("an error from the effect is never acknowledged as a duplicate receipt", async () => {
+  const { client, commands } = fakeClient();
+  await assert.rejects(
+    consumeOutboxEvent(client, receipt, async () => {
+      throw duplicate;
+    }),
+    (error) => error === duplicate,
+  );
+  assert.deepEqual(commands, ["BEGIN", "INSERT", "ROLLBACK"]);
+});
+
+test("a duplicate receipt requires a confirmed rollback", async () => {
+  const rollbackError = new Error("Lost rollback acknowledgement");
+  const { client, commands } = fakeClient({
+    insertError: duplicate,
+    rollbackError,
   });
-  const commands = [];
-  const client = {
-    async query(statement) {
-      const [command] = statement.split(/\s+/, 1);
-      commands.push(command);
-      if (command === "INSERT") {
-        // Simulate PostgreSQL's different behavior for a scoped conflict.
-        if (/ON CONFLICT \(consumer, event_id\) DO NOTHING/.test(statement))
-          throw conflict;
-        return { command, rowCount: 0 };
-      }
-      return { command, rowCount: null };
-    },
-  };
+  await assert.rejects(
+    consumeOutboxEvent(client, receipt, () => {
+      assert.fail("Duplicate delivery ran the projection");
+    }),
+    (error) =>
+      error instanceof AggregateError &&
+      error.errors[0] === duplicate &&
+      error.errors[1] === rollbackError,
+  );
+  assert.deepEqual(commands, ["BEGIN", "INSERT", "ROLLBACK"]);
+});
+
+test("an insert without a receipt cannot acknowledge the delivery", async () => {
+  const { client, commands } = fakeClient({ inserted: 0 });
   await assert.rejects(
     consumeOutboxEvent(client, receipt, () => {
       assert.fail("Unconfirmed receipt ran the projection");
     }),
-    (error) => error === conflict,
+    /Unexpected outbox receipt insert result/,
   );
   assert.deepEqual(commands, ["BEGIN", "INSERT", "ROLLBACK"]);
 });
