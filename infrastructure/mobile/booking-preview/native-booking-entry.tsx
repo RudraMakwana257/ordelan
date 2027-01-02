@@ -3,6 +3,7 @@ import { registerRootComponent } from "expo";
 import { Component, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { ScrollView, Text, View } from "react-native";
+import { color, space, type } from "@ordelan/ui-mobile/design-tokens";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { CataloguePreview } from "./catalogue-preview";
 import type { IsolatedBookingConnection } from "./isolated-booking-preview";
@@ -10,11 +11,14 @@ import {
   bootstrapNativeBooking,
   NativeBookingBootstrapError,
   reserveNativeBookingGeneration,
+  shareNativeBookingBootstrap,
 } from "./native-booking-bootstrap.local";
 import {
   createStagingBookingClient,
   StagingBookingReadUnavailable,
 } from "./staging-booking-client";
+
+const diagnosticText = { color: color.muted, fontSize: type.caption } as const;
 
 const sessionKey = "ordelan:ci:one-time-booking-session";
 
@@ -52,8 +56,9 @@ async function readConnection(
   const { origin, bearer, scope, key } = payload;
   const shouldLoseFirstPostResponse =
     "loseFirstResponse" in payload && payload.loseFirstResponse === true;
-  let loseNextStatusResponse = false;
+  let loseStatusForBooking: string | undefined;
   const lostKey = `ordelan:ci:lost-response:${encodeURIComponent(scope)}`;
+  const pendingReplay = "pending:";
 
   // Reserve a generation before display; re-injection preserves this counter.
   // The booking recovery record, not this allocator, owns any retry key.
@@ -93,12 +98,16 @@ async function readConnection(
       if (
         shouldLoseFirstPostResponse &&
         isRequestPost &&
+        !moved &&
         response.status === 201 &&
         (await AsyncStorage.getItem(lostKey)) === null
       ) {
-        await AsyncStorage.setItem(lostKey, "1");
-        reportReplay("response-dropped");
-        throw new Error("Isolated fixture dropped the committed response");
+        const requestKey = new Headers(init?.headers).get("Idempotency-Key");
+        if (requestKey) {
+          await AsyncStorage.setItem(lostKey, pendingReplay + requestKey);
+          reportReplay("response-dropped");
+          throw new Error("Isolated fixture dropped the committed response");
+        }
       }
       return response;
     },
@@ -114,15 +123,21 @@ async function readConnection(
       ...api,
       async send(input, key) {
         const booking = await api.send(input, key);
-        // Exercise one status outage after the explicit POST replay succeeds
-        // in this process. A later relaunch reads the assignment normally.
-        loseNextStatusResponse = shouldLoseFirstPostResponse;
+        // The simulator relaunches before replaying the dropped request.
+        if (
+          shouldLoseFirstPostResponse &&
+          (await AsyncStorage.getItem(lostKey)) === pendingReplay + key
+        ) {
+          // Keep the marker so a subsequent send cannot drop another response.
+          await AsyncStorage.setItem(lostKey, "1");
+          loseStatusForBooking = booking.id;
+        }
         return booking;
       },
       async read(id) {
         const booking = await api.read(id);
-        if (loseNextStatusResponse) {
-          loseNextStatusResponse = false;
+        if (booking.id === id && id === loseStatusForBooking) {
+          loseStatusForBooking = undefined;
           throw new StagingBookingReadUnavailable(
             "Isolated fixture dropped the status response",
           );
@@ -133,6 +148,26 @@ async function readConnection(
     },
   };
 }
+
+type FixtureUpdate = { kind: "read" | "transport" | "replay"; value: string };
+
+const joinBookingBootstrap = shareNativeBookingBootstrap<
+  IsolatedBookingConnection,
+  FixtureUpdate
+>((report) =>
+  bootstrapNativeBooking({
+    read: () => AsyncStorage.getItem(sessionKey),
+    consume: () => AsyncStorage.removeItem(sessionKey),
+    configure: (raw, signal) =>
+      readConnection(
+        raw,
+        signal,
+        (value) => report({ kind: "read", value }),
+        (value) => report({ kind: "transport", value }),
+        (value) => report({ kind: "replay", value }),
+      ),
+  }),
+);
 
 class FixtureRenderBoundary extends Component<
   { children: ReactNode },
@@ -155,7 +190,9 @@ class FixtureRenderBoundary extends Component<
 
   render() {
     return this.state.errorKind ? (
-      <Text testID="isolated-booking-render-error">{this.state.errorKind}</Text>
+      <Text testID="isolated-booking-render-error" style={diagnosticText}>
+        {this.state.errorKind}
+      </Text>
     ) : (
       this.props.children
     );
@@ -171,24 +208,12 @@ function NativeBookingFixture() {
   useEffect(() => {
     if (!__DEV__) return;
     let active = true;
-    void bootstrapNativeBooking({
-      read: () => AsyncStorage.getItem(sessionKey),
-      consume: () => AsyncStorage.removeItem(sessionKey),
-      configure: (raw, signal) =>
-        readConnection(
-          raw,
-          signal,
-          (id) => {
-            if (active) setCompletedRead(id);
-          },
-          (state) => {
-            if (active) setTransport(state);
-          },
-          (state) => {
-            if (active) setReplay(state);
-          },
-        ),
-    })
+    const subscription = joinBookingBootstrap(({ kind, value }) => {
+      if (kind === "read") setCompletedRead(value);
+      else if (kind === "transport") setTransport(value);
+      else setReplay(value);
+    });
+    void subscription.ready
       .then((localConnection) => {
         if (active) setConnection(localConnection);
       })
@@ -202,28 +227,39 @@ function NativeBookingFixture() {
       });
     return () => {
       active = false;
+      subscription.cancel();
     };
   }, []);
   if (__DEV__ && connection)
     return (
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, backgroundColor: color.canvas }}>
         <FixtureRenderBoundary>
           <CataloguePreview bookingConnection={connection} />
         </FixtureRenderBoundary>
-        <View style={{ flexDirection: "row" }}>
-          <Text testID="isolated-booking-transport">{transport}</Text>
-          <Text testID="isolated-booking-replay">{replay}</Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
+          <Text testID="isolated-booking-transport" style={diagnosticText}>
+            {transport}
+          </Text>
+          <Text testID="isolated-booking-replay" style={diagnosticText}>
+            {replay}
+          </Text>
         </View>
         {completedRead && (
-          <Text testID="isolated-booking-read-completed">
+          <Text testID="isolated-booking-read-completed" style={diagnosticText}>
             {`Read complete: ${completedRead}`}
           </Text>
         )}
       </View>
     );
   return (
-    <ScrollView>
-      <Text testID="isolated-booking-bootstrap">
+    <ScrollView
+      style={{ backgroundColor: color.canvas }}
+      contentContainerStyle={{ padding: space.sm }}
+    >
+      <Text
+        testID="isolated-booking-bootstrap"
+        style={{ color: color.ink, fontSize: type.body }}
+      >
         {__DEV__
           ? (bootstrapFailure ?? "Preparing isolated booking test")
           : "Test session unavailable"}
