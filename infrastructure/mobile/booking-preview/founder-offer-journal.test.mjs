@@ -60,6 +60,18 @@ test("the founder journal only publishes records its reader can reopen", async (
         journal[write](oversized),
         /Invalid private offer journal/,
       );
+      for (const request of [
+        undefined,
+        null,
+        [],
+        "synthetic",
+        { toJSON: () => false },
+      ]) {
+        await assert.rejects(
+          journal[write](request),
+          /Invalid private offer journal/,
+        );
+      }
       assert.deepEqual(await fs.readdir(directory), []);
       await journal[write](exact);
       assert.deepEqual(await journal[read](), exact);

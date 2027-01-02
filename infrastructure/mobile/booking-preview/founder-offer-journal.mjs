@@ -60,6 +60,20 @@ export function createFounderOfferJournal(
     return () => lease.close();
   }
 
+  function parseRecord(content) {
+    const record = JSON.parse(content);
+    if (record?.scope !== scope)
+      throw new Error("Offer journal belongs to another fixture");
+    const request = record.request;
+    if (
+      request === null ||
+      typeof request !== "object" ||
+      Array.isArray(request)
+    )
+      throw new Error("Invalid private offer journal");
+    return request;
+  }
+
   async function readRecord(recordPath) {
     let file;
     try {
@@ -96,10 +110,7 @@ export function createFounderOfferJournal(
         throw new Error("Invalid private offer journal");
       const contents = bytes.subarray(0, length);
       if (!isUtf8(contents)) throw new Error("Invalid private offer journal");
-      const record = JSON.parse(contents.toString("utf8"));
-      if (record?.scope !== scope || !record.request)
-        throw new Error("Offer journal belongs to another fixture");
-      return record.request;
+      return parseRecord(contents.toString("utf8"));
     } finally {
       await file.close();
     }
@@ -109,6 +120,7 @@ export function createFounderOfferJournal(
     const content = JSON.stringify({ scope, request });
     if (Buffer.byteLength(content) > maxJournalBytes)
       throw new Error("Invalid private offer journal");
+    parseRecord(content);
     await publishPrivateFixture(recordPath, content);
   }
 
