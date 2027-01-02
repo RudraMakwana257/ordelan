@@ -1,9 +1,11 @@
 """Prepare app-private storage only inside a disposable Ordelan simulator."""
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 from urllib.parse import urlsplit
 
@@ -14,14 +16,27 @@ PARTNER_TEST_BUNDLE = "in.ordelan.local.partner"
 PARTNER_SESSION_KEY = "ordelan:ci:one-time-partner-offer-session"
 
 
+def read_private_fixture(path: Path) -> dict:
+    # A named pipe can block at open, before any attempt to read it.
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        mode = os.fstat(fd).st_mode
+        if not stat.S_ISREG(mode):
+            raise ValueError("Test session must be a regular file")
+        if mode & 0o077:
+            raise ValueError("Test session file must not be shared")
+        with os.fdopen(fd, encoding="utf-8", closefd=False) as source:
+            return json.load(source)
+    finally:
+        os.close(fd)
+
+
 def provision(fixture_path: Path, container: Path, partner: bool = False) -> None:
     if not container.is_dir():
         raise ValueError("Expected an installed simulator app data container")
     if str(container.resolve()).find("/CoreSimulator/Devices/") == -1:
         raise ValueError("Refusing to write outside a disposable simulator container")
-    if fixture_path.stat().st_mode & 0o077:
-        raise ValueError("Test session file must not be shared")
-    fixture = json.loads(fixture_path.read_text())
+    fixture = read_private_fixture(fixture_path)
     origin = urlsplit(fixture["origin"])
     if origin.scheme != "https" or origin.hostname != "127.0.0.1" or not origin.port:
         raise ValueError("Test session origin is not loopback HTTPS")
@@ -38,17 +53,26 @@ def provision(fixture_path: Path, container: Path, partner: bool = False) -> Non
               (PARTNER_TEST_BUNDLE if partner else BOOKING_TEST_BUNDLE) / PERSISTENCE_FOLDER)
     folder.mkdir(parents=True, exist_ok=True)
     manifest = folder / "manifest.json"
-    values = json.loads(manifest.read_text()) if manifest.exists() else {}
-    if not isinstance(values, dict):
-        raise ValueError("Existing test storage is not an AsyncStorage manifest")
-    values[PARTNER_SESSION_KEY if partner else SESSION_KEY] = seed
-    fd, pending = tempfile.mkstemp(dir=folder, prefix=".booking-fixture.")
-    try:
-        with os.fdopen(fd, "w") as output:
-            json.dump(values, output, separators=(",", ":"))
-        os.replace(pending, manifest)
-    finally:
-        Path(pending).unlink(missing_ok=True)
+    session_key = PARTNER_SESSION_KEY if partner else SESSION_KEY
+    # Lock a stable file since replacing the manifest changes its inode.
+    # The runner provisions before launch, so this lock coordinates provisioners.
+    with (folder / ".booking-fixture.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        values = json.loads(manifest.read_text()) if manifest.exists() else {}
+        if not isinstance(values, dict):
+            raise ValueError("Existing test storage is not an AsyncStorage manifest")
+        if session_key in values:
+            if values[session_key] != seed:
+                raise ValueError("Unconsumed test session belongs to another fixture")
+            return
+        values[session_key] = seed
+        fd, pending = tempfile.mkstemp(dir=folder, prefix=".booking-fixture.")
+        try:
+            with os.fdopen(fd, "w") as output:
+                json.dump(values, output, separators=(",", ":"))
+            os.replace(pending, manifest)
+        finally:
+            Path(pending).unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
