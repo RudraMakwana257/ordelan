@@ -1,7 +1,8 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { readMigrationFiles } from "drizzle-orm/migrator";
-import { fileURLToPath } from "node:url";
+import process from "node:process";
+import { fileURLToPath, URL } from "node:url";
 import pg from "pg";
 import {
   assertAppliedMigrationsMatch,
@@ -42,7 +43,6 @@ try {
     await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [
       migrationLockKey,
     ]);
-    lockHeld = true;
   } catch (error) {
     if (error.code === "55P03") {
       const timeoutError = new Error(
@@ -53,9 +53,10 @@ try {
       throw timeoutError;
     }
     throw error;
-  } finally {
-    await client.query("RESET lock_timeout");
   }
+  lockHeld = true;
+  // Only a session that will run migrations needs its timeout restored.
+  await client.query("RESET lock_timeout");
   await assertAppliedMigrationsMatch(
     client,
     readMigrationFiles({ migrationsFolder }),

@@ -13,8 +13,28 @@ const fixture = {
   },
 };
 
+const insertedEvent = { command: "INSERT", rowCount: 1 };
+
+test("outbox requires PostgreSQL to acknowledge exactly one inserted event", async (t) => {
+  for (const result of [
+    { command: "INSERT", rowCount: 0 },
+    { command: "INSERT", rowCount: 2 },
+    { command: "INSERT", rowCount: null },
+    { command: "UPDATE", rowCount: 1 },
+    { rowCount: 1 },
+  ]) {
+    await t.test(`${result.command} ${result.rowCount}`, async (caseTest) => {
+      const query = caseTest.mock.fn(async () => result);
+      await assert.rejects(appendOutboxEvent({ query }, fixture), {
+        message: "PostgreSQL did not confirm one inserted outbox event",
+      });
+      assert.equal(query.mock.callCount(), 1);
+    });
+  }
+});
+
 test("outbox serialization preserves finite numbers and explicit nulls", async (t) => {
-  const query = t.mock.fn(async () => {});
+  const query = t.mock.fn(async () => insertedEvent);
   await appendOutboxEvent({ query }, fixture);
 
   assert.equal(query.mock.callCount(), 1);
@@ -48,7 +68,7 @@ test("outbox serialization rejects nested non-finite numbers before SQL", async 
 });
 
 test("outbox rejects invalid payload versions before SQL", async (t) => {
-  const query = t.mock.fn(async () => {});
+  const query = t.mock.fn(async () => insertedEvent);
   for (const version of [undefined, null, "1", 0, -1, 1.5, NaN, Infinity]) {
     await assert.rejects(
       appendOutboxEvent(
@@ -70,7 +90,7 @@ test("outbox rejects invalid payload versions before SQL", async (t) => {
 });
 
 test("outbox rejects blank or non-string event types before SQL", async (t) => {
-  const query = t.mock.fn(async () => {});
+  const query = t.mock.fn(async () => insertedEvent);
   for (const type of [undefined, null, 0, [], "", "   "]) {
     await assert.rejects(
       appendOutboxEvent(
@@ -93,7 +113,7 @@ test("outbox rejects blank or non-string event types before SQL", async (t) => {
 });
 
 test("outbox rejects data that would not be stored as a JSON object", async (t) => {
-  const query = t.mock.fn(async () => {});
+  const query = t.mock.fn(async () => insertedEvent);
   for (const data of [
     undefined,
     null,
@@ -123,7 +143,7 @@ test("outbox rejects data that would not be stored as a JSON object", async (t) 
 });
 
 test("outbox rejects changed routing metadata after serialization", async (t) => {
-  const query = t.mock.fn(async () => {});
+  const query = t.mock.fn(async () => insertedEvent);
   for (const changes of [
     { type: "fixture.unrelated" },
     { version: 2 },
@@ -167,7 +187,7 @@ test("outbox rejects changed routing metadata after serialization", async (t) =>
 });
 
 test("outbox accepts the positive bigint bounds without rounding", async (t) => {
-  const query = t.mock.fn(async () => {});
+  const query = t.mock.fn(async () => insertedEvent);
   for (const sequence of [1n, 9_223_372_036_854_775_807n]) {
     await appendOutboxEvent({ query }, { ...fixture, sequence });
   }

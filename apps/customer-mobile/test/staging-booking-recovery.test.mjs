@@ -93,6 +93,58 @@ test("after response loss and a new preview mount, replay keeps the original key
   });
 });
 
+test("changes to a caller's attempt cannot alter the saved send or replay", async () => {
+  const storage = deviceStorage();
+  const { setItem } = storage;
+  const savedLock = Promise.withResolvers();
+  const finishWrite = Promise.withResolvers();
+  storage.setItem = async (key, value) => {
+    await setItem(key, value);
+    if (JSON.parse(value).kind === "locked") {
+      savedLock.resolve();
+      await finishWrite.promise;
+    }
+  };
+
+  const recovery = createBookingRecovery(storage, "scope");
+  const input = { key: attempt.key, quote: { ...attempt.quote } };
+  const requests = [];
+  const sending = sendRecoverableBooking(
+    recovery,
+    input,
+    "fresh",
+    async ({ key, quote }) => {
+      requests.push({ key, quote: { ...quote } });
+      throw new Error("synthetic response lost");
+    },
+    notDefinitive,
+  );
+  const rejected = assert.rejects(sending, /synthetic response lost/);
+  await savedLock.promise;
+  input.key = "different-key";
+  input.quote.id = "30000000-0000-4000-8000-000000000002";
+  input.quote.version = 2;
+  finishWrite.resolve();
+  await rejected;
+
+  const stored = await recovery.load();
+  assert.deepEqual(requests, [attempt]);
+  assert.deepEqual(stored, { kind: "retryable", attempt });
+  assert.deepEqual(
+    await sendRecoverableBooking(
+      recovery,
+      stored.attempt,
+      "retry",
+      async (replay) => {
+        assert.deepEqual(replay, attempt);
+        return booking;
+      },
+      notDefinitive,
+    ),
+    booking,
+  );
+});
+
 test("storage failures before sending require a reload and never call the server", async (t) => {
   for (const phase of ["load", "write", "after-write"]) {
     await t.test(phase, async () => {
