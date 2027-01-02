@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 // Local integration helper only. Use an idle, dedicated client and an isolated
 // pg-boss queue. The fixture schema and its receipts never ship in migrations.
+// Do not reuse a client whose rollback remains unconfirmed.
 async function pollMigratedOutbox({
   client,
   boss,
@@ -64,7 +65,12 @@ async function pollMigratedOutbox({
     return eventId ?? null;
   } catch (error) {
     try {
-      await client.query("ROLLBACK");
+      const rollback = await client.query("ROLLBACK");
+      if (rollback.command !== "ROLLBACK") {
+        throw new Error("Outbox publisher transaction did not roll back", {
+          cause: error,
+        });
+      }
     } catch (rollbackError) {
       throw new AggregateError(
         [error, rollbackError],
@@ -224,6 +230,45 @@ export async function assertMigratedOutboxPolling({
     }),
     { message: "Outbox receipt claim was not acknowledged" },
   );
+  assert.deepEqual(await counts(), { receipts: 0, jobs: 0 });
+
+  const publishFailure = new Error("Synthetic pre-enqueue failure");
+  try {
+    await assert.rejects(
+      pollMigratedOutbox({
+        client: {
+          query(statement, values) {
+            // Leave the real transaction open and return an unrelated success.
+            return relay.query(
+              statement === "ROLLBACK" ? "SELECT 1" : statement,
+              values,
+            );
+          },
+        },
+        boss,
+        queue,
+        schema,
+        beforeEnqueue(eventId) {
+          assert.equal(eventId, event);
+          throw publishFailure;
+        },
+      }),
+      (error) => {
+        assert.ok(error instanceof AggregateError);
+        assert.equal(error.errors[0], publishFailure);
+        assert.equal(error.errors[1], error.cause);
+        assert.equal(
+          error.cause.message,
+          "Outbox publisher transaction did not roll back",
+        );
+        assert.equal(error.cause.cause, publishFailure);
+        return true;
+      },
+    );
+  } finally {
+    // The harness still owns the underlying client and can issue a real rollback.
+    assert.equal((await relay.query("ROLLBACK")).command, "ROLLBACK");
+  }
   assert.deepEqual(await counts(), { receipts: 0, jobs: 0 });
 
   await assert.rejects(
