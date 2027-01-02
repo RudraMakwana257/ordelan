@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { URL } from "node:url";
 import { createOfferClient } from "./offer-client.ts";
+import { offerCopy } from "./offer-copy.ts";
 import { createOfferFlow } from "./offer-flow.ts";
 import { createOneTimeSessionReader } from "./offer-session.ts";
 
@@ -476,4 +477,44 @@ test("a delayed Accept tap cannot send after an inbox refresh or replace an expl
   assert.equal(writes.length, 2);
   assert.deepEqual(writes[1], writes[0], "Retry preserves the exact intent");
   assert.equal(displayed().kind, "accepted");
+});
+
+test("a denied retry leaves an earlier acceptance uncertain and keeps the original intent", async () => {
+  const writes = [];
+  const states = [];
+  let reads = 0;
+  const client = createOfferClient(options, async (_url, init) => {
+    if (init.method === "GET") {
+      reads++;
+      return globalThis.Response.json({ offers: [offer] });
+    }
+    writes.push({ key: init.headers["Idempotency-Key"], body: init.body });
+    if (writes.length === 1) throw new Error("response lost");
+    if (writes.length === 2) return error("FORBIDDEN", 403);
+    return globalThis.Response.json(receipt);
+  });
+  const flow = createOfferFlow(client, key, (state) => states.push(state));
+  await flow.refresh();
+  await flow.submit(states.at(-1));
+  await flow.submit(states.at(-1));
+  assert.deepEqual(states.at(-1), { kind: "uncertain", offer });
+  await flow.refresh();
+  assert.equal(reads, 1);
+  await flow.submit(states.at(-1));
+  assert.deepEqual(states.at(-1), { kind: "accepted", offer, receipt });
+  assert.equal(writes.length, 3);
+  assert.deepEqual(writes.slice(1), [writes[0], writes[0]]);
+});
+
+test("all five uncertain-acceptance messages describe a possible acceptance", () => {
+  assert.deepEqual(
+    Object.values(offerCopy).map((copy) => copy[2][1]),
+    [
+      "The test offer may already have been accepted.",
+      "हो सकता है कि टेस्ट ऑफ़र पहले ही स्वीकार हो गया हो।",
+      "ટેસ્ટ ઑફર કદાચ પહેલેથી સ્વીકારાઈ ગઈ છે.",
+      "Ho sakta hai test offer pehle hi accept ho gaya ho.",
+      "Test offer kadach pahelathi svikarai gai chhe.",
+    ],
+  );
 });
