@@ -132,14 +132,14 @@ export class StagingDispatchController {
     } catch (cause) {
       const known =
         cause instanceof BookingFailure || cause instanceof DispatchFailure;
-      if (!known)
+      const code = known ? cause.code : "SERVICE_UNAVAILABLE";
+      if (code === "SERVICE_UNAVAILABLE")
         console.error(
           JSON.stringify({
             event: "staging_dispatch_unavailable",
             requestId: req.id,
           }),
         );
-      const code = known ? cause.code : "SERVICE_UNAVAILABLE";
       const [status, message] = dispatchErrors[code];
       throw new HttpException(
         { error: { code, message, requestId: req.id } },

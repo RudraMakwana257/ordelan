@@ -1,5 +1,6 @@
 import "reflect-metadata";
 import assert from "node:assert/strict";
+import console from "node:console";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { Module } from "@nestjs/common";
@@ -236,6 +237,40 @@ test("synthetic acceptance checks the locked identity and receipt before commit"
       else await assert.rejects(acceptance, { code: "SERVICE_UNAVAILABLE" });
       assert.deepEqual(trace, traceExpected);
     });
+  }
+});
+
+test("dispatch unavailability logs the request ID returned to the caller", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const request = { id: "req-dispatch", actor: { userId: randomUUID() } };
+  const expectedLog = JSON.stringify({
+    event: "staging_dispatch_unavailable",
+    requestId: request.id,
+  });
+
+  for (const [cause, expectedCode, expectedStatus] of [
+    [new DispatchFailure("SERVICE_UNAVAILABLE"), "SERVICE_UNAVAILABLE", 503],
+    [new BookingFailure("SERVICE_UNAVAILABLE"), "SERVICE_UNAVAILABLE", 503],
+    [new Error("synthetic database detail"), "SERVICE_UNAVAILABLE", 503],
+    [new DispatchFailure("NOT_FOUND"), "NOT_FOUND", 404],
+  ]) {
+    log.mock.resetCalls();
+    const controller = new StagingDispatchController({
+      async list() {
+        throw cause;
+      },
+    });
+    await assert.rejects(controller.list(request, {}, undefined), (error) => {
+      assert.equal(error.getStatus(), expectedStatus);
+      const { code, requestId } = error.getResponse().error;
+      assert.equal(code, expectedCode);
+      assert.equal(requestId, request.id);
+      return true;
+    });
+    assert.deepEqual(
+      log.mock.calls.map(({ arguments: args }) => args),
+      expectedStatus === 503 ? [[expectedLog]] : [],
+    );
   }
 });
 
