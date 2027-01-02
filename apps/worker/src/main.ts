@@ -19,6 +19,7 @@ function resolveHealthPort(value: string | undefined): number {
 @Injectable()
 class WorkerLifecycle implements OnModuleInit, OnApplicationShutdown {
   private readonly healthServer = createServer((request, response) => {
+    response.setHeader("Cache-Control", "no-store");
     const path = request.url?.split("?", 1)[0];
     if (path !== "/health/live") {
       response.writeHead(404).end();
@@ -31,7 +32,6 @@ class WorkerLifecycle implements OnModuleInit, OnApplicationShutdown {
     response
       .writeHead(200, {
         "Content-Type": "application/json",
-        "Cache-Control": "no-store",
       })
       .end(
         request.method === "HEAD"

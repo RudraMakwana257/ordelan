@@ -70,10 +70,13 @@ test(
         method: "POST",
       });
       assert.equal(rejected.status, 405, target);
+      assert.equal(rejected.headers.get("cache-control"), "no-store");
       assert.equal(rejected.headers.get("allow"), "GET, HEAD");
     }
     for (const target of ["/health/ready", "/health/liveness?probe=local"]) {
-      assert.equal((await globalThis.fetch(`${base}${target}`)).status, 404);
+      const missing = await globalThis.fetch(`${base}${target}`);
+      assert.equal(missing.status, 404);
+      assert.equal(missing.headers.get("cache-control"), "no-store");
     }
 
     const connection = createConnection({
