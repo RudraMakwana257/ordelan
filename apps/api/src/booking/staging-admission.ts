@@ -61,7 +61,8 @@ export async function recordStagingAdmission(
      VALUES ($1, $2, $3)`,
     [bookingId, guardId, deadline],
   );
-  if (inserted.rowCount !== 1) throw new BookingFailure("SERVICE_UNAVAILABLE");
+  if (inserted.command !== "INSERT" || inserted.rowCount !== 1)
+    throw new BookingFailure("SERVICE_UNAVAILABLE");
 }
 
 /** Release an active record while holding its admission guard. */
@@ -75,5 +76,6 @@ export async function releaseStagingAdmission(
      WHERE booking_id = $1 AND guard_id = $2`,
     [bookingId, guardId],
   );
-  if (released.rowCount !== 1) throw new BookingFailure("SERVICE_UNAVAILABLE");
+  if (released.command !== "DELETE" || released.rowCount !== 1)
+    throw new BookingFailure("SERVICE_UNAVAILABLE");
 }
