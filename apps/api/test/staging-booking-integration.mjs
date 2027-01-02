@@ -315,10 +315,49 @@ export async function assertStagingBooking(t, setup, runtimeUrl) {
     assert.equal(claimed, true);
     assert.deepEqual(afterClaim, ["ROLLBACK"]);
   }
-  let unlinkedBookingId;
+  const unconfirmedBookingIds = [];
+  for (const [name, alter] of [
+    ["snapshot command", (result) => ({ ...result, command: "UPDATE" })],
+    ["snapshot row count", (result) => ({ ...result, rowCount: 0 })],
+    [
+      "snapshot booking ID",
+      (result) => ({
+        ...result,
+        rows: [{ ...result.rows[0], id: randomUUID() }],
+      }),
+    ],
+    ["link command", (result) => ({ ...result, command: "SELECT" })],
+  ]) {
+    const expectedSql = name.startsWith("snapshot")
+      ? "INSERT INTO ordelan.staging_requested_bookings"
+      : "UPDATE ordelan.staging_booking_request_keys";
+    const afterWrite = [];
+    let altered = false;
+    const malformedWritePool = poolWithQuery(async (db, sql, values) => {
+      if (altered) afterWrite.push(sql);
+      const result = await db.query(sql, values);
+      if (!sql.startsWith(expectedSql)) return result;
+      assert.equal(result.rowCount, 1);
+      unconfirmedBookingIds.push(values[name.startsWith("snapshot") ? 0 : 2]);
+      altered = true;
+      return alter(result);
+    });
+    await assert.rejects(
+      new PostgresStagingBooking(malformedWritePool).request(
+        users[0].userId,
+        "same",
+        claim,
+      ),
+      { code: "SERVICE_UNAVAILABLE" },
+      name,
+    );
+    assert.equal(altered, true, name);
+    assert.deepEqual(afterWrite, ["ROLLBACK"], name);
+  }
+
   const missingLinkPool = poolWithQuery(async (db, sql, values) => {
     if (sql.startsWith("UPDATE ordelan.staging_booking_request_keys")) {
-      unlinkedBookingId = values[2];
+      unconfirmedBookingIds.push(values[2]);
       // Force a real zero-row result without changing any schema or test data.
       const result = await db.query(`${sql} AND FALSE`, values);
       assert.equal(result.rowCount, 0);
@@ -334,7 +373,7 @@ export async function assertStagingBooking(t, setup, runtimeUrl) {
     ),
     { code: "SERVICE_UNAVAILABLE" },
   );
-  assert.ok(unlinkedBookingId);
+  assert.equal(unconfirmedBookingIds.length, 5);
 
   const abortingPool = poolWithQuery(async (db, sql, values) => {
     // Lose the transaction after the request writes have succeeded.
@@ -358,8 +397,8 @@ export async function assertStagingBooking(t, setup, runtimeUrl) {
        NOT EXISTS (SELECT 1 FROM ordelan.staging_requested_bookings WHERE quote_id = $1) AS no_booking,
        NOT EXISTS (SELECT 1 FROM ordelan.staging_booking_request_keys WHERE customer_id = $2) AS no_key,
        NOT EXISTS (SELECT 1 FROM ordelan.staging_admission_records WHERE guard_id = $3) AS no_admission,
-       NOT EXISTS (SELECT 1 FROM ordelan.outbox_events WHERE aggregate_id = $4) AS no_outbox`,
-    [claim.quoteId, users[0].userId, guardId, unlinkedBookingId],
+       NOT EXISTS (SELECT 1 FROM ordelan.outbox_events WHERE aggregate_id = ANY($4::uuid[])) AS no_outbox`,
+    [claim.quoteId, users[0].userId, guardId, unconfirmedBookingIds],
   );
   assert.deepEqual(rolledBack.rows, [
     { no_booking: true, no_key: true, no_admission: true, no_outbox: true },
