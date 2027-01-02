@@ -31,7 +31,10 @@ const html = (value) =>
   );
 
 function render(rows, nonce, message, pending, queueUnavailable = false) {
-  const cards = rows
+  const visibleRows = pending
+    ? rows.filter((row) => row.bookingId === pending)
+    : rows;
+  const cards = visibleRows
     .map(
       (row) => `
       <article class="glass-surface">
@@ -46,7 +49,7 @@ function render(rows, nonce, message, pending, queueUnavailable = false) {
           <input type="hidden" name="nonce" value="${html(nonce)}">
           <input type="hidden" name="bookingId" value="${html(row.bookingId)}">
           <input type="hidden" name="bookingVersion" value="${html(row.bookingVersion)}">
-          <button type="submit" ${pending && pending !== row.bookingId ? "disabled" : ""}>
+          <button type="submit">
             ${pending ? "Retry same test offer" : "Send test offer"}
           </button>
         </form>

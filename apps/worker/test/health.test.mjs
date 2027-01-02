@@ -53,24 +53,28 @@ test(
     assert.ok(startup, worker.stderr());
     assert.ok(Number.isInteger(startup.healthPort) && startup.healthPort > 0);
     const base = `http://127.0.0.1:${startup.healthPort}`;
-    const live = await globalThis.fetch(`${base}/health/live`);
-    assert.equal(live.status, 200);
-    assert.equal(live.headers.get("cache-control"), "no-store");
-    assert.deepEqual(await live.json(), { status: "ok" });
-    const head = await globalThis.fetch(`${base}/health/live`, {
-      method: "HEAD",
-    });
-    assert.equal(head.status, live.status);
-    for (const header of ["cache-control", "content-type"]) {
-      assert.equal(head.headers.get(header), live.headers.get(header));
+    for (const target of ["/health/live", "/health/live?probe=local"]) {
+      const live = await globalThis.fetch(`${base}${target}`);
+      assert.equal(live.status, 200, target);
+      assert.equal(live.headers.get("cache-control"), "no-store");
+      assert.deepEqual(await live.json(), { status: "ok" });
+      const head = await globalThis.fetch(`${base}${target}`, {
+        method: "HEAD",
+      });
+      assert.equal(head.status, live.status, target);
+      for (const header of ["cache-control", "content-type"]) {
+        assert.equal(head.headers.get(header), live.headers.get(header));
+      }
+      assert.equal(await head.text(), "");
+      const rejected = await globalThis.fetch(`${base}${target}`, {
+        method: "POST",
+      });
+      assert.equal(rejected.status, 405, target);
+      assert.equal(rejected.headers.get("allow"), "GET, HEAD");
     }
-    assert.equal(await head.text(), "");
-    const rejected = await globalThis.fetch(`${base}/health/live`, {
-      method: "POST",
-    });
-    assert.equal(rejected.status, 405);
-    assert.equal(rejected.headers.get("allow"), "GET, HEAD");
-    assert.equal((await globalThis.fetch(`${base}/health/ready`)).status, 404);
+    for (const target of ["/health/ready", "/health/liveness?probe=local"]) {
+      assert.equal((await globalThis.fetch(`${base}${target}`)).status, 404);
+    }
 
     const connection = createConnection({
       host: "127.0.0.1",
