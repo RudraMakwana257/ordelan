@@ -105,6 +105,36 @@ export async function assertReservationExclusion({ setup, first, second }) {
       { id: nextJob, ends_at: new Date(end) },
     ]);
 
+    const rollbackPartner = randomUUID();
+    const abandonedJob = randomUUID();
+    const waitingJob = randomUUID();
+    let waitingClaim;
+    try {
+      await first.query("BEGIN");
+      await create(first, abandonedJob, rollbackPartner, start, boundary);
+      waitingClaim = create(
+        second,
+        waitingJob,
+        rollbackPartner,
+        start,
+        boundary,
+      );
+      void waitingClaim.catch(() => {});
+      await waitForBlockedClaim(setup, first, second);
+    } finally {
+      try {
+        await first.query("ROLLBACK");
+      } finally {
+        if (waitingClaim) await Promise.allSettled([waitingClaim]);
+      }
+    }
+    assert.equal((await waitingClaim).rowCount, 1);
+    const { rows: releasedSchedule } = await setup.query(
+      `SELECT id FROM ${reservations} WHERE partner = $1`,
+      [rollbackPartner],
+    );
+    assert.deepEqual(releasedSchedule, [{ id: waitingJob }]);
+
     // Run both lock orders against fresh synthetic schedules. Stage the price
     // write before the range change so a losing extension must roll it back.
     const priceDeltaPaise = 5000;
