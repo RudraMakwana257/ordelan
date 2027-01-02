@@ -67,7 +67,9 @@ async function pollMigratedOutbox({
     try {
       const rollback = await client.query("ROLLBACK");
       if (rollback.command !== "ROLLBACK") {
-        throw new Error("Outbox publisher transaction did not roll back");
+        throw new Error("Outbox publisher transaction did not roll back", {
+          cause: error,
+        });
       }
     } catch (rollbackError) {
       throw new AggregateError(
@@ -259,6 +261,7 @@ export async function assertMigratedOutboxPolling({
           error.cause.message,
           "Outbox publisher transaction did not roll back",
         );
+        assert.equal(error.cause.cause, publishFailure);
         return true;
       },
     );
