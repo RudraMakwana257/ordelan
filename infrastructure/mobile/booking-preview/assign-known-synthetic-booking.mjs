@@ -1,10 +1,54 @@
 // The disposable simulator harness, not an operational founder or Partner client.
 import assert from "node:assert/strict";
-import { readFile, stat } from "node:fs/promises";
+import { Buffer } from "node:buffer";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
 import process from "node:process";
 import { URL } from "node:url";
+import { TextDecoder } from "node:util";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const maxFixtureBytes = 64 * 1024;
+
+async function readPrivateFixture(path) {
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    const invalidFile = "Expected a small owner-private assignment fixture file";
+    if (
+      !info.isFile() ||
+      (info.mode & 0o077) !== 0 ||
+      info.size > maxFixtureBytes
+    )
+      throw new Error(invalidFile);
+
+    // Read at most one extra byte to detect growth after the descriptor check.
+    const bytes = Buffer.alloc(maxFixtureBytes + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const { bytesRead } = await file.read(
+        bytes,
+        length,
+        bytes.length - length,
+        null,
+      );
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    if (length > maxFixtureBytes) throw new Error(invalidFile);
+    try {
+      const text = new TextDecoder("utf-8", {
+        fatal: true,
+        ignoreBOM: true,
+      }).decode(bytes.subarray(0, length));
+      return JSON.parse(text);
+    } catch {
+      throw new Error("Invalid private fixture JSON");
+    }
+  } finally {
+    await file.close();
+  }
+}
 
 function fixtureInstant(value) {
   if (typeof value !== "string") return NaN;
@@ -110,8 +154,6 @@ if (import.meta.main) {
   const [file, bookingId] = process.argv.slice(2);
   assert.equal(process.argv.length, 4);
   assert.match(bookingId, uuid);
-  const info = await stat(file);
-  assert.ok(info.isFile() && (info.mode & 0o077) === 0);
-  const fixture = JSON.parse(await readFile(file, "utf8"));
+  const fixture = await readPrivateFixture(file);
   await assignKnownSyntheticBooking(fixture, bookingId);
 }

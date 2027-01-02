@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { spawnSync } from "node:child_process";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import process from "node:process";
 import { test } from "node:test";
-import { URL } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 import { assignKnownSyntheticBooking } from "./assign-known-synthetic-booking.mjs";
 
 const bookingId = "10000000-0000-4000-8000-000000000001";
@@ -29,6 +35,42 @@ const acceptance = {
   version: 2,
   acceptedAt: "2030-01-02T03:59:59.999Z",
 };
+
+for (const [name, contents, mode, expected] of [
+  ["oversized", " ".repeat(64 * 1024 + 1), 0o600, /small owner-private/],
+  ["shared", JSON.stringify(fixture), 0o644, /small owner-private/],
+  [
+    "malformed JSON",
+    "synthetic-secret-marker",
+    0o600,
+    /Invalid private fixture JSON/,
+  ],
+  [
+    "malformed UTF-8",
+    Buffer.from([0xc3, 0x28]),
+    0o600,
+    /Invalid private fixture JSON/,
+  ],
+]) {
+  test(`CLI rejects ${name} assignment fixtures`, async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "ordelan-assignment-input-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const path = join(root, "assignment.json");
+    await writeFile(path, contents, { mode });
+    await chmod(path, mode);
+    const script = fileURLToPath(
+      new URL("./assign-known-synthetic-booking.mjs", import.meta.url),
+    );
+    const result = spawnSync(process.execPath, [script, path, bookingId], {
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, expected);
+    assert.doesNotMatch(result.stderr, /synthetic-secret-marker/);
+  });
+}
 
 function responseSequence(
   created,
