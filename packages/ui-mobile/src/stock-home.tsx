@@ -14,7 +14,11 @@ export function StockHome({
   children: ReactNode;
 }) {
   return (
-    <ScrollView style={styles.background} contentContainerStyle={styles.screen}>
+    <ScrollView
+      style={styles.background}
+      contentContainerStyle={styles.screen}
+      contentInsetAdjustmentBehavior="automatic"
+    >
       <Text accessibilityRole="header" style={styles.heading}>
         {title}
       </Text>

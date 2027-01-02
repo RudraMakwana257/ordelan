@@ -1,6 +1,7 @@
 /** @type {import("next").NextConfig} */
 const nextConfig = {
   agentRules: false,
+  poweredByHeader: false,
   experimental: { agentUpgrade: false },
   async headers() {
     return [
