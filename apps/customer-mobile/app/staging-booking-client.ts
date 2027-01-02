@@ -144,6 +144,8 @@ export function createStagingBookingClient({
     key?: string,
   ): Promise<unknown> {
     const isStatusRead = body === undefined;
+    // The caller's intent must survive an asynchronous session lookup intact.
+    const requestBody = isStatusRead ? undefined : JSON.stringify(body);
     const controller = new AbortController();
     let statusReadStarted = false;
     let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -184,7 +186,7 @@ export function createStagingBookingClient({
               : { "Content-Type": "application/json" }),
             ...(key === undefined ? {} : { "Idempotency-Key": key }),
           },
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          ...(requestBody === undefined ? {} : { body: requestBody }),
           signal: controller.signal,
           redirect: "error",
           credentials: "omit",
@@ -265,22 +267,22 @@ export function createStagingBookingClient({
   return {
     ...(executionEnabled
       ? {
-          async confirmCompletion(booking: StagingBooking) {
+          async confirmCompletion({ id, status, version }: StagingBooking) {
             if (
-              !uuid.test(booking.id) ||
-              booking.status !== "AWAITING_CONFIRMATION" ||
-              booking.version !== executionVersions.AWAITING_CONFIRMATION
+              !uuid.test(id) ||
+              status !== "AWAITING_CONFIRMATION" ||
+              version !== executionVersions.AWAITING_CONFIRMATION
             )
               throw new Error("Invalid test completion intent");
             const data = await request(
-              `/v1/bookings/${booking.id}/confirm-completion`,
+              `/v1/bookings/${id}/confirm-completion`,
               200,
-              { bookingVersion: booking.version },
-              executionKey(booking.id, booking.version),
+              { bookingVersion: version },
+              executionKey(id, version),
             );
             if (
               !isRecord(data) ||
-              data.bookingId !== booking.id ||
+              data.bookingId !== id ||
               data.status !== "COMPLETED" ||
               data.version !== executionVersions.COMPLETED
             )
@@ -289,12 +291,13 @@ export function createStagingBookingClient({
         }
       : {}),
     async quote(input) {
+      const serviceId = input.serviceId.toLowerCase();
       const data = await request("/v1/quotes", 201, input);
       const visit = parseVisit(data);
       if (
         !isRecord(data) ||
         !validTime(data.expiresAt) ||
-        visit.serviceId !== input.serviceId.toLowerCase() ||
+        visit.serviceId !== serviceId ||
         !precedes(data.expiresAt, visit.startAt)
       )
         throw new Error("Invalid test quote");

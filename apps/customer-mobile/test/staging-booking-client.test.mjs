@@ -44,6 +44,69 @@ function mockClient(...replies) {
   return { client, calls };
 }
 
+function pendingClient(status, response, executionEnabled = false) {
+  const session = Promise.withResolvers();
+  const calls = [];
+  const client = createStagingBookingClient({
+    origin,
+    executionEnabled,
+    getAccessToken: () => session.promise,
+    async fetchRequest(url, init) {
+      calls.push({ url, body: JSON.parse(init.body) });
+      return globalThis.Response.json(response, { status });
+    },
+  });
+  return { client, calls, releaseSession: () => session.resolve(token) };
+}
+
+test("quote serialization and validation use the original input while the session is pending", async () => {
+  const { client, calls, releaseSession } = pendingClient(201, quote);
+  const input = { serviceId, slotId };
+  const pending = client.quote(input);
+  input.serviceId = quoteId;
+  input.slotId = bookingId;
+  releaseSession();
+
+  assert.deepEqual(await pending, quote);
+  assert.deepEqual(calls, [
+    { url: origin + "/v1/quotes", body: { serviceId, slotId } },
+  ]);
+});
+
+test("a booking POST preserves its quote and version while the session is pending", async () => {
+  const { client, calls, releaseSession } = pendingClient(201, booking);
+  const input = { quoteId, quoteVersion: 1 };
+  const pending = client.send(input, "original-key");
+  input.quoteId = slotId;
+  input.quoteVersion = 2;
+  releaseSession();
+
+  assert.deepEqual(await pending, booking);
+  assert.deepEqual(calls, [
+    { url: origin + "/v1/bookings", body: { quoteId, quoteVersion: 1 } },
+  ]);
+});
+
+test("completion validates its receipt against the originally submitted booking", async () => {
+  const { client, calls, releaseSession } = pendingClient(
+    200,
+    { bookingId, status: "COMPLETED", version: 7 },
+    true,
+  );
+  const input = { ...booking, status: "AWAITING_CONFIRMATION", version: 6 };
+  const pending = client.confirmCompletion(input);
+  input.id = quoteId;
+  releaseSession();
+
+  await pending;
+  assert.deepEqual(calls, [
+    {
+      url: origin + "/v1/bookings/" + bookingId + "/confirm-completion",
+      body: { bookingVersion: 6 },
+    },
+  ]);
+});
+
 test("quote, same-key retry and reopen use the isolated routes and authoritative projection", async () => {
   const lost = new Error("Response timeout");
   const { client, calls } = mockClient(
