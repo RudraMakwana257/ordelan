@@ -1,6 +1,6 @@
 // Only for a disposable runner's private directory. The journal stores no bearer.
 import { createHash, randomUUID } from "node:crypto";
-import { Buffer } from "node:buffer";
+import { Buffer, isUtf8 } from "node:buffer";
 import { constants } from "node:fs";
 import { link, open, realpath, unlink } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -94,7 +94,9 @@ export function createFounderOfferJournal(
       }
       if (length > maxJournalBytes)
         throw new Error("Invalid private offer journal");
-      const record = JSON.parse(bytes.toString("utf8", 0, length));
+      const contents = bytes.subarray(0, length);
+      if (!isUtf8(contents)) throw new Error("Invalid private offer journal");
+      const record = JSON.parse(contents.toString("utf8"));
       if (record?.scope !== scope || !record.request)
         throw new Error("Offer journal belongs to another fixture");
       return record.request;

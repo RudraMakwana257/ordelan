@@ -48,6 +48,9 @@ export class PostgresAuthState implements TrustedAuthState {
 
     const account = rows[0];
     if (!account) return null;
+    if (rows.some((row) => row.user_id !== account.user_id)) {
+      throw new Error("Inconsistent application identity rows");
+    }
     return {
       userId: account.user_id,
       roles: rows.map((row) => row.role_code).filter(isApplicationRole),
