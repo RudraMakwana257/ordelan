@@ -151,7 +151,10 @@ test("only the private browser can read or offer; explicit retry survives a rest
     assert.match(page, /Offer result unverified/);
     assert.match(page, new RegExp(bookingId));
     assert.ok(!page.includes(otherBooking.bookingId));
-    assert.equal((page.match(/Retry same test offer/g) ?? []).length, 1);
+    const retryLabels = page.match(/aria-label="Retry same test offer[^"]*"/g);
+    assert.deepEqual(retryLabels, [
+      `aria-label="Retry same test offer for booking ${bookingId}"`,
+    ]);
     assert.doesNotMatch(page, /Send test offer|Refresh queue/);
   };
 
@@ -163,7 +166,10 @@ test("only the private browser can read or offer; explicit retry survives a rest
   const opening = await get();
   const nonce = nonceOf(opening);
   assert.ok(nonce);
-  assert.match(opening, /Send test offer/);
+  for (const id of [bookingId, otherBooking.bookingId]) {
+    const label = `aria-label="Send test offer for booking ${id}"`;
+    assert.ok(opening.includes(label));
+  }
   assert.match(opening, /Refresh queue/);
   assert.ok(opening.includes(otherBooking.bookingId));
   assert.match(opening, /IST/);
