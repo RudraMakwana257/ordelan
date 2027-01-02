@@ -63,6 +63,33 @@ test("skips the projection for a duplicate receipt", async () => {
   assert.deepEqual(commands, ["BEGIN", "INSERT", "COMMIT"]);
 });
 
+test("a uniqueness failure outside the receipt key rolls back and remains visible", async () => {
+  const conflict = Object.assign(new Error("Unrelated uniqueness conflict"), {
+    code: "23505",
+  });
+  const commands = [];
+  const client = {
+    async query(statement) {
+      const [command] = statement.split(/\s+/, 1);
+      commands.push(command);
+      if (command === "INSERT") {
+        // Simulate PostgreSQL's different behavior for a scoped conflict.
+        if (/ON CONFLICT \(consumer, event_id\) DO NOTHING/.test(statement))
+          throw conflict;
+        return { command, rowCount: 0 };
+      }
+      return { command, rowCount: null };
+    },
+  };
+  await assert.rejects(
+    consumeOutboxEvent(client, receipt, () => {
+      assert.fail("Unconfirmed receipt ran the projection");
+    }),
+    (error) => error === conflict,
+  );
+  assert.deepEqual(commands, ["BEGIN", "INSERT", "ROLLBACK"]);
+});
+
 test("a rolled-back commit is not acknowledged", async () => {
   const { client, commands } = fakeClient({ commit: "ROLLBACK" });
   await assert.rejects(

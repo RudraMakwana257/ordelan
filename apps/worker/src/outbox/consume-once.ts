@@ -22,7 +22,7 @@ export async function consumeOutboxEvent(
     }
     const result = await client.query(
       `INSERT INTO ordelan.consumed_events (consumer, event_id)
-       VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+       VALUES ($1, $2) ON CONFLICT (consumer, event_id) DO NOTHING`,
       [receipt.consumer, receipt.eventId],
     );
     if (
