@@ -53,6 +53,7 @@ async function createDatabaseLink({ host, port }) {
 export async function assertReadinessReconnect({ host, port, startApi }) {
   const link = await createDatabaseLink({ host, port });
   let app;
+  const failures = [];
   try {
     app = await startApi(link.port);
     assert.equal((await app.request("/health/ready")).statusCode, 200);
@@ -76,11 +77,21 @@ export async function assertReadinessReconnect({ host, port, startApi }) {
     const ready = await app.request("/health/ready");
     assert.equal(ready.statusCode, 200);
     assert.deepEqual(ready.json(), { status: "ok" });
-  } finally {
+  } catch (error) {
+    failures.push(error);
+  }
+  for (const close of [() => app?.close(), () => link.close()]) {
     try {
-      await app?.close();
-    } finally {
-      await link.close();
+      await close();
+    } catch (error) {
+      failures.push(error);
     }
   }
+  if (failures.length > 1) {
+    throw new AggregateError(
+      failures,
+      "Readiness reconnect check or cleanup failed",
+    );
+  }
+  if (failures.length === 1) throw failures[0];
 }
