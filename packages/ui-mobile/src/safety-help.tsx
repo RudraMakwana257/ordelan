@@ -92,7 +92,8 @@ export function SafetyHelp({
     if (pendingFocus.current !== target || !view) return;
     // Consume the request so subsequent layouts leave the user's focus alone.
     pendingFocus.current = null;
-    AccessibilityInfo.sendAccessibilityEvent(view, "focus");
+    if (Platform.OS === "web") view.focus();
+    else AccessibilityInfo.sendAccessibilityEvent(view, "focus");
   }
 
   if (!isOpen) {
@@ -125,6 +126,7 @@ export function SafetyHelp({
         accessible
         accessibilityLanguage={locale}
         accessibilityRole="header"
+        {...(Platform.OS === "web" ? { tabIndex: -1 } : {})}
         onLayout={() => focusWhenLaidOut("heading", headingRef.current)}
         style={styles.heading}
       >
