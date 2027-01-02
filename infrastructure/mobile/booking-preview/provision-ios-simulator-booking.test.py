@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
+import sys
 import tempfile
 from threading import Event
 import unittest
@@ -16,6 +18,49 @@ provisioner = runpy.run_path(
 
 
 class ProvisionSessionTests(unittest.TestCase):
+    def test_private_session_pipe_is_rejected_without_waiting_for_a_writer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            container = root / "CoreSimulator" / "Devices" / "synthetic-app"
+            container.mkdir(parents=True)
+            fixture = root / "session.pipe"
+            os.mkfifo(fixture, 0o600)
+            runner = Path(__file__).with_name("provision-ios-simulator-booking.py")
+
+            for flags in ([], ["--partner"]):
+                with self.subTest(partner=bool(flags)):
+                    result = subprocess.run(
+                        [
+                            sys.executable, str(runner), *flags,
+                            str(fixture), str(container),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                        check=False,
+                    )
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("Test session must be a regular file", result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertFalse((container / "Library").exists())
+
+    def test_group_readable_regular_session_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            container = root / "CoreSimulator" / "Devices" / "synthetic-app"
+            container.mkdir(parents=True)
+            fixture = root / "session.json"
+            fixture.write_text(json.dumps({
+                "origin": "https://127.0.0.1:12345",
+                "bearer": "synthetic.shared.session",
+            }))
+            fixture.chmod(0o640)
+
+            with self.assertRaisesRegex(ValueError, "Test session file must not be shared"):
+                provisioner["provision"](fixture, container)
+
+            self.assertFalse((container / "Library").exists())
+
     def test_competing_provisioners_cannot_replace_a_pending_session(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

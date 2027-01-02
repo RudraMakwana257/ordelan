@@ -76,6 +76,8 @@ cleanup() {
   if [[ -f "$d/host.log" ]]; then
     grep -E '^fixture-transport: tcp=[0-9]+ tls=[0-9]+ certificate-alert=[0-9]+ other-tls-error=[0-9]+$' "$d/host.log" || true
     grep -E '^fixture-tls-other: reset=[0-9]+ timeout=[0-9]+ unclassified=[0-9]+$' "$d/host.log" || true
+    grep -E '^fixture-http-transport: tls-with-http=[0-9]+ requests=[0-9]+$' "$d/host.log" || true
+    grep -E '^fixture-http-arrivals: quote=[0-9]+ booking-request=[0-9]+ customer-read=[0-9]+ founder-queue=[0-9]+ founder-offer=[0-9]+ partner-inbox=[0-9]+ partner-accept=[0-9]+ partner-jobs=[0-9]+ partner-progress=[0-9]+ customer-confirm=[0-9]+ other=[0-9]+$' "$d/host.log" || true
     grep -E '^fixture-http: (quote|request|read) [0-9]{3}$' "$d/host.log" || true
   fi
   rm -rf "$d" "$root/apps/customer-mobile/ios" || true
