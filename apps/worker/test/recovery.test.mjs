@@ -49,7 +49,7 @@ function observeWorker(child, mode) {
   unexpectedExit.catch(() => {});
   // Keep listening while the ready message is being validated so a queued
   // delivery in the same turn is available to the second read.
-  const messages = on(child, "message", { close: ["close"] });
+  const messages = on(child, "message", { close: ["disconnect", "close"] });
   const ready = waitForMessage();
   const delivery = ready
     .then((message) => {
@@ -59,9 +59,10 @@ function observeWorker(child, mode) {
     .finally(() => messages.return());
   delivery.catch(() => {});
   function waitForMessage() {
-    const message = messages
-      .next()
-      .then(({ value, done }) => (done ? unexpectedExit : value[0]));
+    const message = messages.next().then(({ value, done }) => {
+      if (done) throw new Error(`Worker ${mode} IPC closed during handshake`);
+      return value[0];
+    });
     return Promise.race([
       message,
       unexpectedExit,
@@ -79,6 +80,7 @@ test("worker IPC retains a delivery sent in the same turn as ready", async () =>
   const expected = { jobId: "synthetic-job", applied: true };
   child.emit("message", "ready");
   child.emit("message", expected);
+  child.emit("disconnect");
   // On a listener regression, exit rejects the orphaned delivery promptly.
   setImmediate(() => {
     child.emit("exit", 0, null);
@@ -102,6 +104,36 @@ test("worker IPC removes its message listener after invalid readiness", async ()
   } finally {
     child.emit("exit", 0, null);
     child.emit("close", 0, null);
+  }
+});
+
+test("worker IPC fails promptly when the child disconnects during the handshake", async (t) => {
+  for (const stage of ["ready", "delivery"]) {
+    await t.test(stage, async () => {
+      const child = new EventEmitter();
+      const { ready, delivery, exited } = observeWorker(child, "interrupt");
+      if (stage === "delivery") {
+        child.emit("message", "ready");
+        await ready;
+      }
+      const result = stage === "ready" ? ready : delivery;
+      const closed = assert.rejects(result, /Worker interrupt IPC closed/);
+      child.emit("disconnect");
+      // End the synthetic process on the next turn so a regression reports
+      // early exit instead of waiting for the real IPC timeout.
+      setImmediate(() => {
+        child.emit("exit", 0, null);
+        child.emit("close", 0, null);
+      });
+      try {
+        await closed;
+        await assert.rejects(delivery, /Worker interrupt IPC closed/);
+        assert.equal(child.listenerCount("message"), 0);
+        assert.equal(child.listenerCount("disconnect"), 0);
+      } finally {
+        await exited;
+      }
+    });
   }
 });
 
