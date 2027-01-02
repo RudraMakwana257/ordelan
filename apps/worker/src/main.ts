@@ -19,7 +19,8 @@ function resolveHealthPort(value: string | undefined): number {
 @Injectable()
 class WorkerLifecycle implements OnModuleInit, OnApplicationShutdown {
   private readonly healthServer = createServer((request, response) => {
-    if (request.url !== "/health/live") {
+    const path = request.url?.split("?", 1)[0];
+    if (path !== "/health/live") {
       response.writeHead(404).end();
       return;
     }

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFile, fork } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { once } from "node:events";
+import { EventEmitter, on, once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { performance } from "node:perf_hooks";
 import process from "node:process";
 import { test } from "node:test";
+import { setImmediate } from "node:timers";
 import { setTimeout as delay } from "node:timers/promises";
 import { URL } from "node:url";
 import { promisify } from "node:util";
@@ -36,21 +37,33 @@ function startWorker(port, schema, mode, workerPassword) {
       stdio: ["ignore", "inherit", "inherit", "ipc"],
     },
   );
+  return observeWorker(child, mode);
+}
+
+function observeWorker(child, mode) {
   const exited = once(child, "exit");
   const unexpectedExit = exited.then(([code, signal]) => {
     throw new Error(`Worker ${mode} exited early (${code ?? signal})`);
   });
   // Observe early failure even while the parent is checking persisted state.
   unexpectedExit.catch(() => {});
+  // Keep listening while the ready message is being validated so a queued
+  // delivery in the same turn is available to the second read.
+  const messages = on(child, "message", { close: ["close"] });
   const ready = waitForMessage();
-  const delivery = ready.then((message) => {
-    assert.equal(message, "ready");
-    return waitForMessage();
-  });
+  const delivery = ready
+    .then((message) => {
+      assert.equal(message, "ready");
+      return waitForMessage();
+    })
+    .finally(() => messages.return());
   delivery.catch(() => {});
   function waitForMessage() {
+    const message = messages
+      .next()
+      .then(({ value, done }) => (done ? unexpectedExit : value[0]));
     return Promise.race([
-      once(child, "message").then(([message]) => message),
+      message,
       unexpectedExit,
       delay(90000, undefined, { ref: false }).then(() => {
         throw new Error(`Worker ${mode} IPC timed out`);
@@ -59,6 +72,38 @@ function startWorker(port, schema, mode, workerPassword) {
   }
   return { child, exited, ready, delivery, unexpectedExit };
 }
+
+test("worker IPC retains a delivery sent in the same turn as ready", async () => {
+  const child = new EventEmitter();
+  const { delivery, exited } = observeWorker(child, "interrupt");
+  const expected = { jobId: "synthetic-job", applied: true };
+  child.emit("message", "ready");
+  child.emit("message", expected);
+  // On a listener regression, exit rejects the orphaned delivery promptly.
+  setImmediate(() => {
+    child.emit("exit", 0, null);
+    child.emit("close", 0, null);
+  });
+  try {
+    assert.deepEqual(await delivery, expected);
+    assert.equal(child.listenerCount("message"), 0);
+  } finally {
+    await exited;
+  }
+});
+
+test("worker IPC removes its message listener after invalid readiness", async () => {
+  const child = new EventEmitter();
+  const { delivery } = observeWorker(child, "interrupt");
+  child.emit("message", "unexpected");
+  try {
+    await assert.rejects(delivery, { code: "ERR_ASSERTION" });
+    assert.equal(child.listenerCount("message"), 0);
+  } finally {
+    child.emit("exit", 0, null);
+    child.emit("close", 0, null);
+  }
+});
 
 async function availableLocalPort() {
   const server = createServer();

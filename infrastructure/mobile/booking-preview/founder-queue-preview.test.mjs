@@ -147,6 +147,14 @@ test("only the private browser can read or offer; explicit retry survives a rest
     assert.doesNotMatch(page, /Retry same test offer|Send test offer/);
   };
 
+  const assertRetryOnly = (page) => {
+    assert.match(page, /Offer result unverified/);
+    assert.match(page, new RegExp(bookingId));
+    assert.ok(!page.includes(otherBooking.bookingId));
+    assert.equal((page.match(/Retry same test offer/g) ?? []).length, 1);
+    assert.doesNotMatch(page, /Send test offer|Refresh queue/);
+  };
+
   const denied = await globalThis.fetch(live.origin);
   assert.equal(denied.status, 401);
   assert.match(denied.headers.get("www-authenticate"), /^Basic /);
@@ -185,7 +193,8 @@ test("only the private browser can read or offer; explicit retry survives a rest
 
   const uncertain = await submit(live.origin, bookingId, retryNonce);
   assert.equal(uncertain.status, 503);
-  assert.match(await uncertain.text(), /Retry same test offer/);
+  assertRetryOnly(await uncertain.text());
+  assertRetryOnly(await get());
   assert.equal((await stat(path)).mode & 0o777, 0o600);
   assert.ok(!(await readFile(path, "utf8")).includes(fixture.founder));
   await assert.rejects(
@@ -208,7 +217,7 @@ test("only the private browser can read or offer; explicit retry survives a rest
     401,
   );
   const recovered = await get();
-  assert.match(recovered, /Offer result unverified/);
+  assertRetryOnly(recovered);
   assert.equal(reads, 1);
   assert.equal(posts.length, 1);
   assert.equal((await submit(live.origin, bookingId, nonce)).status, 403);
@@ -216,7 +225,7 @@ test("only the private browser can read or offer; explicit retry survives a rest
   const partialConflict = await submit(live.origin, bookingId, recoveredNonce);
   assert.equal(partialConflict.status, 503);
   const retryPage = await partialConflict.text();
-  assert.match(retryPage, /Retry same test offer/);
+  assertRetryOnly(retryPage);
   assert.doesNotMatch(retryPage, /Test offer not sent/);
   assert.deepEqual(await journal.read(), row);
   assert.equal(await journal.readReceipt(), null);

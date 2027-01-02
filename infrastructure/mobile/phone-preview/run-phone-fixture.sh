@@ -91,7 +91,15 @@ process.stdout.write(d);
 JS
 )
 "$fixture_openssl" verify -no-CApath -no-CAstore -CAfile "$d/ca.pem" -verify_ip 127.0.0.1 -purpose sslserver "$d/cert.pem" >/dev/null
-[[ "$("$fixture_openssl" x509 -in "$d/cert.pem" -pubkey -noout)" = "$("$fixture_openssl" pkey -in "$d/key.pem" -pubout)" ]] ||
+if ! certificate_public_key=$("$fixture_openssl" x509 -in "$d/cert.pem" -pubkey -noout 2>/dev/null) ||
+   [[ -z "$certificate_public_key" ]]; then
+  fail 'Could not read the fixture leaf certificate public key.'
+fi
+if ! derived_public_key=$("$fixture_openssl" pkey -in "$d/key.pem" -pubout 2>/dev/null) ||
+   [[ -z "$derived_public_key" ]]; then
+  fail 'Could not read the fixture leaf private key.'
+fi
+[[ "$certificate_public_key" = "$derived_public_key" ]] ||
   fail 'Fixture leaf and private key do not match.'
 # Build before starting the 20-minute actor session. Never overwrite another host script.
 host_script="$root/apps/api/scripts/isolated-booking-host.mjs"

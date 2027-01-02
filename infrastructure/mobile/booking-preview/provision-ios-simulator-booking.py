@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 from urllib.parse import urlsplit
 
@@ -15,14 +16,27 @@ PARTNER_TEST_BUNDLE = "in.ordelan.local.partner"
 PARTNER_SESSION_KEY = "ordelan:ci:one-time-partner-offer-session"
 
 
+def read_private_fixture(path: Path) -> dict:
+    # A named pipe can block at open, before any attempt to read it.
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        mode = os.fstat(fd).st_mode
+        if not stat.S_ISREG(mode):
+            raise ValueError("Test session must be a regular file")
+        if mode & 0o077:
+            raise ValueError("Test session file must not be shared")
+        with os.fdopen(fd, encoding="utf-8", closefd=False) as source:
+            return json.load(source)
+    finally:
+        os.close(fd)
+
+
 def provision(fixture_path: Path, container: Path, partner: bool = False) -> None:
     if not container.is_dir():
         raise ValueError("Expected an installed simulator app data container")
     if str(container.resolve()).find("/CoreSimulator/Devices/") == -1:
         raise ValueError("Refusing to write outside a disposable simulator container")
-    if fixture_path.stat().st_mode & 0o077:
-        raise ValueError("Test session file must not be shared")
-    fixture = json.loads(fixture_path.read_text())
+    fixture = read_private_fixture(fixture_path)
     origin = urlsplit(fixture["origin"])
     if origin.scheme != "https" or origin.hostname != "127.0.0.1" or not origin.port:
         raise ValueError("Test session origin is not loopback HTTPS")

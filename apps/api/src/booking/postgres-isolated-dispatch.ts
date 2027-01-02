@@ -104,6 +104,11 @@ class PostgresDispatchTransaction implements DispatchTransaction {
        VALUES ($1, $2, $3, $4) ON CONFLICT (actor_id, operation, request_key) DO NOTHING`,
       [...key, command.hash],
     );
+    if (
+      insert.command !== "INSERT" ||
+      (insert.rowCount !== 0 && insert.rowCount !== 1)
+    )
+      missing();
     if (insert.rowCount === 1) return null;
     // A subsequent statement at READ COMMITTED observes the winner of a
     // concurrent insert. No request is returned from an unfinished claim.
@@ -131,7 +136,7 @@ class PostgresDispatchTransaction implements DispatchTransaction {
        WHERE actor_id = $1 AND operation = $2 AND request_key = $3 AND offer_id IS NULL`,
       [command.actorId, operation, command.key, offerId],
     );
-    if (result.rowCount !== 1) missing();
+    if (result.command !== "UPDATE" || result.rowCount !== 1) missing();
   }
 
   async claimOffer(command: Command) {
@@ -207,6 +212,12 @@ class PostgresDispatchTransaction implements DispatchTransaction {
        RETURNING id, booking_id, partner_id, expires_at`,
       [randomUUID(), booking.bookingId, partnerId, booking.cutoff],
     );
+    if (
+      result.command !== "INSERT" ||
+      (result.rowCount !== 0 && result.rowCount !== 1) ||
+      result.rows.length !== result.rowCount
+    )
+      missing();
     const row = result.rows[0];
     if (!row) throw new DispatchFailure("BOOKING_CONFLICT");
     await this.finish(command, "offer", row.id);
@@ -231,6 +242,12 @@ class PostgresDispatchTransaction implements DispatchTransaction {
        RETURNING offer_id, booking_id, accepted_at`,
       [offer.id, booking.bookingId, command.actorId, this.customerId, now],
     );
+    if (
+      result.command !== "INSERT" ||
+      (result.rowCount !== 0 && result.rowCount !== 1) ||
+      result.rows.length !== result.rowCount
+    )
+      missing();
     const row = result.rows[0];
     if (!row) throw new DispatchFailure("OFFER_CONFLICT");
     await releaseStagingAdmission(this.db, booking.bookingId, booking.guardId);
