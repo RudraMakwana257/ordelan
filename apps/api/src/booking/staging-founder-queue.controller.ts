@@ -71,6 +71,13 @@ export class StagingFounderQueueController {
     } catch (cause) {
       const code =
         cause instanceof DispatchFailure ? cause.code : "SERVICE_UNAVAILABLE";
+      if (code === "SERVICE_UNAVAILABLE")
+        console.error(
+          JSON.stringify({
+            event: "staging_founder_queue_unavailable",
+            requestId: req.id,
+          }),
+        );
       const [status, message] = dispatchErrors[code];
       throw new HttpException(
         { error: { code, message, requestId: req.id } },
