@@ -3,6 +3,12 @@ import test from "node:test";
 import { PostgresIsolatedExecution } from "../dist/booking/postgres-isolated-execution.js";
 
 const begin = "BEGIN ISOLATION LEVEL READ COMMITTED";
+const claim = {
+  actorId: "synthetic-actor",
+  operation: "en-route",
+  key: "synthetic-key",
+  hash: "synthetic-request-hash",
+};
 
 function executionConnection(replies) {
   const commands = [];
@@ -16,10 +22,24 @@ function executionConnection(replies) {
             commands.push("identity");
             return { rows: [{ ok: true }] };
           }
-          commands.push(sql);
-          const reply = replies[sql];
+          let statement = sql;
+          if (
+            sql.startsWith("INSERT INTO ordelan.synthetic_execution_commands")
+          )
+            statement = "claim";
+          if (sql.startsWith("SELECT c.request_hash")) statement = "receipt";
+          if (sql.startsWith("INSERT INTO ordelan.synthetic_execution_history"))
+            statement = "history";
+          if (sql.startsWith("INSERT INTO ordelan.outbox_events"))
+            statement = "outbox";
+          if (sql.startsWith("UPDATE ordelan.synthetic_execution_commands"))
+            statement = "finish";
+          commands.push(statement);
+          const reply = replies[statement];
           if (reply instanceof Error) throw reply;
-          return { command: reply };
+          return typeof reply === "object"
+            ? reply
+            : { command: reply, rows: [] };
         },
         release(discard) {
           releases.push(discard);
@@ -48,6 +68,66 @@ test("execution work only starts after PostgreSQL confirms BEGIN", async () => {
   assert.deepEqual(commands, ["identity", begin, "ROLLBACK"]);
   assert.deepEqual(releases, [false]);
 });
+
+test("execution accepts a new claim acknowledged by PostgreSQL", async () => {
+  const { store, commands } = executionConnection({
+    [begin]: "BEGIN",
+    claim: { command: "INSERT", rowCount: 1 },
+    COMMIT: "COMMIT",
+  });
+  assert.equal(await store.transaction((tx) => tx.claim(claim)), null);
+  assert.deepEqual(commands, ["identity", begin, "claim", "COMMIT"]);
+});
+
+test("execution reads the saved receipt after a confirmed claim conflict", async () => {
+  const { store, commands } = executionConnection({
+    [begin]: "BEGIN",
+    claim: { command: "INSERT", rowCount: 0 },
+    receipt: {
+      rows: [
+        {
+          request_hash: claim.hash,
+          booking_id: "synthetic-booking",
+          version: 3,
+          status: "EN_ROUTE",
+        },
+      ],
+    },
+    COMMIT: "COMMIT",
+  });
+  assert.deepEqual(await store.transaction((tx) => tx.claim(claim)), {
+    bookingId: "synthetic-booking",
+    version: 3,
+    status: "EN_ROUTE",
+  });
+  assert.deepEqual(commands, ["identity", begin, "claim", "receipt", "COMMIT"]);
+});
+
+for (const [command, rowCount] of [
+  ["INSERT", null],
+  ["INSERT", 2],
+  ["UPDATE", 0],
+  ["UPDATE", 1],
+  [undefined, 0],
+  [undefined, 1],
+]) {
+  test(`execution rejects a claim acknowledged as ${command} ${rowCount}`, async () => {
+    const { store, commands, releases } = executionConnection({
+      [begin]: "BEGIN",
+      claim: { command, rowCount },
+      COMMIT: "COMMIT",
+      ROLLBACK: "ROLLBACK",
+    });
+    await assert.rejects(
+      store.transaction((tx) => tx.claim(claim)),
+      {
+        code: "SERVICE_UNAVAILABLE",
+      },
+    );
+    assert.deepEqual(commands, ["identity", begin, "claim", "ROLLBACK"]);
+    assert.deepEqual(releases, [false]);
+  });
+}
 
 test("execution returns work only after PostgreSQL confirms COMMIT", async () => {
   const { store, commands, releases } = executionConnection({
@@ -102,3 +182,61 @@ for (const [name, reply, discard] of [
     assert.deepEqual(releases, [discard]);
   });
 }
+
+test("execution commits only acknowledged history and receipt-link writes", async (t) => {
+  const job = {
+    bookingId: "synthetic-booking",
+    version: 2,
+    status: "ASSIGNED",
+  };
+  const history = {
+    command: "INSERT",
+    rowCount: 1,
+    rows: [{ booking_id: job.bookingId, version: 3, status: "EN_ROUTE" }],
+  };
+  const finish = { command: "UPDATE", rowCount: 1 };
+  const afterHistory = ["identity", begin, "history", "outbox", "finish"];
+  for (const [name, historyReply, finishReply, expected] of [
+    ["valid acknowledgements", history, finish, [...afterHistory, "COMMIT"]],
+    [
+      "wrong history command",
+      { ...history, command: "SELECT" },
+      finish,
+      ["identity", begin, "history", "ROLLBACK"],
+    ],
+    [
+      "wrong history row count",
+      { ...history, rowCount: 0 },
+      finish,
+      ["identity", begin, "history", "ROLLBACK"],
+    ],
+    [
+      "wrong receipt-link command",
+      history,
+      { ...finish, command: "SELECT" },
+      [...afterHistory, "ROLLBACK"],
+    ],
+  ]) {
+    await t.test(name, async () => {
+      const { store, commands } = executionConnection({
+        [begin]: "BEGIN",
+        history: historyReply,
+        outbox: { command: "INSERT", rowCount: 1 },
+        finish: finishReply,
+        COMMIT: "COMMIT",
+        ROLLBACK: "ROLLBACK",
+      });
+      const result = store.transaction((tx) =>
+        tx.append(claim, job, "EN_ROUTE"),
+      );
+      if (name === "valid acknowledgements")
+        assert.deepEqual(await result, {
+          bookingId: job.bookingId,
+          version: 3,
+          status: "EN_ROUTE",
+        });
+      else await assert.rejects(result, { code: "SERVICE_UNAVAILABLE" });
+      assert.deepEqual(commands, expected);
+    });
+  }
+});
