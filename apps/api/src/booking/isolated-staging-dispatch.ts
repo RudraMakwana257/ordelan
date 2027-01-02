@@ -95,7 +95,15 @@ export class IsolatedStagingDispatch extends StagingDispatchPort {
         input.bookingVersion,
       ]);
       const previous = await tx.claimOffer(claim);
-      if (previous) return previous;
+      if (previous) {
+        if (
+          previous.bookingId !== input.bookingId ||
+          previous.partnerId !== input.partnerId ||
+          previous.partnerId !== this.scope.partnerId
+        )
+          throw new DispatchFailure("SERVICE_UNAVAILABLE");
+        return previous;
+      }
       if (input.partnerId !== this.scope.partnerId)
         throw new DispatchFailure("PARTNER_UNAVAILABLE");
       const booking = await tx.lockBooking(input.bookingId, this.scope.slotId);
@@ -129,7 +137,14 @@ export class IsolatedStagingDispatch extends StagingDispatchPort {
         input.offerVersion,
       ]);
       const previous = await tx.claimAccept(claim);
-      if (previous) return previous;
+      if (previous) {
+        if (
+          previous.id !== input.offerId ||
+          previous.version !== input.offerVersion + 1
+        )
+          throw new DispatchFailure("SERVICE_UNAVAILABLE");
+        return previous;
+      }
       const match = await tx.lockOffer(
         input.offerId,
         partnerId,
@@ -137,6 +152,13 @@ export class IsolatedStagingDispatch extends StagingDispatchPort {
       );
       if (!match) throw new DispatchFailure("NOT_FOUND");
       const { offer, booking } = match;
+      if (
+        offer.id !== input.offerId ||
+        offer.partnerId !== partnerId ||
+        offer.bookingId !== booking.bookingId ||
+        booking.slotId !== this.scope.slotId
+      )
+        throw new DispatchFailure("SERVICE_UNAVAILABLE");
       const now = await tx.now();
       if (
         offer.status !== "OPEN" ||
@@ -146,7 +168,15 @@ export class IsolatedStagingDispatch extends StagingDispatchPort {
         booking.cutoff <= now
       )
         throw new DispatchFailure("OFFER_CONFLICT");
-      return tx.acceptOffer(claim, offer, booking, now);
+      const receipt = await tx.acceptOffer(claim, offer, booking, now);
+      if (
+        receipt.id !== offer.id ||
+        receipt.bookingId !== booking.bookingId ||
+        receipt.version !== offer.version + 1 ||
+        receipt.status !== "ACCEPTED"
+      )
+        throw new DispatchFailure("SERVICE_UNAVAILABLE");
+      return receipt;
     });
   }
 }

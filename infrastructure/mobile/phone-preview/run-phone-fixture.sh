@@ -39,13 +39,16 @@ if [[ "$mode" = prepare ]]; then
     -subj '/CN=Ordelan private phone root' \
     -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
     -addext 'keyUsage=critical,keyCertSign,cRLSign' \
-    -keyout "$d/ca.key" -out "$d/ca.pem" >/dev/null 2>&1
+    -keyout "$d/ca.key" -out "$d/ca.pem" >/dev/null 2>&1 ||
+    fail 'Could not generate the private fixture CA.'
   "$fixture_openssl" req -new -newkey rsa:2048 -nodes -subj '/CN=127.0.0.1' \
-    -keyout "$d/key.pem" -out "$d/leaf.csr" >/dev/null 2>&1
+    -keyout "$d/key.pem" -out "$d/leaf.csr" >/dev/null 2>&1 ||
+    fail 'Could not generate the private fixture leaf key and request.'
   printf '%s\n' 'basicConstraints=critical,CA:FALSE' \
     'extendedKeyUsage=serverAuth' 'subjectAltName=IP:127.0.0.1' >"$d/leaf.ext"
   "$fixture_openssl" x509 -req -in "$d/leaf.csr" -CA "$d/ca.pem" -CAkey "$d/ca.key" \
-    -CAcreateserial -days 1 -sha256 -extfile "$d/leaf.ext" -out "$d/cert.pem" >/dev/null 2>&1
+    -CAcreateserial -days 1 -sha256 -extfile "$d/leaf.ext" -out "$d/cert.pem" >/dev/null 2>&1 ||
+    fail 'Could not sign the private fixture leaf certificate.'
   rm -- "$d/ca.key" "$d/ca.srl" "$d/leaf.csr" "$d/leaf.ext"
   printf '%s\n' "$sha" >"$d/source-sha"
   printf 'Private fixture directory: %s\nPublic CA for both builds: %s/ca.pem\n' "$d" "$d"
@@ -88,7 +91,15 @@ process.stdout.write(d);
 JS
 )
 "$fixture_openssl" verify -no-CApath -no-CAstore -CAfile "$d/ca.pem" -verify_ip 127.0.0.1 -purpose sslserver "$d/cert.pem" >/dev/null
-[[ "$("$fixture_openssl" x509 -in "$d/cert.pem" -pubkey -noout)" = "$("$fixture_openssl" pkey -in "$d/key.pem" -pubout)" ]] ||
+if ! certificate_public_key=$("$fixture_openssl" x509 -in "$d/cert.pem" -pubkey -noout 2>/dev/null) ||
+   [[ -z "$certificate_public_key" ]]; then
+  fail 'Could not read the fixture leaf certificate public key.'
+fi
+if ! derived_public_key=$("$fixture_openssl" pkey -in "$d/key.pem" -pubout 2>/dev/null) ||
+   [[ -z "$derived_public_key" ]]; then
+  fail 'Could not read the fixture leaf private key.'
+fi
+[[ "$certificate_public_key" = "$derived_public_key" ]] ||
   fail 'Fixture leaf and private key do not match.'
 # Build before starting the 20-minute actor session. Never overwrite another host script.
 host_script="$root/apps/api/scripts/isolated-booking-host.mjs"

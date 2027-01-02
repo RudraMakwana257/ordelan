@@ -17,12 +17,33 @@ export function createExecutionSessionRefresher(
 ) {
   let next = 0;
   let issuing = false;
-  let closed = false;
+  let disposal;
   const written = [];
   const pending = new Set();
+  const pendingTemporaryRemovals = [];
+  async function removeSessions() {
+    await Promise.allSettled([...pending]);
+    const [published, temporary] = await Promise.all([
+      Promise.allSettled(written.map(async (path) => removeFinal(path))),
+      Promise.allSettled(
+        pendingTemporaryRemovals.map(async (path) => removeTemporary(path)),
+      ),
+    ]);
+    // Let the host finish its other cleanup if only temporary files remain.
+    if (temporary.some((result) => result.status === "rejected"))
+      globalThis.console.warn(
+        "Could not remove a disposable execution session temporary file at shutdown.",
+      );
+    const errors = published
+      .filter((result) => result.status === "rejected")
+      .map((result) => result.reason);
+    if (errors.length)
+      throw new AggregateError(errors, "Could not remove execution fixtures");
+  }
+
   return {
     issueNext() {
-      if (closed || issuing || next === phases.length)
+      if (disposal || issuing || next === phases.length)
         throw new Error("Unexpected execution fixture renewal");
       const [phase, role] = phases[next];
       const path = join(root, phase + "-session.json");
@@ -53,6 +74,7 @@ export function createExecutionSessionRefresher(
             try {
               await removeTemporary(temporary);
             } catch {
+              pendingTemporaryRemovals.push(temporary);
               globalThis.console.warn(
                 "Could not remove a disposable execution session temporary file.",
               );
@@ -69,10 +91,9 @@ export function createExecutionSessionRefresher(
       );
       return operation;
     },
-    async dispose() {
-      closed = true;
-      await Promise.allSettled([...pending]);
-      await Promise.all(written.map((path) => removeFinal(path)));
+    dispose() {
+      disposal ??= removeSessions();
+      return disposal;
     },
   };
 }
