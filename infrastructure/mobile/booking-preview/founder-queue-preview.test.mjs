@@ -74,12 +74,16 @@ test("only the private browser can read or offer; explicit retry survives a rest
   });
   const posts = [];
   let reads = 0;
+  const otherBooking = {
+    ...row,
+    bookingId: "10000000-0000-4000-8000-000000000002",
+  };
   function client() {
     return createFounderQueueClient(fixture, async (url, init) => {
       if (init.method === "GET") {
         reads++;
         return globalThis.Response.json({
-          requests: posts.length ? [] : [row],
+          requests: posts.length ? [otherBooking] : [row, otherBooking],
         });
       }
       posts.push([url, init.headers["Idempotency-Key"], init.body]);
@@ -134,6 +138,22 @@ test("only the private browser can read or offer; explicit retry survives a rest
       }),
     });
   const nonceOf = (html) => /name="nonce" value="([^"]+)"/.exec(html)?.[1];
+  const assertReceipt = (page) => {
+    assert.match(page, /<h1>Test offer receipt<\/h1>/);
+    assert.match(page, /Test offer sent\. Visit not confirmed\./);
+    assert.match(page, new RegExp(bookingId));
+    assert.match(page, new RegExp(`Offer reference: ${offerId}`));
+    assert.doesNotMatch(page, /No pending synthetic requests|Refresh queue/);
+    assert.doesNotMatch(page, /Retry same test offer|Send test offer/);
+  };
+
+  const assertRetryOnly = (page) => {
+    assert.match(page, /Offer result unverified/);
+    assert.match(page, new RegExp(bookingId));
+    assert.ok(!page.includes(otherBooking.bookingId));
+    assert.equal((page.match(/Retry same test offer/g) ?? []).length, 1);
+    assert.doesNotMatch(page, /Send test offer|Refresh queue/);
+  };
 
   const denied = await globalThis.fetch(live.origin);
   assert.equal(denied.status, 401);
@@ -144,6 +164,8 @@ test("only the private browser can read or offer; explicit retry survives a rest
   const nonce = nonceOf(opening);
   assert.ok(nonce);
   assert.match(opening, /Send test offer/);
+  assert.match(opening, /Refresh queue/);
+  assert.ok(opening.includes(otherBooking.bookingId));
   assert.match(opening, /IST/);
   assert.ok(!opening.includes(live.accessCode));
   assert.equal(
@@ -171,7 +193,8 @@ test("only the private browser can read or offer; explicit retry survives a rest
 
   const uncertain = await submit(live.origin, bookingId, retryNonce);
   assert.equal(uncertain.status, 503);
-  assert.match(await uncertain.text(), /Retry same test offer/);
+  assertRetryOnly(await uncertain.text());
+  assertRetryOnly(await get());
   assert.equal((await stat(path)).mode & 0o777, 0o600);
   assert.ok(!(await readFile(path, "utf8")).includes(fixture.founder));
   await assert.rejects(
@@ -194,7 +217,7 @@ test("only the private browser can read or offer; explicit retry survives a rest
     401,
   );
   const recovered = await get();
-  assert.match(recovered, /Offer result unverified/);
+  assertRetryOnly(recovered);
   assert.equal(reads, 1);
   assert.equal(posts.length, 1);
   assert.equal((await submit(live.origin, bookingId, nonce)).status, 403);
@@ -202,7 +225,7 @@ test("only the private browser can read or offer; explicit retry survives a rest
   const partialConflict = await submit(live.origin, bookingId, recoveredNonce);
   assert.equal(partialConflict.status, 503);
   const retryPage = await partialConflict.text();
-  assert.match(retryPage, /Retry same test offer/);
+  assertRetryOnly(retryPage);
   assert.doesNotMatch(retryPage, /Test offer not sent/);
   assert.deepEqual(await journal.read(), row);
   assert.equal(await journal.readReceipt(), null);
@@ -210,8 +233,7 @@ test("only the private browser can read or offer; explicit retry survives a rest
   const sent = await submit(live.origin, bookingId, retryAfterConflict);
   assert.equal(sent.status, 200);
   const sentPage = await sent.text();
-  assert.match(sentPage, /Test offer sent. Visit not confirmed./);
-  assert.match(sentPage, new RegExp(`Offer reference: ${offerId}`));
+  assertReceipt(sentPage);
   assert.equal(posts.length, 3);
   assert.equal(await journal.read(), null);
   assert.equal((await stat(path + ".sent")).mode & 0o777, 0o600);
@@ -222,10 +244,7 @@ test("only the private browser can read or offer; explicit retry survives a rest
   // Repeating the same form must recover the receipt without re-sending.
   const replayed = await submit(live.origin, bookingId, retryAfterConflict);
   assert.equal(replayed.status, 200);
-  assert.match(
-    await replayed.text(),
-    new RegExp(`Offer reference: ${offerId}`),
-  );
+  assertReceipt(await replayed.text());
   assert.equal(posts.length, 3);
   for (const [origin, id, formNonce] of [
     ["http://example.invalid", bookingId, retryAfterConflict],
@@ -242,10 +261,7 @@ test("only the private browser can read or offer; explicit retry survives a rest
   await close(live.server);
   live = await startFounderQueuePreview(client(), journal);
   const receipt = await get();
-  assert.match(receipt, /Test offer sent. Visit not confirmed./);
-  assert.match(receipt, new RegExp(bookingId));
-  assert.match(receipt, new RegExp(`Offer reference: ${offerId}`));
-  assert.doesNotMatch(receipt, /Retry same test offer|Send test offer/);
+  assertReceipt(receipt);
   assert.equal(reads, 1);
   assert.equal(posts.length, 3);
 });

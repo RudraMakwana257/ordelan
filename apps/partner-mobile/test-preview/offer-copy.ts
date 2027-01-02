@@ -2,9 +2,9 @@
 export const offerCopy = {
   en: [
     [
-      "TEST ONLY",
-      "OFFER INBOX",
-      "SYNTHETIC SERVICE",
+      "Test only",
+      "Offer inbox",
+      "Synthetic service",
       "Cabinet hinge repair",
       "Sample visit time",
       "Accept by",
@@ -137,9 +137,9 @@ export const offerCopy = {
   ],
   "hi-Latn": [
     [
-      "SIRF TEST",
-      "OFFER INBOX",
-      "TEST SERVICE",
+      "Sirf test",
+      "Offer inbox",
+      "Test service",
       "Cabinet hinge ki repair",
       "Test visit ka time",
       "Is time tak accept karein",
@@ -183,8 +183,8 @@ export const offerCopy = {
   "gu-Latn": [
     [
       "MATRA TEST",
-      "OFFER INBOX",
-      "TEST SERVICE",
+      "Offer inbox",
+      "Test service",
       "Cabinet na mijagara nu samarkam",
       "Test visit no samay",
       "Aa samay sudhi accept karo",

@@ -1,6 +1,10 @@
+import { URL } from "node:url";
+
 // For callers that already own the private signed disposable runner session.
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const jwt = /^[\w-]+\.[\w-]+\.[\w-]+$/;
+// Match the bookingVersion bound in the staging dispatch wire contract.
+const maxBookingVersion = 2_147_483_647;
 const time = (value) =>
   typeof value === "string" &&
   /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) &&
@@ -14,6 +18,7 @@ function queueItem(row) {
     !uuid.test(row.bookingId) ||
     !Number.isSafeInteger(row.bookingVersion) ||
     row.bookingVersion < 1 ||
+    row.bookingVersion > maxBookingVersion ||
     !time(row.startAt) ||
     !time(row.endAt) ||
     !time(row.confirmationDeadline) ||
@@ -70,9 +75,9 @@ export function createFounderQueueClient(
       // The preview clears its saved intent only for a complete dispatch error.
       if (
         typeof error?.requestId === "string" &&
-        error.requestId.length > 0 &&
+        error.requestId.trim().length > 0 &&
         typeof error.message === "string" &&
-        error.message.length > 0 &&
+        error.message.trim().length > 0 &&
         ["BOOKING_CONFLICT", "PARTNER_UNAVAILABLE"].includes(error.code)
       )
         throw new FounderOfferUnavailable(

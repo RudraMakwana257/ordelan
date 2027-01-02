@@ -248,6 +248,28 @@ test("disposable PostgreSQL releases pending capacity on assignment and blocks o
   });
   t.after(() => app.close());
   await app.init();
+  await t.test("staging parser errors are never cached", async () => {
+    for (const [status, contentType, payload] of [
+      [400, "application/json", "{broken"],
+      [413, "application/json", "x".repeat(1024 * 1024 + 1)],
+      [415, "application/x-ordelan-fixture", "test-quote"],
+    ]) {
+      const response = await adapter.getInstance().inject({
+        method: "POST",
+        url: "/v1/quotes",
+        payload,
+        headers: {
+          "content-type": contentType,
+          authorization: "Bearer " + users[0].token,
+        },
+      });
+      assert.equal(response.statusCode, status, response.body);
+      assert.equal(response.headers["cache-control"], "no-store");
+      const { error } = response.json();
+      assert.equal(error.code, "INVALID_REQUEST");
+      assert.match(error.requestId, /^[0-9a-f-]{36}$/);
+    }
+  });
   const call = async (actor, method, url, status, payload, idempotencyKey) => {
     const response = await adapter.getInstance().inject({
       method,
