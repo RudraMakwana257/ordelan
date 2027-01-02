@@ -237,7 +237,13 @@ export class PostgresStagingBooking extends StagingBookingPort {
       [id, input.quoteId, customer, slot.confirmation_deadline],
     );
     const snapshot = output.rows[0];
-    if (!snapshot) throw new BookingFailure("SERVICE_UNAVAILABLE");
+    if (
+      output.command !== "INSERT" ||
+      output.rowCount !== 1 ||
+      output.rows.length !== 1 ||
+      snapshot?.id !== id
+    )
+      throw new BookingFailure("SERVICE_UNAVAILABLE");
     await recordStagingAdmission(
       db,
       id,
@@ -249,7 +255,7 @@ export class PostgresStagingBooking extends StagingBookingPort {
        WHERE customer_id = $1 AND request_key = $2 AND booking_id IS NULL`,
       [customer, key, id],
     );
-    if (receiptLink.rowCount !== 1)
+    if (receiptLink.command !== "UPDATE" || receiptLink.rowCount !== 1)
       throw new BookingFailure("SERVICE_UNAVAILABLE");
     await appendOutboxEvent(db, {
       eventId: randomUUID(),
