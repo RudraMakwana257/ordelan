@@ -56,10 +56,11 @@ export async function assertWorker(client) {
 
 export async function applyEffect(config, schema, eventId) {
   const client = new pg.Client(config);
-  await client.connect();
+  let applied;
   try {
+    await client.connect();
     await assertWorker(client);
-    return await consumeOutboxEvent(
+    applied = await consumeOutboxEvent(
       client,
       { consumer, eventId },
       async (transaction) => {
@@ -70,9 +71,20 @@ export async function applyEffect(config, schema, eventId) {
         );
       },
     );
-  } finally {
-    await client.end();
+  } catch (error) {
+    try {
+      await client.end();
+    } catch (closeError) {
+      throw new AggregateError(
+        [error, closeError],
+        "Worker fixture effect and client cleanup failed",
+        { cause: closeError },
+      );
+    }
+    throw error;
   }
+  await client.end();
+  return applied;
 }
 
 export async function assertAbortedEffectIsNotAcknowledged({
