@@ -166,3 +166,42 @@ test("founder queue correlates an unexpected failure with one request-ID-only lo
     ],
   );
 });
+
+test("founder queue correlates a known readiness failure with one request-ID-only log", async (t) => {
+  const logError = t.mock.method(console, "error", () => {});
+  const controller = new StagingFounderQueueController({
+    async list() {
+      throw new DispatchFailure("SERVICE_UNAVAILABLE");
+    },
+  });
+  const requestId = "synthetic-founder-readiness-request";
+  await assert.rejects(
+    controller.listPendingSyntheticFounderRequests(
+      { id: requestId, actor: { userId: "synthetic-founder" } },
+      {},
+      undefined,
+    ),
+    (error) => {
+      assert.equal(error.getStatus(), 503);
+      assert.deepEqual(error.getResponse(), {
+        error: {
+          code: "SERVICE_UNAVAILABLE",
+          message: "Service is unavailable",
+          requestId,
+        },
+      });
+      return true;
+    },
+  );
+  assert.deepEqual(
+    logError.mock.calls.map((call) => call.arguments),
+    [
+      [
+        JSON.stringify({
+          event: "staging_founder_queue_unavailable",
+          requestId,
+        }),
+      ],
+    ],
+  );
+});
