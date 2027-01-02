@@ -3,5 +3,9 @@
   "compilerOptions": {
     "allowImportingTsExtensions": true
   },
-  "include": ["test-preview/**/*.ts", "test-preview/**/*.tsx"]
+  "include": [
+    "test-preview/**/*.ts",
+    "test-preview/**/*.tsx",
+    "../../packages/ui-mobile/src/assets.d.ts"
+  ]
 }
