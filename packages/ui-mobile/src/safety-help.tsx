@@ -1,3 +1,4 @@
+import { color, radius, space, touchTarget, type } from "./design-tokens";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
@@ -106,9 +107,11 @@ export function SafetyHelp({
           pendingFocus.current = "heading";
           setIsOpen(true);
         }}
-        style={styles.button}
+        style={[styles.button, styles.trigger]}
       >
-        <Text style={styles.buttonText}>{t("title")}</Text>
+        <Text style={[styles.buttonText, styles.triggerText]}>
+          {t("title")}
+        </Text>
       </Pressable>
     );
   }
@@ -177,6 +180,13 @@ export function SafetyHelp({
             key={id}
             testID={`safety-help-language-${id}`}
             accessibilityLanguage={id}
+            accessibilityLabel={
+              Platform.OS === "ios"
+                ? getSafetyTranslation(id)("languageOption", {
+                    languageName: label,
+                  })
+                : undefined
+            }
             accessibilityRole="radio"
             accessibilityState={{ checked: id === locale }}
             onPress={() => void localePreference.select(storage, id)}
@@ -211,34 +221,44 @@ export function SafetyHelp({
 
 const styles = StyleSheet.create({
   panel: {
+    // Safety guidance is a distinct, opaque alert surface. Preserve the
+    // established compact geometry and avoid elevated touch targets here.
     width: "100%",
     maxWidth: 480,
-    padding: 16,
-    gap: 12,
-    backgroundColor: "#fff2d7",
-    borderRadius: 12,
+    padding: space.sm,
+    gap: space.xs + space.micro,
+    backgroundColor: color.warningSurface,
+    borderRadius: space.xs + space.micro,
   },
-  heading: { color: "#202923", fontSize: 24, fontWeight: "700" },
-  body: { color: "#202923", fontSize: 16 },
+  heading: { color: color.ink, fontSize: type.section, fontWeight: "700" },
+  body: { color: color.ink, fontSize: type.body },
   button: {
     alignSelf: "flex-start",
     justifyContent: "center",
-    minHeight: 48,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    backgroundColor: "#fffefa",
-    borderColor: "#52655a",
+    minHeight: touchTarget,
+    paddingHorizontal: space.xs + space.micro,
+    paddingVertical: space.xs,
+    backgroundColor: color.glassStrong,
+    borderColor: color.muted,
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: radius.small,
   },
-  buttonText: { color: "#184d3d", fontSize: 16, fontWeight: "600" },
-  emergencyButton: { backgroundColor: "#184d3d", borderColor: "#184d3d" },
+  // Give the closed trigger a stable full-row hit area independent of the
+  // restored locale and text scale, matching the panel width.
+  trigger: { alignSelf: "center", width: "100%", maxWidth: 480 },
+  triggerText: { textAlign: "center" },
+  buttonText: { color: color.accent, fontSize: type.body, fontWeight: "600" },
+  emergencyButton: { backgroundColor: color.accent, borderColor: color.accent },
   pendingEmergencyButton: { opacity: 0.7 },
-  emergencyButtonText: { color: "#fffefa", fontSize: 16, fontWeight: "700" },
-  languages: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  emergencyButtonText: {
+    color: color.onAccent,
+    fontSize: type.body,
+    fontWeight: "700",
+  },
+  languages: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
   selectedLanguage: {
-    backgroundColor: "#e5f0e8",
-    borderColor: "#184d3d",
+    backgroundColor: color.tint,
+    borderColor: color.accent,
     borderWidth: 2,
   },
 });
